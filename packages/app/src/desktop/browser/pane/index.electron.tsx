@@ -47,6 +47,7 @@ import {
 import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromDataUrl } from "@/attachments/service";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import {
   getDesktopHost,
   isElectronRuntime,
@@ -86,6 +87,14 @@ import {
   removePendingElementAnnotation,
   type PendingElementAnnotation,
 } from "./annotation-queue";
+import {
+  beginAnnotationCapture,
+  clearAnnotationCapture,
+  clearAnnotationCaptureIfCurrent,
+  EMPTY_ANNOTATION_CAPTURE_STATE,
+  noteAnnotationCapture,
+  resolveAnnotationScreenshot,
+} from "./annotation-capture";
 import { AnnotationHintBar, type QueuedEditView } from "./annotation-hint-bar";
 import { BrowserElementAnnotationCard } from "./annotation-card";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
@@ -365,6 +374,24 @@ function isDesktopBrowserShortcutEvent(payload: unknown): payload is DesktopBrow
   return event.action === "focus-url";
 }
 
+function isBrowserWebview(element: Element | null): boolean {
+  return element instanceof HTMLElement && element.tagName === "WEBVIEW";
+}
+
+function ownsFocusedBrowserWebview(webview: ElectronWebview | null): boolean {
+  if (!isWeb || typeof document === "undefined") {
+    return false;
+  }
+  return isBrowserWebview(document.activeElement) && document.activeElement === webview;
+}
+
+function hasFocusedBrowserWebview(): boolean {
+  if (!isWeb || typeof document === "undefined") {
+    return false;
+  }
+  return isBrowserWebview(document.activeElement);
+}
+
 function ToolbarButton({
   label,
   children,
@@ -580,9 +607,10 @@ export function BrowserPane({
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [pendingSelection, setPendingSelection] = useState<BrowserElementSelection | null>(null);
-  // Screenshot is captured at selection time (overlay already torn down, no
-  // scroll drift) and reused when the annotation card is submitted.
-  const pendingScreenshotRef = useRef<AttachmentMetadata | undefined>(undefined);
+  // Screenshot capture starts at selection time (overlay already torn down, no
+  // scroll drift). It stays paired with its selection until submission.
+  const pendingCaptureRef = useRef(EMPTY_ANNOTATION_CAPTURE_STATE);
+  const captureIdRef = useRef(0);
   const [batchEdits, setBatchEdits] = useState(false);
   const [annotationQueue, setAnnotationQueue] = useState<readonly PendingElementAnnotation[]>([]);
   const annotationIdRef = useRef(0);
@@ -1015,12 +1043,15 @@ export function BrowserPane({
       if (!workspaceAttachmentScopeKey || items.length === 0) {
         return;
       }
+      const current =
+        useWorkspaceAttachmentsStore.getState().attachmentsByScope[workspaceAttachmentScopeKey] ??
+        [];
       setWorkspaceAttachments({
         scopeKey: workspaceAttachmentScopeKey,
-        attachments: [...workspaceAttachments, ...buildPendingElementAttachments(items)],
+        attachments: [...current, ...buildPendingElementAttachments(items)],
       });
     },
-    [setWorkspaceAttachments, workspaceAttachmentScopeKey, workspaceAttachments],
+    [setWorkspaceAttachments, workspaceAttachmentScopeKey],
   );
 
   const addElementAttachment = useCallback(
@@ -1119,12 +1150,18 @@ export function BrowserPane({
         void screenshotElementToClipboard(selection);
         return;
       }
-      pendingScreenshotRef.current = undefined;
-      setPendingSelection(selection);
-      void captureElementScreenshot(selection).then((screenshot) => {
-        pendingScreenshotRef.current = screenshot;
+      const captureId = `capture-${++captureIdRef.current}`;
+      const promise = captureElementScreenshot(selection);
+      pendingCaptureRef.current = beginAnnotationCapture({ id: captureId, promise, selection });
+      void promise.then((screenshot) => {
+        pendingCaptureRef.current = noteAnnotationCapture(
+          pendingCaptureRef.current,
+          captureId,
+          screenshot,
+        );
         return undefined;
       });
+      setPendingSelection(selection);
     },
     [captureElementScreenshot, screenshotElementToClipboard],
   );
@@ -1175,7 +1212,7 @@ export function BrowserPane({
         return;
       }
 
-      pendingScreenshotRef.current = undefined;
+      pendingCaptureRef.current = clearAnnotationCapture();
       setPendingSelection(null);
       setSelectorMode(mode);
     },
@@ -1188,14 +1225,19 @@ export function BrowserPane({
   }, []);
 
   const submitAnnotation = useCallback(
-    (annotation: BrowserElementAnnotation) => {
+    async (annotation: BrowserElementAnnotation) => {
       const selection = pendingSelection;
-      const screenshot = pendingScreenshotRef.current;
-      pendingScreenshotRef.current = undefined;
+      const captureState = pendingCaptureRef.current;
+      const captureId = captureState.current?.id ?? null;
       setPendingSelection(null);
       if (!selection) {
         return;
       }
+      const screenshot = await resolveAnnotationScreenshot(captureState, captureId);
+      pendingCaptureRef.current = clearAnnotationCaptureIfCurrent(
+        pendingCaptureRef.current,
+        captureId,
+      );
       if (!batchEdits) {
         addElementAttachment(selection, annotation, screenshot);
         return;
@@ -1214,7 +1256,7 @@ export function BrowserPane({
   );
 
   const cancelAnnotation = useCallback(() => {
-    pendingScreenshotRef.current = undefined;
+    pendingCaptureRef.current = clearAnnotationCapture();
     setPendingSelection(null);
   }, []);
 
@@ -1307,9 +1349,17 @@ export function BrowserPane({
 
   useKeyboardActionHandler({
     actions: ["browser.annotate.toggle"],
-    enabled: isInteractive === true && isElectronRuntime(),
+    enabled: isElectronRuntime(),
     handlerId: `browser-annotate-${browserId}`,
-    isActive: () => isPresentedRef.current,
+    isActive: () => {
+      if (!isPresentedRef.current) {
+        return false;
+      }
+      if (ownsFocusedBrowserWebview(webviewRef.current)) {
+        return true;
+      }
+      return !hasFocusedBrowserWebview() && isInteractive === true;
+    },
     handle: () => {
       handleToggleElementSelector();
       return true;
