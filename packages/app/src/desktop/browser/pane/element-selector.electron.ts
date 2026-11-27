@@ -84,12 +84,6 @@ export interface SelectionWalk {
   trail: SelectorElementLike[];
 }
 
-export interface AreaTextNode {
-  tagName: string;
-  text: string;
-  rect: SelectorRect;
-}
-
 export interface SelectorDescription {
   element: SelectorElementLike;
   rect: SelectorRect;
@@ -100,36 +94,51 @@ export interface SelectorDescription {
   area?: boolean;
 }
 
-// Stringified into the guest page script, so these bodies stay ES5 and import-free.
-export function dragRect(startX: number, startY: number, endX: number, endY: number): SelectorRect {
+export interface SelectorHelpers {
+  dragRect(startX: number, startY: number, endX: number, endY: number): SelectorRect;
+  rectContainsRect(outer: SelectorRect, inner: SelectorRect): boolean;
+  rectsIntersect(a: SelectorRect, b: SelectorRect): boolean;
+  ascendSelection(
+    current: SelectorElementLike,
+    trail: readonly SelectorElementLike[],
+  ): SelectionWalk;
+  descendSelection(
+    current: SelectorElementLike,
+    trail: readonly SelectorElementLike[],
+  ): SelectionWalk;
+  smallestContainingElement(
+    candidateChains: readonly (readonly SelectorElementLike[])[],
+    rect: SelectorRect,
+  ): SelectorElementLike | null;
+  firstSelectorClass(classNames: readonly string[]): string;
+  buildSelector(el: SelectorElementLike): string;
+  getParentChain(el: SelectorElementLike, depth: number): string[];
+  getChildSummary(el: SelectorElementLike, max: number): string[];
+  describeSelectorElement(input: SelectorDescription): BrowserElementSelection;
+}
+
+// Literal source, not function.toString(): bundler minification must not rename these names.
+export const selectorHelperSource = String.raw`
+function dragRect(startX, startY, endX, endY) {
   var x = Math.min(startX, endX);
   var y = Math.min(startY, endY);
   return { x: x, y: y, width: Math.abs(endX - startX), height: Math.abs(endY - startY) };
 }
 
-export function rectContainsRect(outer: SelectorRect, inner: SelectorRect): boolean {
-  return (
-    inner.x >= outer.x &&
-    inner.y >= outer.y &&
+function rectContainsRect(outer, inner) {
+  return inner.x >= outer.x && inner.y >= outer.y &&
     inner.x + inner.width <= outer.x + outer.width &&
-    inner.y + inner.height <= outer.y + outer.height
-  );
+    inner.y + inner.height <= outer.y + outer.height;
 }
 
-export function rectsIntersect(a: SelectorRect, b: SelectorRect): boolean {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+function rectsIntersect(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width &&
+    a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-export function ascendSelection(
-  current: SelectorElementLike,
-  trail: readonly SelectorElementLike[],
-): SelectionWalk {
+function ascendSelection(current, trail) {
   var parent = current.parentElement;
-  if (
-    current.tagName.toLowerCase() === "body" ||
-    !parent ||
-    parent.tagName.toLowerCase() === "html"
-  ) {
+  if (current.tagName.toLowerCase() === "body" || !parent || parent.tagName.toLowerCase() === "html") {
     return { current: current, trail: trail.slice() };
   }
   var nextTrail = trail.slice();
@@ -138,10 +147,7 @@ export function ascendSelection(
   return { current: parent, trail: nextTrail };
 }
 
-export function descendSelection(
-  current: SelectorElementLike,
-  trail: readonly SelectorElementLike[],
-): SelectionWalk {
+function descendSelection(current, trail) {
   var nextTrail = trail.slice();
   var previousChild = nextTrail.pop();
   if (previousChild) return { current: previousChild, trail: nextTrail };
@@ -149,11 +155,8 @@ export function descendSelection(
   return { current: current.firstElementChild, trail: nextTrail };
 }
 
-export function smallestContainingElement(
-  candidateChains: readonly (readonly SelectorElementLike[])[],
-  rect: SelectorRect,
-): SelectorElementLike | null {
-  var best: SelectorElementLike | null = null;
+function smallestContainingElement(candidateChains, rect) {
+  var best = null;
   var bestArea = Infinity;
   for (var i = 0; i < candidateChains.length; i++) {
     var chain = candidateChains[i];
@@ -171,26 +174,7 @@ export function smallestContainingElement(
   return best;
 }
 
-export function areaText(
-  nodes: readonly AreaTextNode[],
-  rect: SelectorRect,
-  maxLength: number,
-): string {
-  var parts: string[] = [];
-  for (var i = 0; i < nodes.length; i++) {
-    var node = nodes[i];
-    var tag = node.tagName.toLowerCase();
-    if (tag === "script" || tag === "style" || tag === "noscript") continue;
-    if (!rectsIntersect(node.rect, rect)) continue;
-    var text = String(node.text || "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (text && parts.indexOf(text) === -1) parts.push(text);
-  }
-  return parts.join("\n").substring(0, maxLength);
-}
-
-export function firstSelectorClass(classNames: readonly string[]): string {
+function firstSelectorClass(classNames) {
   for (var i = 0; i < classNames.length; i++) {
     var value = String(classNames[i]).trim();
     if (value && value.indexOf("__paseo") !== 0) return value;
@@ -198,17 +182,17 @@ export function firstSelectorClass(classNames: readonly string[]): string {
   return "";
 }
 
-export function buildSelector(el: SelectorElementLike): string {
+function buildSelector(el) {
   if (el.id) return "#" + el.id;
-  var path: string[] = [];
-  var current: SelectorElementLike | null = el;
+  var path = [];
+  var current = el;
   while (current && current.tagName) {
     var segment = current.tagName.toLowerCase();
     if (current.id) {
       path.unshift("#" + current.id);
       break;
     }
-    var sibling: SelectorElementLike | null = current;
+    var sibling = current;
     var nth = 1;
     while ((sibling = sibling.previousElementSibling)) {
       if (sibling.tagName === current.tagName) nth++;
@@ -220,18 +204,13 @@ export function buildSelector(el: SelectorElementLike): string {
   return path.join(" > ");
 }
 
-export function getParentChain(el: SelectorElementLike, depth: number): string[] {
-  var chain: string[] = [];
+function getParentChain(el, depth) {
+  var chain = [];
   var current = el.parentElement;
   for (var i = 0; i < depth && current; i++) {
     var description = current.tagName.toLowerCase();
     if (current.id) description += "#" + current.id;
-    var classes = String(current.className || "")
-      .trim()
-      .replace(/ +/g, " ")
-      .split(" ")
-      .slice(0, 2)
-      .join(".");
+    var classes = String(current.className || "").trim().replace(/ +/g, " ").split(" ").slice(0, 2).join(".");
     if (classes) description += "." + classes;
     chain.push(description);
     current = current.parentElement;
@@ -239,8 +218,8 @@ export function getParentChain(el: SelectorElementLike, depth: number): string[]
   return chain;
 }
 
-export function getChildSummary(el: SelectorElementLike, max: number): string[] {
-  var children: string[] = [];
+function getChildSummary(el, max) {
+  var children = [];
   var limit = Math.min(el.children.length, max);
   for (var i = 0; i < limit; i++) {
     var child = el.children[i];
@@ -252,14 +231,13 @@ export function getChildSummary(el: SelectorElementLike, max: number): string[] 
   return children;
 }
 
-export function describeSelectorElement(input: SelectorDescription): BrowserElementSelection {
+function describeSelectorElement(input) {
   var el = input.element;
-  var attributes: Record<string, string> = {};
+  var attributes = {};
   for (var i = 0; i < el.attributes.length; i++) {
-    var attribute = el.attributes[i];
-    attributes[attribute.name] = attribute.value;
+    attributes[el.attributes[i].name] = el.attributes[i].value;
   }
-  var selection: BrowserElementSelection = {
+  var selection = {
     tag: el.tagName.toLowerCase(),
     text: String(input.text || "").substring(0, 500),
     selector: buildSelector(el),
@@ -272,31 +250,15 @@ export function describeSelectorElement(input: SelectorDescription): BrowserElem
       x: Math.round(input.rect.x),
       y: Math.round(input.rect.y),
       width: Math.round(input.rect.width),
-      height: Math.round(input.rect.height),
+      height: Math.round(input.rect.height)
     },
     parentChain: getParentChain(el, 5),
-    children: getChildSummary(el, 8),
+    children: getChildSummary(el, 8)
   };
   if (input.area) selection.area = true;
   return selection;
 }
-
-const selectorHelperSource = [
-  dragRect,
-  rectContainsRect,
-  rectsIntersect,
-  ascendSelection,
-  descendSelection,
-  smallestContainingElement,
-  areaText,
-  firstSelectorClass,
-  buildSelector,
-  getParentChain,
-  getChildSummary,
-  describeSelectorElement,
-]
-  .map((helper) => helper.toString())
-  .join("\n");
+`;
 
 function executeWebviewJavaScript(webview: ElementSelectorWebview, code: string): Promise<unknown> {
   if (!webview.isConnected) {
@@ -394,7 +356,7 @@ function startSelectorResultPolling(input: {
   };
 }
 
-function buildElementSelectorScript(sessionToken: string): string {
+export function buildElementSelectorScript(sessionToken: string): string {
   const token = JSON.stringify(sessionToken);
   return `
     (function() {
@@ -429,8 +391,10 @@ function buildElementSelectorScript(sessionToken: string): string {
       var last = null;
       var current = null;
       var trail = [];
+      var walkOrigin = null;
       var down = null;
       var dragging = false;
+      var SHOW_TEXT = 4; // NodeFilter.SHOW_TEXT, without depending on a page global
       function escapeHtml(value) {
         return String(value).replace(/[&<>"]/g, function(ch) {
           return ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : '&quot;';
@@ -493,6 +457,8 @@ function buildElementSelectorScript(sessionToken: string): string {
         }
         var el = e.target;
         if (!el || el.nodeType !== 1) return;
+        if (el === walkOrigin) return;
+        walkOrigin = el;
         trail = [];
         highlight(el, e);
       }
@@ -558,6 +524,45 @@ function buildElementSelectorScript(sessionToken: string): string {
         result.__paseoSessionToken = sessionToken;
         return result;
       }
+      function collectAreaText(root, rect, limit) {
+        var walker = document.createTreeWalker(root, SHOW_TEXT, null);
+        var parts = [];
+        var total = 0;
+        var node = walker.nextNode();
+        while (node && total < limit) {
+          var parent = node.parentNode;
+          var tag = parent && parent.tagName ? parent.tagName.toLowerCase() : '';
+          var isHidden = tag === 'script' || tag === 'style' || tag === 'noscript' ||
+            String(parent && parent.className || '').indexOf('__paseo') === 0;
+          var value = isHidden ? '' : String(node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+          if (value) {
+            var range = document.createRange();
+            range.selectNodeContents(node);
+            if (rectsIntersect(range.getBoundingClientRect(), rect)) {
+              var remaining = limit - total;
+              parts.push(value.substring(0, remaining));
+              total += Math.min(value.length, remaining);
+            }
+          }
+          if (total >= limit) break;
+          node = walker.nextNode();
+        }
+        return parts.join('\\n').substring(0, limit);
+      }
+      function swallowNextClick() {
+        var timer = null;
+        var swallow = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          document.removeEventListener('click', swallow, true);
+          if (timer !== null) window.clearTimeout(timer);
+        };
+        document.addEventListener('click', swallow, true);
+        timer = window.setTimeout(function() {
+          document.removeEventListener('click', swallow, true);
+        }, 300);
+      }
       function selectArea(rect) {
         areaBox.style.display = 'none';
         var insetX = Math.min(1, rect.width / 2);
@@ -580,14 +585,9 @@ function buildElementSelectorScript(sessionToken: string): string {
           if (chain.length) chains.push(chain);
         }
         var element = smallestContainingElement(chains, rect) || document.body;
-        var nodes = [];
-        var all = document.body.querySelectorAll('*');
-        for (var k = 0; k < all.length; k++) {
-          var node = all[k];
-          if (String(node.className || '').indexOf('__paseo') === 0) continue;
-          nodes.push({ tagName: node.tagName, text: node.innerText || '', rect: node.getBoundingClientRect() });
-        }
-        finish(buildResult(element, rect, areaText(nodes, rect, 500), true));
+        var text = collectAreaText(document.body, rect, 500);
+        swallowNextClick();
+        finish(buildResult(element, rect, text, true));
       }
       function onUp(e) {
         e.preventDefault();
