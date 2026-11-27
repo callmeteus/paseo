@@ -2,6 +2,8 @@ import type { BrowserElementAttachment } from "@/attachments/types";
 
 export type BrowserElementSelection = Omit<BrowserElementAttachment, "formatted" | "comment"> & {
   attributes?: Record<string, string>;
+  /** Set when the selection came from a dragged area instead of an element click. */
+  area?: true;
 };
 
 export type ElementSelectorMode = "annotate" | "screenshot";
@@ -55,6 +57,246 @@ export interface ElementSelectorRuntime {
 }
 
 const SELECTOR_TIMEOUT_MS = 30_000;
+
+export interface SelectorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectorElementLike {
+  tagName: string;
+  id: string;
+  className: string;
+  innerText: string;
+  outerHTML: string;
+  attributes: { length: number; [index: number]: { name: string; value: string } };
+  parentElement: SelectorElementLike | null;
+  firstElementChild: SelectorElementLike | null;
+  previousElementSibling: SelectorElementLike | null;
+  children: { length: number; [index: number]: SelectorElementLike };
+  getBoundingClientRect(): SelectorRect;
+}
+
+export interface SelectionWalk {
+  current: SelectorElementLike;
+  trail: SelectorElementLike[];
+}
+
+export interface AreaTextNode {
+  tagName: string;
+  text: string;
+  rect: SelectorRect;
+}
+
+export interface SelectorDescription {
+  element: SelectorElementLike;
+  rect: SelectorRect;
+  text: string;
+  computedStyles: Record<string, string>;
+  reactSource: BrowserElementSelection["reactSource"];
+  url: string;
+  area?: boolean;
+}
+
+// Stringified into the guest page script, so these bodies stay ES5 and import-free.
+export function dragRect(startX: number, startY: number, endX: number, endY: number): SelectorRect {
+  var x = Math.min(startX, endX);
+  var y = Math.min(startY, endY);
+  return { x: x, y: y, width: Math.abs(endX - startX), height: Math.abs(endY - startY) };
+}
+
+export function rectContainsRect(outer: SelectorRect, inner: SelectorRect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  );
+}
+
+export function rectsIntersect(a: SelectorRect, b: SelectorRect): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+export function ascendSelection(
+  current: SelectorElementLike,
+  trail: readonly SelectorElementLike[],
+): SelectionWalk {
+  var parent = current.parentElement;
+  if (
+    current.tagName.toLowerCase() === "body" ||
+    !parent ||
+    parent.tagName.toLowerCase() === "html"
+  ) {
+    return { current: current, trail: trail.slice() };
+  }
+  var nextTrail = trail.slice();
+  if (nextTrail.length >= 12) nextTrail.shift();
+  nextTrail.push(current);
+  return { current: parent, trail: nextTrail };
+}
+
+export function descendSelection(
+  current: SelectorElementLike,
+  trail: readonly SelectorElementLike[],
+): SelectionWalk {
+  var nextTrail = trail.slice();
+  var previousChild = nextTrail.pop();
+  if (previousChild) return { current: previousChild, trail: nextTrail };
+  if (!current.firstElementChild) return { current: current, trail: nextTrail };
+  return { current: current.firstElementChild, trail: nextTrail };
+}
+
+export function smallestContainingElement(
+  candidateChains: readonly (readonly SelectorElementLike[])[],
+  rect: SelectorRect,
+): SelectorElementLike | null {
+  var best: SelectorElementLike | null = null;
+  var bestArea = Infinity;
+  for (var i = 0; i < candidateChains.length; i++) {
+    var chain = candidateChains[i];
+    for (var j = 0; j < chain.length; j++) {
+      var element = chain[j];
+      var bounds = element.getBoundingClientRect();
+      if (!rectContainsRect(bounds, rect)) continue;
+      var area = bounds.width * bounds.height;
+      if (area < bestArea) {
+        best = element;
+        bestArea = area;
+      }
+    }
+  }
+  return best;
+}
+
+export function areaText(
+  nodes: readonly AreaTextNode[],
+  rect: SelectorRect,
+  maxLength: number,
+): string {
+  var parts: string[] = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    var tag = node.tagName.toLowerCase();
+    if (tag === "script" || tag === "style" || tag === "noscript") continue;
+    if (!rectsIntersect(node.rect, rect)) continue;
+    var text = String(node.text || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text && parts.indexOf(text) === -1) parts.push(text);
+  }
+  return parts.join("\n").substring(0, maxLength);
+}
+
+export function firstSelectorClass(classNames: readonly string[]): string {
+  for (var i = 0; i < classNames.length; i++) {
+    var value = String(classNames[i]).trim();
+    if (value && value.indexOf("__paseo") !== 0) return value;
+  }
+  return "";
+}
+
+export function buildSelector(el: SelectorElementLike): string {
+  if (el.id) return "#" + el.id;
+  var path: string[] = [];
+  var current: SelectorElementLike | null = el;
+  while (current && current.tagName) {
+    var segment = current.tagName.toLowerCase();
+    if (current.id) {
+      path.unshift("#" + current.id);
+      break;
+    }
+    var sibling: SelectorElementLike | null = current;
+    var nth = 1;
+    while ((sibling = sibling.previousElementSibling)) {
+      if (sibling.tagName === current.tagName) nth++;
+    }
+    if (nth > 1) segment += ":nth-of-type(" + nth + ")";
+    path.unshift(segment);
+    current = current.parentElement;
+  }
+  return path.join(" > ");
+}
+
+export function getParentChain(el: SelectorElementLike, depth: number): string[] {
+  var chain: string[] = [];
+  var current = el.parentElement;
+  for (var i = 0; i < depth && current; i++) {
+    var description = current.tagName.toLowerCase();
+    if (current.id) description += "#" + current.id;
+    var classes = String(current.className || "")
+      .trim()
+      .replace(/ +/g, " ")
+      .split(" ")
+      .slice(0, 2)
+      .join(".");
+    if (classes) description += "." + classes;
+    chain.push(description);
+    current = current.parentElement;
+  }
+  return chain;
+}
+
+export function getChildSummary(el: SelectorElementLike, max: number): string[] {
+  var children: string[] = [];
+  var limit = Math.min(el.children.length, max);
+  for (var i = 0; i < limit; i++) {
+    var child = el.children[i];
+    var description = child.tagName.toLowerCase();
+    if (child.id) description += "#" + child.id;
+    children.push(description);
+  }
+  if (el.children.length > max) children.push("...(" + el.children.length + " total)");
+  return children;
+}
+
+export function describeSelectorElement(input: SelectorDescription): BrowserElementSelection {
+  var el = input.element;
+  var attributes: Record<string, string> = {};
+  for (var i = 0; i < el.attributes.length; i++) {
+    var attribute = el.attributes[i];
+    attributes[attribute.name] = attribute.value;
+  }
+  var selection: BrowserElementSelection = {
+    tag: el.tagName.toLowerCase(),
+    text: String(input.text || "").substring(0, 500),
+    selector: buildSelector(el),
+    attributes: attributes,
+    url: input.url,
+    outerHTML: el.outerHTML.substring(0, 2000),
+    computedStyles: input.computedStyles,
+    reactSource: input.reactSource,
+    boundingRect: {
+      x: Math.round(input.rect.x),
+      y: Math.round(input.rect.y),
+      width: Math.round(input.rect.width),
+      height: Math.round(input.rect.height),
+    },
+    parentChain: getParentChain(el, 5),
+    children: getChildSummary(el, 8),
+  };
+  if (input.area) selection.area = true;
+  return selection;
+}
+
+const selectorHelperSource = [
+  dragRect,
+  rectContainsRect,
+  rectsIntersect,
+  ascendSelection,
+  descendSelection,
+  smallestContainingElement,
+  areaText,
+  firstSelectorClass,
+  buildSelector,
+  getParentChain,
+  getChildSummary,
+  describeSelectorElement,
+]
+  .map((helper) => helper.toString())
+  .join("\n");
 
 function executeWebviewJavaScript(webview: ElementSelectorWebview, code: string): Promise<unknown> {
   if (!webview.isConnected) {
@@ -156,6 +398,7 @@ function buildElementSelectorScript(sessionToken: string): string {
   const token = JSON.stringify(sessionToken);
   return `
     (function() {
+      ${selectorHelperSource}
       var sessionToken = ${token};
       if (document.readyState === 'loading' || !document.head || !document.documentElement) {
         return { installed: false, reason: 'document-loading', sessionToken: sessionToken };
@@ -171,10 +414,8 @@ function buildElementSelectorScript(sessionToken: string): string {
         '.__paseo-select-mode iframe, .__paseo-select-mode video, .__paseo-select-mode audio { pointer-events: none !important; }',
         '.__paseo-hover-label { position: fixed; z-index: 2147483647; pointer-events: none; max-width: 360px; padding: 4px 8px; border-radius: 6px; background: rgba(24,24,27,0.96); color: #fff; font: 500 11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; box-shadow: 0 2px 10px rgba(0,0,0,0.35); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
         '.__paseo-hover-label .__paseo-tag { color: #93c5fd; }',
-        '.__paseo-hover-label .__paseo-id { color: #fca5a5; }',
-        '.__paseo-hover-label .__paseo-cls { color: #fcd34d; }',
-        '.__paseo-hover-label .__paseo-dim { color: #a1a1aa; margin-left: 6px; }',
-        '.__paseo-hover-label .__paseo-comp { color: #86efac; margin-left: 6px; }',
+        '.__paseo-hover-label .__paseo-cls { color: #fcd34d; margin-left: 6px; }',
+        '.__paseo-area { position: fixed; z-index: 2147483647; pointer-events: none; box-sizing: border-box; display: none; border: 1px dashed #3b82f6; background: rgba(59,130,246,0.12); }',
       ].join('\\n');
       document.head.appendChild(style);
       document.documentElement.classList.add('__paseo-select-mode');
@@ -182,7 +423,14 @@ function buildElementSelectorScript(sessionToken: string): string {
       hoverLabel.className = '__paseo-hover-label';
       hoverLabel.style.display = 'none';
       document.documentElement.appendChild(hoverLabel);
+      var areaBox = document.createElement('div');
+      areaBox.className = '__paseo-area';
+      document.documentElement.appendChild(areaBox);
       var last = null;
+      var current = null;
+      var trail = [];
+      var down = null;
+      var dragging = false;
       function escapeHtml(value) {
         return String(value).replace(/[&<>"]/g, function(ch) {
           return ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : '&quot;';
@@ -191,43 +439,33 @@ function buildElementSelectorScript(sessionToken: string): string {
       function describeElement(el) {
         var tag = el.tagName ? el.tagName.toLowerCase() : 'node';
         var parts = ['<span class="__paseo-tag">' + escapeHtml(tag) + '</span>'];
-        if (el.id) {
-          parts.push('<span class="__paseo-id">#' + escapeHtml(el.id) + '</span>');
-        }
-        if (el.classList && el.classList.length) {
-          var cls = Array.prototype.slice.call(el.classList, 0, 2)
-            .filter(function(c) { return c.indexOf('__paseo') !== 0; })
-            .map(function(c) { return '.' + escapeHtml(c); })
-            .join('');
-          if (cls) parts.push('<span class="__paseo-cls">' + cls + '</span>');
-        }
-        var comp = getReactSource(el);
-        if (comp && comp.componentName) {
-          parts.push('<span class="__paseo-comp">&lt;' + escapeHtml(comp.componentName) + '&gt;</span>');
-        }
-        var rect = el.getBoundingClientRect();
-        parts.push('<span class="__paseo-dim">' + Math.round(rect.width) + '×' + Math.round(rect.height) + '</span>');
-        return { html: parts.join(''), rect: rect };
+        var classes = el.classList ? Array.prototype.slice.call(el.classList, 0) : String(el.className || '').split(/\\s+/);
+        var cls = firstSelectorClass(classes);
+        if (cls) parts.push('<span class="__paseo-cls">.' + escapeHtml(cls) + '</span>');
+        return { html: parts.join(''), rect: el.getBoundingClientRect() };
       }
       function positionLabel(rect, e) {
         var lw = hoverLabel.offsetWidth || 0;
         var lh = hoverLabel.offsetHeight || 0;
         var top = rect.top - lh - 6;
         if (top < 4) top = rect.bottom + 6;
-        if (top + lh > window.innerHeight - 4) top = Math.max(4, e.clientY - lh - 6);
+        if (top + lh > window.innerHeight - 4) top = Math.max(4, (e ? e.clientY : rect.top) - lh - 6);
         var left = rect.left;
         if (left + lw > window.innerWidth - 4) left = Math.max(4, window.innerWidth - lw - 4);
         if (left < 4) left = 4;
         hoverLabel.style.top = Math.round(top) + 'px';
         hoverLabel.style.left = Math.round(left) + 'px';
       }
-      function onMove(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (last) last.classList.remove('__paseo-hover');
-        var el = e.target;
+      function highlight(el, e) {
+        if (last && last !== el) last.classList.remove('__paseo-hover');
+        if (!el) {
+          last = null;
+          hoverLabel.style.display = 'none';
+          return;
+        }
         el.classList.add('__paseo-hover');
         last = el;
+        current = el;
         try {
           var info = describeElement(el);
           hoverLabel.innerHTML = info.html;
@@ -237,19 +475,39 @@ function buildElementSelectorScript(sessionToken: string): string {
           hoverLabel.style.display = 'none';
         }
       }
-      function buildSelector(el) {
-        if (el.id) return '#' + el.id;
-        var path = [];
-        while (el && el.nodeType === 1) {
-          var seg = el.tagName.toLowerCase();
-          if (el.id) { path.unshift('#' + el.id); break; }
-          var sib = el, nth = 1;
-          while (sib = sib.previousElementSibling) { if (sib.tagName === el.tagName) nth++; }
-          if (nth > 1) seg += ':nth-of-type(' + nth + ')';
-          path.unshift(seg);
-          el = el.parentElement;
+      function onMove(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (down) {
+          var rect = dragRect(down.x, down.y, e.clientX, e.clientY);
+          if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) dragging = true;
+          if (dragging) {
+            areaBox.style.display = 'block';
+            areaBox.style.left = Math.round(rect.x) + 'px';
+            areaBox.style.top = Math.round(rect.y) + 'px';
+            areaBox.style.width = Math.round(rect.width) + 'px';
+            areaBox.style.height = Math.round(rect.height) + 'px';
+            highlight(null, null);
+            return;
+          }
         }
-        return path.join(' > ');
+        var el = e.target;
+        if (!el || el.nodeType !== 1) return;
+        trail = [];
+        highlight(el, e);
+      }
+      function onDown(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (down) return;
+        down = { x: e.clientX, y: e.clientY };
+        dragging = false;
+      }
+      function elementsAtPoint(x, y) {
+        if (document.elementsFromPoint) return document.elementsFromPoint(x, y) || [];
+        var el = document.elementFromPoint(x, y);
+        return el ? [el] : [];
       }
       function getReactSource(el) {
         var keys = Object.keys(el);
@@ -273,29 +531,6 @@ function buildElementSelectorScript(sessionToken: string): string {
         }
         return null;
       }
-      function getParentChain(el, depth) {
-        var chain = [];
-        var cur = el.parentElement;
-        for (var i = 0; i < (depth || 5) && cur; i++) {
-          var desc = cur.tagName.toLowerCase();
-          if (cur.id) desc += '#' + cur.id;
-          if (cur.className && typeof cur.className === 'string') { var cls = cur.className.trim().replace(/  +/g, ' ').split(' ').slice(0,2).join('.'); if (cls) desc += '.' + cls; }
-          chain.push(desc);
-          cur = cur.parentElement;
-        }
-        return chain;
-      }
-      function getChildSummary(el, max) {
-        var kids = [];
-        for (var i = 0; i < Math.min(el.children.length, max || 8); i++) {
-          var c = el.children[i];
-          var desc = c.tagName.toLowerCase();
-          if (c.id) desc += '#' + c.id;
-          kids.push(desc);
-        }
-        if (el.children.length > (max || 8)) kids.push('...(' + el.children.length + ' total)');
-        return kids;
-      }
       function getRelevantStyles(el) {
         var cs = window.getComputedStyle(el);
         var pick = ['display','position','width','height','color','background-color','font-size','font-family','padding','margin','border','flex','grid-template-columns','gap','overflow','opacity','z-index'];
@@ -306,39 +541,100 @@ function buildElementSelectorScript(sessionToken: string): string {
         });
         return out;
       }
+      function finish(result) {
+        destroy();
+        window.__paseoSelectorResult = result;
+      }
+      function buildResult(el, rect, text, isArea) {
+        var result = describeSelectorElement({
+          element: el,
+          rect: rect,
+          text: text,
+          computedStyles: getRelevantStyles(el),
+          reactSource: getReactSource(el),
+          url: location.href,
+          area: isArea
+        });
+        result.__paseoSessionToken = sessionToken;
+        return result;
+      }
+      function selectArea(rect) {
+        areaBox.style.display = 'none';
+        var insetX = Math.min(1, rect.width / 2);
+        var insetY = Math.min(1, rect.height / 2);
+        var left = rect.x + insetX;
+        var right = rect.x + rect.width - insetX;
+        var top = rect.y + insetY;
+        var bottom = rect.y + rect.height - insetY;
+        var points = [
+          [left, top], [right, top], [left, bottom], [right, bottom],
+          [rect.x + rect.width / 2, rect.y + rect.height / 2]
+        ];
+        var chains = [];
+        for (var i = 0; i < points.length; i++) {
+          var stack = elementsAtPoint(points[i][0], points[i][1]);
+          var chain = [];
+          for (var j = 0; j < stack.length && chain.length < 24; j++) {
+            if (stack[j].nodeType === 1) chain.push(stack[j]);
+          }
+          if (chain.length) chains.push(chain);
+        }
+        var element = smallestContainingElement(chains, rect) || document.body;
+        var nodes = [];
+        var all = document.body.querySelectorAll('*');
+        for (var k = 0; k < all.length; k++) {
+          var node = all[k];
+          if (String(node.className || '').indexOf('__paseo') === 0) continue;
+          nodes.push({ tagName: node.tagName, text: node.innerText || '', rect: node.getBoundingClientRect() });
+        }
+        finish(buildResult(element, rect, areaText(nodes, rect, 500), true));
+      }
+      function onUp(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (!down) return;
+        var start = down;
+        down = null;
+        if (!dragging) return;
+        dragging = false;
+        selectArea(dragRect(start.x, start.y, e.clientX, e.clientY));
+      }
       function onClick(e) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
+        down = null;
+        dragging = false;
         var el = e.target;
-        if (last) last.classList.remove('__paseo-hover');
-        hoverLabel.style.display = 'none';
-        var attrs = {};
-        for (var i = 0; i < el.attributes.length; i++) {
-          attrs[el.attributes[i].name] = el.attributes[i].value;
-        }
+        if (!el || el.nodeType !== 1) return;
         var rect = el.getBoundingClientRect();
-        var result = {
-          tag: el.tagName.toLowerCase(),
-          text: (el.innerText || '').substring(0, 500),
-          selector: buildSelector(el),
-          attributes: attrs,
-          url: location.href,
-          outerHTML: el.outerHTML.substring(0, 2000),
-          computedStyles: getRelevantStyles(el),
-          __paseoSessionToken: sessionToken,
-          boundingRect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
-          reactSource: getReactSource(el),
-          parentChain: getParentChain(el, 5),
-          children: getChildSummary(el, 8)
-        };
-        destroy();
-        window.__paseoSelectorResult = result;
+        finish(buildResult(el, rect, (el.innerText || '').substring(0, 500), false));
       }
       function onKey(e) {
         if (e.key === 'Escape') {
           destroy();
           window.__paseoSelectorResult = { __cancelled: true, __paseoSessionToken: sessionToken };
+          return;
+        }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!current) return;
+          var walk = e.key === 'ArrowUp' ? ascendSelection(current, trail) : descendSelection(current, trail);
+          current = walk.current;
+          trail = walk.trail;
+          highlight(current, null);
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!current) return;
+          var rect = current.getBoundingClientRect();
+          finish(buildResult(current, rect, (current.innerText || '').substring(0, 500), false));
         }
       }
       function blockEvent(e) {
@@ -348,12 +644,13 @@ function buildElementSelectorScript(sessionToken: string): string {
       }
       function destroy() {
         document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('pointermove', onMove, true);
+        document.removeEventListener('mousedown', onDown, true);
+        document.removeEventListener('pointerdown', onDown, true);
+        document.removeEventListener('mouseup', onUp, true);
+        document.removeEventListener('pointerup', onUp, true);
         document.removeEventListener('click', onClick, true);
         document.removeEventListener('keydown', onKey, true);
-        document.removeEventListener('mousedown', blockEvent, true);
-        document.removeEventListener('mouseup', blockEvent, true);
-        document.removeEventListener('pointerdown', blockEvent, true);
-        document.removeEventListener('pointerup', blockEvent, true);
         document.removeEventListener('touchstart', blockEvent, true);
         document.removeEventListener('touchend', blockEvent, true);
         document.removeEventListener('focus', blockEvent, true);
@@ -361,16 +658,18 @@ function buildElementSelectorScript(sessionToken: string): string {
         document.documentElement.classList.remove('__paseo-select-mode');
         if (last) last.classList.remove('__paseo-hover');
         if (hoverLabel.parentNode) hoverLabel.parentNode.removeChild(hoverLabel);
+        if (areaBox.parentNode) areaBox.parentNode.removeChild(areaBox);
         style.remove();
         window.__paseoSelector = null;
       }
       document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('pointermove', onMove, true);
+      document.addEventListener('mousedown', onDown, true);
+      document.addEventListener('pointerdown', onDown, true);
+      document.addEventListener('mouseup', onUp, true);
+      document.addEventListener('pointerup', onUp, true);
       document.addEventListener('click', onClick, true);
       document.addEventListener('keydown', onKey, true);
-      document.addEventListener('mousedown', blockEvent, true);
-      document.addEventListener('mouseup', blockEvent, true);
-      document.addEventListener('pointerdown', blockEvent, true);
-      document.addEventListener('pointerup', blockEvent, true);
       document.addEventListener('touchstart', blockEvent, true);
       document.addEventListener('touchend', blockEvent, true);
       document.addEventListener('focus', blockEvent, true);
