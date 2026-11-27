@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type CSSProperties,
@@ -74,6 +75,12 @@ import {
   type BrowserElementSelection,
   type ElementSelectorOutcome,
 } from "./element-selector.electron";
+import {
+  annotateModeReducer,
+  INITIAL_ANNOTATE_MODE_STATE,
+  type AnnotateModeEvent,
+  type BrowserSelectorKind,
+} from "./annotate-mode";
 import {
   formatElementAttachment,
   type BrowserElementAnnotation,
@@ -689,18 +696,26 @@ export function BrowserPane({
   browserRef.current = browser;
   const pendingNavigationUrlRef = useRef<string | null>(null);
   const annotationMarkersRef = useRef<BrowserAnnotationMarker[]>([]);
-  const [selectorMode, setSelectorMode] = useState<"annotate" | "screenshot" | null>(null);
+  const [annotateMode, dispatchMode] = useReducer(annotateModeReducer, INITIAL_ANNOTATE_MODE_STATE);
+  const annotateModeRef = useRef(annotateMode);
+  annotateModeRef.current = annotateMode;
+  const dispatchModeNow = useCallback((event: AnnotateModeEvent) => {
+    annotateModeRef.current = annotateModeReducer(annotateModeRef.current, event);
+    dispatchMode(event);
+  }, []);
   const selectorControllerRef = useRef<ReturnType<typeof createElementSelectorController> | null>(
     null,
   );
   if (!selectorControllerRef.current) {
     selectorControllerRef.current = createElementSelectorController();
   }
-  const selectorActive = selectorMode !== null;
+  const startedGenerationRef = useRef(0);
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [pendingSelection, setPendingSelection] = useState<BrowserElementSelection | null>(null);
+  const pendingSelectionRef = useRef(pendingSelection);
+  pendingSelectionRef.current = pendingSelection;
   // Screenshot capture starts at selection time (overlay already torn down, no
   // scroll drift). It stays paired with its selection until submission.
   const pendingCaptureRef = useRef(EMPTY_ANNOTATION_CAPTURE_STATE);
@@ -853,6 +868,7 @@ export function BrowserPane({
     const handleStartLoading = () => {
       selectorControllerRef.current?.stopForWebview(webview);
       clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       updateBrowser(browserId, { isLoading: true, lastError: null });
       syncNavigationState({ syncUrl: false });
     };
@@ -866,6 +882,7 @@ export function BrowserPane({
           ? ((event as Event & { url?: string }).url ?? "")
           : (webview.getURL?.() ?? webview.getAttribute("src") ?? "");
       clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       const normalized = normalizeWorkspaceBrowserUrl(nextUrl);
       const previousUrl = browserRef.current?.url ?? initialUrlRef.current;
       pendingNavigationUrlRef.current = null;
@@ -888,6 +905,7 @@ export function BrowserPane({
         return;
       }
       clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       const normalized = normalizeWorkspaceBrowserUrl(nextUrl);
       pendingNavigationUrlRef.current = normalized;
       updateBrowserRef.current(browserIdRef.current, {
@@ -921,6 +939,7 @@ export function BrowserPane({
       });
     };
     const handleDomReady = () => {
+      dispatchModeNow({ type: "page-ready" });
       syncNavigationState();
       // The previous page's overlay is gone after a load; re-apply markers for
       // the freshly loaded document.
@@ -1302,44 +1321,44 @@ export function BrowserPane({
 
   const handleElementSelectorOutcome = useCallback(
     (outcome: ElementSelectorOutcome) => {
-      setSelectorMode(null);
       if (outcome.type === "selected") {
+        dispatchModeNow({ type: "selection", kind: outcome.mode });
         handleSelectorResult(outcome.selection, outcome.mode);
       } else if (outcome.type === "failed") {
+        dispatchModeNow({ type: outcome.reason === "timeout" ? "timeout" : "start-failed" });
         showSelectorFailure(outcome.reason);
       }
     },
-    [handleSelectorResult, showSelectorFailure],
+    [dispatchModeNow, handleSelectorResult, showSelectorFailure],
   );
 
   const startElementSelector = useCallback(
-    (mode: "annotate" | "screenshot") => {
-      if (mode === "annotate" && !workspaceAttachmentScopeKey) {
+    (kind: BrowserSelectorKind) => {
+      if (kind === "annotate" && !workspaceAttachmentScopeKey) {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure("unavailable");
         return;
       }
       const webview = webviewRef.current;
       const controller = selectorControllerRef.current;
       if (!webview || !controller) {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure("unavailable");
         return;
       }
 
       const startResult = controller.start({
         webview,
-        mode,
+        mode: kind,
         onFinish: handleElementSelectorOutcome,
       });
       if (startResult !== "started") {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure(startResult);
-        return;
       }
-
-      clearPendingAnnotation();
-      setSelectorMode(mode);
     },
     [
-      clearPendingAnnotation,
+      dispatchModeNow,
       handleElementSelectorOutcome,
       showSelectorFailure,
       workspaceAttachmentScopeKey,
@@ -1348,8 +1367,25 @@ export function BrowserPane({
 
   const cancelElementSelector = useCallback(() => {
     selectorControllerRef.current?.cancel();
-    setSelectorMode(null);
-  }, []);
+    dispatchModeNow({ type: "cancel-selector" });
+  }, [dispatchModeNow]);
+
+  useEffect(() => {
+    if (!annotateMode.selectorInstalled || annotateMode.cardPending || !annotateMode.selectorKind) {
+      return;
+    }
+    if (startedGenerationRef.current === annotateMode.selectorGeneration) {
+      return;
+    }
+    startedGenerationRef.current = annotateMode.selectorGeneration;
+    startElementSelector(annotateMode.selectorKind);
+  }, [
+    annotateMode.cardPending,
+    annotateMode.selectorGeneration,
+    annotateMode.selectorInstalled,
+    annotateMode.selectorKind,
+    startElementSelector,
+  ]);
 
   const submitAnnotation = useCallback(
     async (annotation: BrowserElementAnnotation) => {
@@ -1361,6 +1397,7 @@ export function BrowserPane({
       if (!selection) {
         return;
       }
+      dispatchModeNow({ type: "submit" });
       const screenshot = await resolveAnnotationScreenshot(captureState, captureId);
       pendingCaptureRef.current = clearAnnotationCaptureIfCurrent(
         pendingCaptureRef.current,
@@ -1378,20 +1415,14 @@ export function BrowserPane({
           ...(screenshot ? { screenshot } : {}),
         }),
       );
-      startElementSelector("annotate");
     },
-    [
-      addElementAttachment,
-      batchEdits,
-      clearPendingHighlight,
-      pendingSelection,
-      startElementSelector,
-    ],
+    [addElementAttachment, batchEdits, clearPendingHighlight, dispatchModeNow, pendingSelection],
   );
 
   const cancelAnnotation = useCallback(() => {
     clearPendingAnnotation();
-  }, [clearPendingAnnotation]);
+    dispatchModeNow({ type: "cancel-card" });
+  }, [clearPendingAnnotation, dispatchModeNow]);
 
   const sendQueuedAnnotations = useCallback(() => {
     if (annotationQueue.length === 0) {
@@ -1487,21 +1518,46 @@ export function BrowserPane({
     [],
   );
 
+  const turnOffAnnotateMode = useCallback(() => {
+    dispatchModeNow({ type: "turn-off" });
+    selectorControllerRef.current?.cancel();
+    clearPendingAnnotation();
+  }, [clearPendingAnnotation, dispatchModeNow]);
+
   const handleToggleElementSelector = useCallback(() => {
-    if (selectorActive) {
-      cancelElementSelector();
+    if (annotateModeRef.current.annotateMode) {
+      turnOffAnnotateMode();
       return;
     }
-    startElementSelector("annotate");
-  }, [cancelElementSelector, selectorActive, startElementSelector]);
+    dispatchModeNow({ type: "toggle-annotate" });
+  }, [dispatchModeNow, turnOffAnnotateMode]);
 
   const handleToggleScreenshot = useCallback(() => {
-    if (selectorActive) {
+    const current = annotateModeRef.current;
+    if (current.selectorKind === "screenshot" && current.selectorInstalled) {
       cancelElementSelector();
       return;
     }
-    startElementSelector("screenshot");
-  }, [cancelElementSelector, selectorActive, startElementSelector]);
+    dispatchModeNow({ type: "start-screenshot" });
+  }, [cancelElementSelector, dispatchModeNow]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || pendingSelectionRef.current) {
+        return;
+      }
+      if (!annotateModeRef.current.annotateMode) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      turnOffAnnotateMode();
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [turnOffAnnotateMode]);
 
   useKeyboardActionHandler({
     actions: ["browser.annotate.toggle"],
@@ -1569,19 +1625,23 @@ export function BrowserPane({
   const annotateIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
-      selectorMode === "annotate" && styles.selectorActiveButton,
+      annotateMode.annotateMode && styles.selectorActiveButton,
       (hovered || pressed) && styles.iconButtonHovered,
     ],
-    [selectorMode],
+    [annotateMode.annotateMode],
   );
   const screenshotIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
-      selectorMode === "screenshot" && styles.selectorActiveButton,
+      annotateMode.selectorKind === "screenshot" &&
+        annotateMode.selectorInstalled &&
+        styles.selectorActiveButton,
       (hovered || pressed) && styles.iconButtonHovered,
     ],
-    [selectorMode],
+    [annotateMode.selectorInstalled, annotateMode.selectorKind],
   );
+  const screenshotActive =
+    annotateMode.selectorKind === "screenshot" && annotateMode.selectorInstalled;
 
   const selectedDeviceSizeId = useMemo(
     () => deviceSizeIdForViewport(browserViewport),
@@ -1711,7 +1771,7 @@ export function BrowserPane({
           </ToolbarButton>
           <ToolbarButton
             label={t("workspace.browser.controls.annotate")}
-            active={selectorMode === "annotate"}
+            active={annotateMode.annotateMode}
             onPress={handleToggleElementSelector}
             style={annotateIconButtonStyle}
             tooltipDescription={t("workspace.browser.controls.annotateDescription")}
@@ -1719,26 +1779,22 @@ export function BrowserPane({
           >
             <MousePointer2
               size={16}
-              color={
-                selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
+              color={annotateMode.annotateMode ? theme.colors.accent : theme.colors.foregroundMuted}
             />
           </ToolbarButton>
           <ToolbarButton
             label={
-              selectorMode === "screenshot"
+              screenshotActive
                 ? t("workspace.browser.controls.cancelSelector")
                 : t("workspace.browser.controls.screenshotElement")
             }
-            active={selectorMode === "screenshot"}
+            active={screenshotActive}
             onPress={handleToggleScreenshot}
             style={screenshotIconButtonStyle}
           >
             <Camera
               size={16}
-              color={
-                selectorMode === "screenshot" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
+              color={screenshotActive ? theme.colors.accent : theme.colors.foregroundMuted}
             />
           </ToolbarButton>
         </View>
@@ -1750,11 +1806,11 @@ export function BrowserPane({
           </Text>
         </View>
       ) : null}
-      {selectorActive || annotationQueue.length > 0 ? (
+      {annotateMode.annotateMode || annotationQueue.length > 0 ? (
         <AnnotationHintBar
-          isSelecting={selectorActive}
+          isSelecting={annotateMode.annotateMode}
           queuedEdits={queuedEditViews}
-          onCancel={cancelElementSelector}
+          onCancel={turnOffAnnotateMode}
           onSend={sendQueuedAnnotations}
           onRemove={removeQueuedAnnotation}
           onClearAll={clearQueuedAnnotations}
