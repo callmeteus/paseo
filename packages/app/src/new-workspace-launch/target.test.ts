@@ -4,6 +4,9 @@ import {
   BLANK_TERMINAL_PROFILE_ID,
   CHAT_LAUNCH_TARGET,
   isBlankTerminalTarget,
+  maestroLaunchTarget,
+  OPENUI_CHAT_LAUNCH_TARGET,
+  resolveLaunchPresentation,
   resolveLaunchProfile,
   resolveLaunchTarget,
   terminalLaunchTarget,
@@ -78,5 +81,24 @@ describe("isBlankTerminalTarget", () => {
     expect(isBlankTerminalTarget(terminalLaunchTarget(BLANK_TERMINAL_PROFILE_ID))).toBe(true);
     expect(isBlankTerminalTarget(terminalLaunchTarget("claude"))).toBe(false);
     expect(isBlankTerminalTarget(CHAT_LAUNCH_TARGET)).toBe(false);
+  });
+});
+
+describe("resolveLaunchPresentation", () => {
+  it("reads Maestro as Maestro rather than Agent", () => {
+    expect(resolveLaunchPresentation(maestroLaunchTarget("workspace"))).toBe("maestro");
+    expect(resolveLaunchPresentation(maestroLaunchTarget("all"))).toBe("maestro");
+  });
+
+  it("keeps OpenUI chat as Chat and a plain chat as Agent", () => {
+    expect(resolveLaunchPresentation(OPENUI_CHAT_LAUNCH_TARGET)).toBe("chat");
+    expect(resolveLaunchPresentation(CHAT_LAUNCH_TARGET)).toBe("agent");
+  });
+
+  it("reads every terminal target as Terminal", () => {
+    expect(resolveLaunchPresentation(terminalLaunchTarget(BLANK_TERMINAL_PROFILE_ID))).toBe(
+      "terminal",
+    );
+    expect(resolveLaunchPresentation(terminalLaunchTarget("codex"))).toBe("terminal");
   });
 });

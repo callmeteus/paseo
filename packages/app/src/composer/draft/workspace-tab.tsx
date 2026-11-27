@@ -462,7 +462,11 @@ function buildDraftAgentSnapshot(input: {
     controls: composerState.agentControls.optionControls?.controls,
     thinkingOptionId,
     parentAgentId: null,
-    labels: mergeOpenUIChatLabels(undefined, input.openui === true),
+    labels: mergeMaestroLabels(
+      mergeOpenUIChatLabels(undefined, input.openui === true),
+      input.maestro === true,
+      input.maestroScope ?? "workspace",
+    ),
   };
 }
 
