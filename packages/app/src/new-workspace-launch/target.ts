@@ -24,6 +24,16 @@ export function isMaestroChatTarget(target: LaunchTarget): boolean {
   return target.kind === "chat" && target.maestro === true;
 }
 
+export type LaunchPresentation = "chat" | "agent" | "maestro" | "terminal";
+
+/** The noun and icon a target reads as. Maestro is a mode of its own, not an agent. */
+export function resolveLaunchPresentation(target: LaunchTarget): LaunchPresentation {
+  if (target.kind !== "chat") return "terminal";
+  if (isMaestroChatTarget(target)) return "maestro";
+  if (isOpenUIChatTarget(target)) return "chat";
+  return "agent";
+}
+
 export function isBlankTerminalTarget(target: LaunchTarget): boolean {
   return target.kind === "terminal" && target.profileId === BLANK_TERMINAL_PROFILE_ID;
 }

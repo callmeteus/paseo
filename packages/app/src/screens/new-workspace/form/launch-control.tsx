@@ -28,12 +28,12 @@ import {
   BLANK_TERMINAL_PROFILE_ID,
   CHAT_LAUNCH_TARGET,
   isBlankTerminalTarget,
-  isMaestroChatTarget,
-  isOpenUIChatTarget,
   maestroLaunchTarget,
   OPENUI_CHAT_LAUNCH_TARGET,
+  resolveLaunchPresentation,
   resolveLaunchProfile,
   terminalLaunchTarget,
+  type LaunchPresentation,
   type LaunchTarget,
 } from "@/new-workspace-launch/target";
 import {
@@ -53,6 +53,19 @@ const chatIcon = <ThemedMessageCircle size={ICON_SIZE.sm} uniProps={mutedColorMa
 const agentIcon = <ThemedBot size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
 const blankTerminalIcon = <ThemedSquareTerminal size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
 const maestroIcon = <ThemedSparkles size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
+
+const launchLabelKeys: Record<LaunchPresentation, string> = {
+  chat: "newWorkspace.launch.chat",
+  agent: "newWorkspace.launch.agent",
+  maestro: "composer.maestroControl.title",
+  terminal: "newWorkspace.launch.terminal",
+};
+
+const chatModeIcons: Record<Exclude<LaunchPresentation, "terminal">, ReactElement> = {
+  chat: chatIcon,
+  agent: agentIcon,
+  maestro: maestroIcon,
+};
 
 /** Owns its own leading icon and select callback so neither is rebuilt per render of the menu. */
 function LaunchProfileMenuItem({
@@ -99,23 +112,20 @@ export interface LaunchControlProps {
 }
 
 function TriggerIcon({
-  target,
+  presentation,
   profile,
 }: {
-  target: LaunchTarget;
+  presentation: LaunchPresentation;
   profile: TerminalProfile | null;
 }): ReactElement {
-  if (target.kind === "chat") {
-    return isOpenUIChatTarget(target) ? (
-      <ThemedMessageCircle size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
+  if (presentation === "terminal") {
+    return profile ? (
+      <TerminalProfileIcon iconKey={getTerminalProfileIcon(profile)} />
     ) : (
-      <ThemedBot size={ICON_SIZE.sm} uniProps={mutedColorMapping} />
+      blankTerminalIcon
     );
   }
-  if (profile) {
-    return <TerminalProfileIcon iconKey={getTerminalProfileIcon(profile)} />;
-  }
-  return <ThemedSquareTerminal size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
+  return chatModeIcons[presentation];
 }
 
 /**
@@ -140,22 +150,18 @@ export function LaunchControl({
   );
 
   const selectedProfile = useMemo(() => resolveLaunchProfile(target, profiles), [target, profiles]);
+  const presentation = useMemo(() => resolveLaunchPresentation(target), [target]);
   const triggerStyle = useFieldTriggerStyle(variant, disabled);
   const triggerIcon = useMemo(
-    () => <TriggerIcon target={target} profile={selectedProfile} />,
-    [selectedProfile, target],
+    () => <TriggerIcon presentation={presentation} profile={selectedProfile} />,
+    [presentation, selectedProfile],
   );
 
   // A profile's own name and logo say nothing about where it runs: a row
   // reading "(openai logo) Codex" is indistinguishable from a chat Codex agent.
   // Leading with the noun fixes that, and de-emphasising the profile name keeps
   // "Terminal" the thing you read first.
-  const triggerLabel = (() => {
-    if (target.kind !== "chat") return t("newWorkspace.launch.terminal");
-    return isOpenUIChatTarget(target)
-      ? t("newWorkspace.launch.chat")
-      : t("newWorkspace.launch.agent");
-  })();
+  const triggerLabel = t(launchLabelKeys[presentation]);
 
   const selectChat = useCallback(() => onChange(OPENUI_CHAT_LAUNCH_TARGET), [onChange]);
   const selectAgent = useCallback(() => onChange(CHAT_LAUNCH_TARGET), [onChange]);
@@ -214,7 +220,7 @@ export function LaunchControl({
         <DropdownMenuItem
           testID="new-workspace-launch-option-chat"
           onSelect={selectChat}
-          selected={isOpenUIChatTarget(target)}
+          selected={presentation === "chat"}
           leading={chatIcon}
         >
           {t("newWorkspace.launch.chat")}
@@ -222,9 +228,7 @@ export function LaunchControl({
         <DropdownMenuItem
           testID="new-workspace-launch-option-agent"
           onSelect={selectAgent}
-          selected={
-            target.kind === "chat" && !isOpenUIChatTarget(target) && !isMaestroChatTarget(target)
-          }
+          selected={presentation === "agent"}
           leading={agentIcon}
         >
           {t("newWorkspace.launch.agent")}
@@ -233,7 +237,7 @@ export function LaunchControl({
           <DropdownMenuItem
             testID="new-workspace-launch-option-maestro"
             onSelect={selectMaestro}
-            selected={isMaestroChatTarget(target)}
+            selected={presentation === "maestro"}
             leading={maestroIcon}
           >
             {t("composer.maestroControl.title")}
