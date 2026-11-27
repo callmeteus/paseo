@@ -366,6 +366,25 @@ describe("keyboard-shortcuts", () => {
       payload: { kind: "mode-cycle" },
     },
     {
+      name: "annotates with Ctrl+Shift+D from inside the browser",
+      event: { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true, focusScope: "browser" },
+      action: "browser.annotate.toggle",
+    },
+    {
+      name: "annotates with Cmd+Shift+D from inside the browser on mac",
+      event: { key: "D", code: "KeyD", metaKey: true, shiftKey: true },
+      context: { isMac: true, usesDesktopBindings: true, focusScope: "browser" },
+      action: "browser.annotate.toggle",
+    },
+    {
+      name: "keeps Ctrl+Shift+D as the voice toggle outside the browser",
+      event: { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, focusScope: "message-input" },
+      action: "message-input.action",
+      payload: { kind: "voice-toggle" },
+    },
+    {
       name: "routes space to voice mute toggle outside editable scopes",
       event: { key: " ", code: "Space" },
       context: { focusScope: "other" },
@@ -588,6 +607,11 @@ describe("keyboard-shortcuts", () => {
       name: "keeps Cmd+Shift+ArrowLeft available for generic editable selection",
       event: { key: "ArrowLeft", code: "ArrowLeft", metaKey: true, shiftKey: true },
       context: { isMac: true, focusScope: "editable" },
+    },
+    {
+      name: "does not bind browser annotation on web",
+      event: { key: "d", code: "KeyD", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: false, focusScope: "browser" },
     },
     {
       name: "keeps space typing available in message input",
@@ -928,7 +952,9 @@ describe("keyboard-shortcut help sections", () => {
     const openProject = findRow(sections, "new-agent");
     const cycleAgentMode = findRow(sections, "cycle-agent-mode");
     const showShortcuts = findRow(sections, "show-shortcuts");
+    const annotate = findRow(sections, "annotate");
 
+    expect(annotate?.labelKey).toBe("settings.shortcuts.help.annotate");
     expect(workspaces?.titleKey).toBe("settings.shortcuts.sections.workspaces");
     expect(layout?.titleKey).toBe("settings.shortcuts.sections.layout");
     expect(openProject?.labelKey).toBe("settings.shortcuts.help.openProject");

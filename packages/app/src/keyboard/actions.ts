@@ -60,6 +60,7 @@ export type KeyboardActionId =
   | "workspace.pin"
   | "view.toggle.focus"
   | "theme.cycle"
+  | "browser.annotate.toggle"
   | "message-input.action";
 
 export type KeyboardShortcutPayload =

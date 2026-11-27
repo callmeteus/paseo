@@ -115,7 +115,9 @@ export function getWorkspaceAttachmentPillContent(
   if (attachment.kind === "browser_element") {
     return {
       icon: attachmentBrowserIcon,
-      title: attachment.attachment.tag,
+      title: attachment.attachment.area
+        ? t("composer.attachments.area")
+        : attachment.attachment.tag,
       subtitle: t("composer.attachments.element"),
     };
   }

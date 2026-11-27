@@ -195,6 +195,7 @@ export const SHORTCUT_HELP_ROW_ORDER: Record<ShortcutSectionId, readonly string[
     "workspace-pane-move-tab-up",
     "workspace-pane-move-tab-down",
     "workspace-pane-close",
+    "annotate",
   ],
   layout: ["toggle-left-sidebar", "toggle-right-sidebar", "toggle-both-sidebars", "toggle-focus"],
   "agent-input": [
@@ -219,6 +220,7 @@ const SHORTCUT_HELP_LABEL_KEYS: Record<string, string> = {
   "workspace-tab-target-agent": "workspace.tabs.actions.newAgent",
   "workspace-tab-target-chat": "workspace.tabs.fallback.chat",
   "workspace-tab-target-browser": "workspace.tabs.actions.newBrowser",
+  annotate: "settings.shortcuts.help.annotate",
   "workspace-tab-target-changes": "workspace.tabs.actions.changes",
   "workspace-tab-target-files": "workspace.tabs.actions.files",
   "workspace-tab-close-current": "settings.shortcuts.help.closeCurrentTab",
@@ -982,6 +984,46 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     },
   },
 
+  // --- Browser annotation ---
+  // Mod+Shift+D is also the voice-mode toggle outside the browser. Both bindings
+  // are published to the webview, so focus scope decides which one fires.
+  {
+    id: "browser-annotate-cmd-shift-d-mac",
+    action: "browser.annotate.toggle",
+    combo: "Cmd+Shift+D",
+    repeat: false,
+    when: {
+      mac: true,
+      desktopBindings: true,
+      commandCenter: false,
+      terminal: false,
+      focusScope: "browser",
+    },
+    help: {
+      id: "annotate",
+      section: "tabs-panes",
+      label: "Annotate",
+    },
+  },
+  {
+    id: "browser-annotate-ctrl-shift-d-non-mac",
+    action: "browser.annotate.toggle",
+    combo: "Ctrl+Shift+D",
+    repeat: false,
+    when: {
+      mac: false,
+      desktopBindings: true,
+      commandCenter: false,
+      terminal: false,
+      focusScope: "browser",
+    },
+    help: {
+      id: "annotate",
+      section: "tabs-panes",
+      label: "Annotate",
+    },
+  },
+
   // --- Command center ---
   {
     id: "command-center-toggle-cmd-k-mac",
@@ -1240,7 +1282,12 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     action: "message-input.action",
     combo: "Cmd+Shift+D",
     repeat: false,
-    when: { mac: true, commandCenter: false, terminal: false },
+    when: {
+      mac: true,
+      commandCenter: false,
+      terminal: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
     payload: { type: "message-input", kind: "voice-toggle" },
     help: {
       id: "voice-toggle",
@@ -1253,7 +1300,12 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     action: "message-input.action",
     combo: "Ctrl+Shift+D",
     repeat: false,
-    when: { mac: false, commandCenter: false, terminal: false },
+    when: {
+      mac: false,
+      commandCenter: false,
+      terminal: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
     payload: { type: "message-input", kind: "voice-toggle" },
     help: {
       id: "voice-toggle",
