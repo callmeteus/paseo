@@ -44,6 +44,8 @@ export interface BrowserElementAttachment {
   } | null;
   parentChain: string[];
   children: string[];
+  /** Set when the selection came from dragging an area rather than clicking an element. */
+  area?: true;
   /** Free-text review note the user wrote about this element, if any. */
   comment?: string;
   /**

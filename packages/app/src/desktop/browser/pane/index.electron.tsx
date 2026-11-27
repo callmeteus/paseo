@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +8,6 @@ import {
   type ReactNode,
   createElement,
 } from "react";
-import { createPortal } from "react-dom";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import {
   EditingTextInput as TextInput,
@@ -27,13 +25,11 @@ import {
   Smartphone,
   Tablet,
   Wrench,
-  X,
   type LucideIcon,
 } from "lucide-react-native";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import * as Clipboard from "expo-clipboard";
-import { Button } from "@/components/ui/button";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/contexts/toast-context";
@@ -48,10 +44,9 @@ import {
   useWorkspaceAttachments,
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
-import type { AttachmentMetadata, BrowserElementAttachment } from "@/attachments/types";
+import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromDataUrl } from "@/attachments/service";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT } from "@/constants/layout";
-import { getOverlayRoot } from "@/lib/overlay-root";
 import {
   getDesktopHost,
   isElectronRuntime,
@@ -78,6 +73,25 @@ import {
   type BrowserElementSelection,
   type ElementSelectorOutcome,
 } from "./element-selector.electron";
+import {
+  formatElementAttachment,
+  type BrowserElementAnnotation,
+  type ElementAttachmentInput,
+} from "./annotation-attachment";
+import {
+  addPendingElementAnnotation,
+  buildPendingElementAttachments,
+  clearPendingElementAnnotations,
+  describePendingElementAnnotation,
+  removePendingElementAnnotation,
+  type PendingElementAnnotation,
+} from "./annotation-queue";
+import { AnnotationHintBar, type QueuedEditView } from "./annotation-hint-bar";
+import { BrowserElementAnnotationCard } from "./annotation-card";
+import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
+import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { Shortcut } from "@/components/ui/shortcut";
+import type { ShortcutKey } from "@/utils/format-shortcut";
 
 type ElectronWebview = HTMLElement & {
   canGoBack?: () => boolean;
@@ -94,10 +108,6 @@ type ElectronWebview = HTMLElement & {
   addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
   removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
 };
-
-interface BrowserElementAnnotation {
-  comment: string;
-}
 
 type DeviceSizeId =
   | "responsive"
@@ -158,10 +168,6 @@ function formatDevicePresetLabel(preset: DeviceSizePreset, responsiveLabel: stri
 const ERR_ABORTED = -3;
 const ALLOWED_BROWSER_PROTOCOLS = new Set(["http:", "https:"]);
 
-function truncateText(value: string, maxLength: number): string {
-  return value.length > maxLength ? `${value.slice(0, maxLength).trim()}...` : value;
-}
-
 function getWebviewLoadErrorMessage(event: Event, failedToLoadLabel: string): string | null {
   const details = event as Event & {
     errorCode?: unknown;
@@ -216,81 +222,6 @@ function getUnsafeNavigationMessage(
   }
 }
 
-function formatElementAttachment(
-  selection: BrowserElementSelection,
-  annotation?: BrowserElementAnnotation,
-): string {
-  const textPreview = truncateText(selection.text.trim(), 200);
-  const html = truncateText(selection.outerHTML.trim(), 800);
-  const parts: string[] = [];
-
-  if (selection.reactSource?.fileName) {
-    const loc = [
-      selection.reactSource.fileName,
-      selection.reactSource.lineNumber != null ? `:${selection.reactSource.lineNumber}` : "",
-      selection.reactSource.columnNumber != null ? `:${selection.reactSource.columnNumber}` : "",
-    ].join("");
-    parts.push(`source: ${selection.reactSource.componentName ?? selection.tag} @ ${loc}`);
-  }
-
-  parts.push(`selector: ${selection.selector}`);
-
-  if (textPreview) {
-    parts.push(`text: ${JSON.stringify(textPreview)}`);
-  }
-
-  parts.push(`size: ${selection.boundingRect.width}x${selection.boundingRect.height}`);
-
-  const keyStyles = Object.entries(selection.computedStyles)
-    .filter(([key]) =>
-      ["display", "position", "font-size", "color", "background-color"].includes(key),
-    )
-    .map(([key, value]) => `${key}: ${value}`)
-    .join("; ");
-  if (keyStyles) {
-    parts.push(`styles: ${keyStyles}`);
-  }
-
-  if (selection.parentChain.length > 0) {
-    parts.push(`parents: ${selection.parentChain.slice(0, 3).join(" > ")}`);
-  }
-
-  const comment = annotation?.comment.trim();
-  if (comment) {
-    parts.push(`feedback: ${comment}`);
-  }
-
-  return [
-    `<browser-element url="${selection.url}">`,
-    parts.map((part) => `  ${part}`).join("\n"),
-    `  html: ${html}`,
-    `</browser-element>`,
-  ].join("\n");
-}
-
-function buildBrowserElementAttachment(
-  selection: BrowserElementSelection,
-  annotation?: BrowserElementAnnotation,
-  screenshot?: AttachmentMetadata,
-): BrowserElementAttachment {
-  const comment = annotation?.comment.trim();
-  return {
-    url: selection.url,
-    selector: selection.selector,
-    tag: selection.tag,
-    text: selection.text,
-    outerHTML: truncateText(selection.outerHTML, 2000),
-    computedStyles: selection.computedStyles,
-    boundingRect: selection.boundingRect,
-    reactSource: selection.reactSource,
-    parentChain: selection.parentChain,
-    children: selection.children,
-    ...(comment ? { comment } : {}),
-    ...(screenshot ? { screenshot } : {}),
-    formatted: formatElementAttachment(selection, annotation),
-  };
-}
-
 function buildBrowserAttachmentScopeKey(input: {
   cwd: string | null;
   serverId: string;
@@ -322,6 +253,7 @@ function ignoreWebviewJavaScriptError() {}
 interface BrowserAnnotationMarker {
   index: number;
   selector: string;
+  area?: true;
 }
 
 // Draws numbered badges over annotated elements inside the guest page. The
@@ -330,7 +262,11 @@ interface BrowserAnnotationMarker {
 // annotation time; unmatched selectors are simply skipped.
 function buildAnnotationMarkerScript(markers: readonly BrowserAnnotationMarker[]): string {
   const payload = JSON.stringify(
-    markers.map((marker) => ({ index: marker.index, selector: marker.selector })),
+    markers.map((marker) => ({
+      index: marker.index,
+      selector: marker.selector,
+      area: marker.area === true,
+    })),
   );
   return `
     (function() {
@@ -355,7 +291,7 @@ function buildAnnotationMarkerScript(markers: readonly BrowserAnnotationMarker[]
           var rect = el.getBoundingClientRect();
           if (rect.width === 0 && rect.height === 0) continue;
           var badge = document.createElement('div');
-          badge.textContent = String(m.index);
+          badge.textContent = m.area ? 'area ' + m.index : String(m.index);
           badge.style.cssText = 'position:fixed;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#2563eb;color:#fff;font:600 11px/18px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,0.4);pointer-events:none;box-sizing:border-box;';
           badge.style.left = Math.max(0, rect.left) + 'px';
           badge.style.top = Math.max(0, rect.top) + 'px';
@@ -436,6 +372,8 @@ function ToolbarButton({
   disabled,
   onPress,
   style,
+  tooltipDescription,
+  shortcutKeys,
 }: {
   label: string;
   children: ReactNode;
@@ -443,6 +381,8 @@ function ToolbarButton({
   disabled?: boolean;
   onPress: () => void;
   style: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
+  tooltipDescription?: string;
+  shortcutKeys?: ShortcutKey[][] | null;
 }) {
   const accessibilityState = useMemo(
     () => ({ disabled: Boolean(disabled), selected: Boolean(active) }),
@@ -463,7 +403,19 @@ function ToolbarButton({
         </Pressable>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="center" offset={8}>
-        <Text style={styles.toolbarTooltipText}>{label}</Text>
+        {tooltipDescription || shortcutKeys ? (
+          <View style={styles.tooltipContent}>
+            <View style={styles.tooltipTitleRow}>
+              <Text style={styles.toolbarTooltipText}>{label}</Text>
+              {shortcutKeys ? <Shortcut chord={shortcutKeys} /> : null}
+            </View>
+            {tooltipDescription ? (
+              <Text style={styles.tooltipDescription}>{tooltipDescription}</Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text style={styles.toolbarTooltipText}>{label}</Text>
+        )}
       </TooltipContent>
     </Tooltip>
   );
@@ -631,6 +583,10 @@ export function BrowserPane({
   // Screenshot is captured at selection time (overlay already torn down, no
   // scroll drift) and reused when the annotation card is submitted.
   const pendingScreenshotRef = useRef<AttachmentMetadata | undefined>(undefined);
+  const [batchEdits, setBatchEdits] = useState(false);
+  const [annotationQueue, setAnnotationQueue] = useState<readonly PendingElementAnnotation[]>([]);
+  const annotationIdRef = useRef(0);
+  const annotateShortcutKeys = useShortcutKeys("annotate");
   const [draftUrl, setDraftUrl] = useState(browser?.url ?? "https://example.com");
   const workspaceAttachmentScopeKey = useMemo(
     () => buildBrowserAttachmentScopeKey({ cwd, serverId, workspaceId }),
@@ -1054,27 +1010,28 @@ export function BrowserPane({
     navigate(draftUrl);
   }, [draftUrl, navigate]);
 
+  const addElementAttachments = useCallback(
+    (items: readonly ElementAttachmentInput[]) => {
+      if (!workspaceAttachmentScopeKey || items.length === 0) {
+        return;
+      }
+      setWorkspaceAttachments({
+        scopeKey: workspaceAttachmentScopeKey,
+        attachments: [...workspaceAttachments, ...buildPendingElementAttachments(items)],
+      });
+    },
+    [setWorkspaceAttachments, workspaceAttachmentScopeKey, workspaceAttachments],
+  );
+
   const addElementAttachment = useCallback(
     (
       selection: BrowserElementSelection,
       annotation: BrowserElementAnnotation,
       screenshot?: AttachmentMetadata,
     ) => {
-      if (!workspaceAttachmentScopeKey) {
-        return;
-      }
-      setWorkspaceAttachments({
-        scopeKey: workspaceAttachmentScopeKey,
-        attachments: [
-          ...workspaceAttachments,
-          {
-            kind: "browser_element",
-            attachment: buildBrowserElementAttachment(selection, annotation, screenshot),
-          },
-        ],
-      });
+      addElementAttachments([{ selection, annotation, screenshot }]);
     },
-    [setWorkspaceAttachments, workspaceAttachmentScopeKey, workspaceAttachments],
+    [addElementAttachments],
   );
 
   const captureElementScreenshot = useCallback(
@@ -1172,25 +1129,6 @@ export function BrowserPane({
     [captureElementScreenshot, screenshotElementToClipboard],
   );
 
-  const submitAnnotation = useCallback(
-    (annotation: BrowserElementAnnotation) => {
-      const selection = pendingSelection;
-      const screenshot = pendingScreenshotRef.current;
-      pendingScreenshotRef.current = undefined;
-      setPendingSelection(null);
-      if (!selection) {
-        return;
-      }
-      addElementAttachment(selection, annotation, screenshot);
-    },
-    [addElementAttachment, pendingSelection],
-  );
-
-  const cancelAnnotation = useCallback(() => {
-    pendingScreenshotRef.current = undefined;
-    setPendingSelection(null);
-  }, []);
-
   const showSelectorFailure = useCallback(
     (reason: "loading" | "timeout" | "unavailable") => {
       const message =
@@ -1249,6 +1187,63 @@ export function BrowserPane({
     setSelectorMode(null);
   }, []);
 
+  const submitAnnotation = useCallback(
+    (annotation: BrowserElementAnnotation) => {
+      const selection = pendingSelection;
+      const screenshot = pendingScreenshotRef.current;
+      pendingScreenshotRef.current = undefined;
+      setPendingSelection(null);
+      if (!selection) {
+        return;
+      }
+      if (!batchEdits) {
+        addElementAttachment(selection, annotation, screenshot);
+        return;
+      }
+      setAnnotationQueue((current) =>
+        addPendingElementAnnotation(current, {
+          id: `annotation-${++annotationIdRef.current}`,
+          selection,
+          annotation,
+          ...(screenshot ? { screenshot } : {}),
+        }),
+      );
+      startElementSelector("annotate");
+    },
+    [addElementAttachment, batchEdits, pendingSelection, startElementSelector],
+  );
+
+  const cancelAnnotation = useCallback(() => {
+    pendingScreenshotRef.current = undefined;
+    setPendingSelection(null);
+  }, []);
+
+  const sendQueuedAnnotations = useCallback(() => {
+    if (annotationQueue.length === 0) {
+      return;
+    }
+    addElementAttachments(annotationQueue);
+    setAnnotationQueue(clearPendingElementAnnotations());
+  }, [addElementAttachments, annotationQueue]);
+
+  const removeQueuedAnnotation = useCallback((id: string) => {
+    setAnnotationQueue((current) => removePendingElementAnnotation(current, id));
+  }, []);
+
+  const clearQueuedAnnotations = useCallback(() => {
+    setAnnotationQueue(clearPendingElementAnnotations());
+  }, []);
+
+  const queuedEditViews = useMemo<QueuedEditView[]>(
+    () =>
+      annotationQueue.map((item, index) => ({
+        id: item.id,
+        label: describePendingElementAnnotation(item, index + 1, t("composer.attachments.area")),
+        comment: item.annotation.comment.trim(),
+      })),
+    [annotationQueue, t],
+  );
+
   const currentPageUrl = browser?.url ?? null;
   const annotationMarkers = useMemo<BrowserAnnotationMarker[]>(() => {
     if (!currentPageUrl) {
@@ -1265,7 +1260,11 @@ export function BrowserPane({
       if (normalizeWorkspaceBrowserUrl(attachment.attachment.url) !== normalizedCurrent) {
         continue;
       }
-      markers.push({ index, selector: attachment.attachment.selector });
+      markers.push({
+        index,
+        selector: attachment.attachment.selector,
+        ...(attachment.attachment.area ? { area: true as const } : {}),
+      });
     }
     return markers;
   }, [currentPageUrl, workspaceAttachments]);
@@ -1305,6 +1304,18 @@ export function BrowserPane({
     }
     startElementSelector("screenshot");
   }, [cancelElementSelector, selectorActive, startElementSelector]);
+
+  useKeyboardActionHandler({
+    actions: ["browser.annotate.toggle"],
+    enabled: isInteractive === true && isElectronRuntime(),
+    handlerId: `browser-annotate-${browserId}`,
+    isActive: () => isPresentedRef.current,
+    handle: () => {
+      handleToggleElementSelector();
+      return true;
+    },
+    priority: 210,
+  });
 
   const handleOpenDevTools = useCallback(() => {
     const currentBrowserId = browserIdRef.current;
@@ -1493,14 +1504,12 @@ export function BrowserPane({
             <Wrench size={16} color={theme.colors.foregroundMuted} />
           </ToolbarButton>
           <ToolbarButton
-            label={
-              selectorMode === "annotate"
-                ? t("workspace.browser.controls.cancelSelector")
-                : t("workspace.browser.controls.annotateElement")
-            }
+            label={t("workspace.browser.controls.annotate")}
             active={selectorMode === "annotate"}
             onPress={handleToggleElementSelector}
             style={annotateIconButtonStyle}
+            tooltipDescription={t("workspace.browser.controls.annotateDescription")}
+            shortcutKeys={annotateShortcutKeys}
           >
             <MousePointer2
               size={16}
@@ -1535,6 +1544,16 @@ export function BrowserPane({
           </Text>
         </View>
       ) : null}
+      {selectorActive || annotationQueue.length > 0 ? (
+        <AnnotationHintBar
+          isSelecting={selectorActive}
+          queuedEdits={queuedEditViews}
+          onCancel={cancelElementSelector}
+          onSend={sendQueuedAnnotations}
+          onRemove={removeQueuedAnnotation}
+          onClearAll={clearQueuedAnnotations}
+        />
+      ) : null}
       <View
         ref={setWebviewClipNode}
         style={webviewWrapStyle}
@@ -1547,140 +1566,17 @@ export function BrowserPane({
         {pendingSelection ? (
           <BrowserElementAnnotationCard
             anchor={webviewClipRef.current}
-            selection={pendingSelection}
-            onSubmit={submitAnnotation}
+            batchEdits={batchEdits}
+            onBatchEditsChange={setBatchEdits}
             onCancel={cancelAnnotation}
+            onSubmit={submitAnnotation}
+            selection={pendingSelection}
           />
         ) : null}
       </View>
     </View>
   );
 }
-
-function BrowserElementAnnotationCard({
-  anchor,
-  selection,
-  onSubmit,
-  onCancel,
-}: {
-  anchor: HTMLElement | null;
-  selection: BrowserElementSelection;
-  onSubmit: (annotation: BrowserElementAnnotation) => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-  const bounds = useElementBounds(anchor);
-  const [comment, setComment] = useState("");
-  const commentRef = useRef(comment);
-  commentRef.current = comment;
-
-  const handleSubmit = useCallback(() => {
-    onSubmit({ comment: commentRef.current });
-  }, [onSubmit]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-        return;
-      }
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        event.stopPropagation();
-        handleSubmit();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [handleSubmit, onCancel]);
-
-  const elementText = truncateText(selection.text.trim().replace(/\s+/g, " "), 60);
-  const elementLabel = elementText ? `${selection.tag} · ${elementText}` : selection.tag;
-
-  if (!bounds) {
-    return null;
-  }
-
-  return createPortal(
-    <View style={[styles.annotationOverlay, bounds]} pointerEvents="box-none">
-      <View style={styles.annotationCard}>
-        <View style={styles.annotationHeader}>
-          <Text numberOfLines={1} style={styles.annotationTitle}>
-            {t("workspace.browser.annotate.title")}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("workspace.browser.annotate.cancel")}
-            onPress={onCancel}
-            style={styles.annotationCloseButton}
-          >
-            <ThemedCloseIcon size={16} uniProps={iconForegroundMutedMapping} />
-          </Pressable>
-        </View>
-        <Text numberOfLines={1} style={styles.annotationElement}>
-          {elementLabel}
-        </Text>
-        <ThemedAnnotationInput
-          accessibilityLabel={t("workspace.browser.annotate.placeholder")}
-          autoFocus
-          multiline
-          onChangeText={setComment}
-          placeholder={t("workspace.browser.annotate.placeholder")}
-          style={styles.annotationInput}
-          uniProps={annotationInputMapping}
-          initialValue={comment}
-        />
-        <View style={styles.annotationActions}>
-          <Button variant="ghost" onPress={onCancel}>
-            {t("workspace.browser.annotate.cancel")}
-          </Button>
-          <Button variant="default" onPress={handleSubmit}>
-            {t("workspace.browser.annotate.submit")}
-          </Button>
-        </View>
-      </View>
-    </View>,
-    getOverlayRoot(),
-  );
-}
-
-function useElementBounds(element: HTMLElement | null): ViewStyle | null {
-  const [bounds, setBounds] = useState<ViewStyle | null>(null);
-
-  useLayoutEffect(() => {
-    if (!element) {
-      setBounds(null);
-      return;
-    }
-    const update = () => {
-      const rect = element.getBoundingClientRect();
-      setBounds({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    window.addEventListener("resize", update);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [element]);
-
-  return bounds;
-}
-
-const ThemedCloseIcon = withUnistyles(X);
-const ThemedAnnotationInput = withUnistyles(TextInput);
-const iconForegroundMutedMapping = (theme: { colors: { foregroundMuted: string } }) => ({
-  color: theme.colors.foregroundMuted,
-});
-const annotationInputMapping = (theme: { colors: { foregroundMuted: string } }) => ({
-  placeholderTextColor: theme.colors.foregroundMuted,
-});
 
 const styles = StyleSheet.create((theme) => ({
   container: {
@@ -1777,67 +1673,18 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     color: theme.colors.popoverForeground,
   },
-  annotationOverlay: {
-    position: "absolute",
-    zIndex: 1,
-    padding: theme.spacing[3],
-    alignItems: "center",
-    justifyContent: "flex-end",
+  tooltipContent: {
+    gap: theme.spacing[1],
+    maxWidth: 260,
   },
-  annotationCard: {
-    width: "100%",
-    maxWidth: 420,
-    gap: theme.spacing[2],
-    padding: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
-    shadowColor: "#000",
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-  },
-  annotationHeader: {
+  tooltipTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: theme.spacing[2],
   },
-  annotationTitle: {
-    flex: 1,
-    fontSize: theme.fontSize.base,
-    fontWeight: "600",
-    color: theme.colors.foreground,
-  },
-  annotationCloseButton: {
-    width: 24,
-    height: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.borderRadius.md,
-  },
-  annotationElement: {
+  tooltipDescription: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-    marginBottom: theme.spacing[2],
-  },
-  annotationInput: {
-    minHeight: 64,
-    fontSize: theme.fontSize.base,
-    color: theme.colors.foreground,
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface1,
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[2],
-    textAlignVertical: "top",
-  },
-  annotationActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
+    color: theme.colors.popoverForeground,
   },
   unavailableState: {
     flex: 1,
