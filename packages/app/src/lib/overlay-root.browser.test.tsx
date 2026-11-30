@@ -74,6 +74,23 @@ describe("useOverlayRegistration in the browser", () => {
 
     expect(openerFocusCalls).toBe(1);
   });
+
+  it("lets a deferred composer focus win against overlay restore on close", async () => {
+    const { focusWithRetries } = await import("@/utils/web-focus");
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+
+    await renderHarness(true, true);
+
+    focusWithRetries({
+      focus: () => composer.focus(),
+      isFocused: () => document.activeElement === composer,
+      deferInitialAttempt: true,
+    });
+    await renderHarness(false, false);
+
+    expect(document.activeElement).toBe(composer);
+  });
 });
 
 describe("hasOpenDomPopover", () => {

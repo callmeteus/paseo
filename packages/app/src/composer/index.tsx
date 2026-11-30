@@ -2074,6 +2074,7 @@ function ComposerContentImpl({
             focusWithRetries({
               focus: place,
               isFocused,
+              deferInitialAttempt: true,
               onSuccess: resolve,
               onTimeout: () => reject(new Error("The composer input could not take focus.")),
             });
@@ -2205,15 +2206,8 @@ function ComposerContentImpl({
   );
 
   const focusInput = useCallback(() => {
-    if (isNative) return;
-    focusWithRetries({
-      focus: () => messageInputRef.current?.focus(),
-      isFocused: () => {
-        const el = messageInputRef.current?.getNativeElement?.() ?? null;
-        return el != null && document.activeElement === el;
-      },
-    });
-  }, []);
+    void takeInputFocus().catch(() => undefined);
+  }, [takeInputFocus]);
 
   const handleWorkspaceFileDropped = useCallback(
     (payload: WorkspaceFileDragPayload) => {
