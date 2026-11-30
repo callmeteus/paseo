@@ -60,8 +60,10 @@ including the daemon's `auto-open-weight:` set, and skips the config patch when
 nothing changed.
 
 A per-model router sets `hideModelsInSearch`, so the models it covers leave the
-cross-provider model search instead of appearing twice. Browsing a single
-provider still lists them; the flag only affects the general search list.
+cross-provider model search instead of appearing twice. The router itself
+appears in that search. The model that is already selected stays in the list
+even when a router would hide it. Browsing a single provider still lists every
+model; the flag only affects the general search list.
 
 The plugin starts the catalogue watcher from its contribution, so the routers
 exist once the daemon has settled, and then follows `paseo.providers`. A `sync`

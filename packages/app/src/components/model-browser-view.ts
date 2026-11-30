@@ -50,35 +50,56 @@ export function groupProfilesByProviderModel<T extends ModelProfileRef>(
   return lookup;
 }
 
+/** A router the general search can offer in place of the models it hides. */
+export interface ModelBrowserRouterRow {
+  id: string;
+  name: string;
+  description: string;
+  hidesModelsInSearch?: boolean;
+}
+
 /** What the root view shows: the provider drill-down, or ranked cross-provider results. */
-export type ModelBrowserAllView =
+export type ModelBrowserAllView<T extends ModelBrowserRouterRow = ModelBrowserRouterRow> =
   | { kind: "browse" }
-  | { kind: "searchResults"; rows: ProviderSelectionModelRow[] }
+  | { kind: "searchResults"; rows: ProviderSelectionModelRow[]; routers: T[] }
   | { kind: "noSearchMatches" };
 
-export function resolveModelBrowserAllView({
+function routerMatchesSearch(row: ModelBrowserRouterRow, normalizedQuery: string): boolean {
+  if (!normalizedQuery) return row.hidesModelsInSearch === true;
+  return `${row.name} ${row.description}`.toLowerCase().includes(normalizedQuery);
+}
+
+export function resolveModelBrowserAllView<T extends ModelBrowserRouterRow>({
   providers,
   normalizedQuery,
   isSearchFocused,
   hiddenSearchKeys,
+  routerRows = [],
+  selectedProvider,
+  selectedModel,
 }: {
   providers: ProviderSelectorProvider[];
   normalizedQuery: string;
   isSearchFocused: boolean;
   /** `provider::model` keys routers keep out of the cross-provider list. */
   hiddenSearchKeys?: ReadonlySet<string>;
-}): ModelBrowserAllView {
+  routerRows?: readonly T[];
+  selectedProvider?: string;
+  selectedModel?: string;
+}): ModelBrowserAllView<T> {
   if (!normalizedQuery && !isSearchFocused) {
     return { kind: "browse" };
   }
-  const allRows = getAllProviderModelRows(providers).filter(
-    (row) => !hiddenSearchKeys?.has(`${row.provider}::${row.modelId}`),
-  );
+  const routers = routerRows.filter((row) => routerMatchesSearch(row, normalizedQuery));
+  const allRows = getAllProviderModelRows(providers).filter((row) => {
+    if (!hiddenSearchKeys?.has(`${row.provider}::${row.modelId}`)) return true;
+    return row.provider === selectedProvider && row.modelId === selectedModel;
+  });
   const rows = normalizedQuery ? filterAndRankModelRows(allRows, normalizedQuery) : allRows;
-  if (rows.length === 0) {
+  if (rows.length === 0 && routers.length === 0) {
     return { kind: "noSearchMatches" };
   }
-  return { kind: "searchResults", rows };
+  return { kind: "searchResults", rows, routers };
 }
 
 /** Where the picker lands when it opens. A sole provider skips the redundant root view. */

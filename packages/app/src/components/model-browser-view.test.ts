@@ -206,6 +206,76 @@ describe("model browser all view", () => {
     ]);
   });
 
+  it("keeps a selected hidden model in the general list", () => {
+    const view = resolveModelBrowserAllView({
+      providers,
+      normalizedQuery: "opus",
+      isSearchFocused: true,
+      hiddenSearchKeys: new Set(["copilot::claude-opus-5"]),
+      selectedProvider: "copilot",
+      selectedModel: "claude-opus-5",
+    });
+
+    expect(view.kind === "searchResults" ? view.rows.map((row) => row.favoriteKey) : []).toEqual([
+      "claude:opus-5",
+      "copilot:claude-opus-5",
+    ]);
+  });
+
+  it("offers the matching router when its models leave the general list", () => {
+    const view = resolveModelBrowserAllView({
+      providers,
+      normalizedQuery: "grok",
+      isSearchFocused: true,
+      hiddenSearchKeys: new Set(["cursor::grok-4.7", "opencode::opencode/grok-4.7"]),
+      routerRows: [
+        {
+          id: "auto-provider:model:grok-4.7",
+          name: "Grok 4.7",
+          description: "Fallback · OpenCode → Cursor",
+          hidesModelsInSearch: true,
+        },
+        {
+          id: "auto-provider:opencode",
+          name: "OpenCode",
+          description: "Distribution · 77 models from OpenCode",
+        },
+      ],
+    });
+
+    expect(view.kind).toBe("searchResults");
+    expect(view.kind === "searchResults" ? view.routers.map((row) => row.id) : []).toEqual([
+      "auto-provider:model:grok-4.7",
+    ]);
+    expect(view.kind === "searchResults" ? view.rows : []).toEqual([]);
+  });
+
+  it("keeps a hidden-model router in the unfiltered search list", () => {
+    const view = resolveModelBrowserAllView({
+      providers,
+      normalizedQuery: "",
+      isSearchFocused: true,
+      hiddenSearchKeys: new Set(["cursor::grok-4.7"]),
+      routerRows: [
+        {
+          id: "auto-provider:model:grok-4.7",
+          name: "Grok 4.7",
+          description: "Fallback · OpenCode → Cursor",
+          hidesModelsInSearch: true,
+        },
+        {
+          id: "auto-provider:opencode",
+          name: "OpenCode",
+          description: "Distribution · 77 models from OpenCode",
+        },
+      ],
+    });
+
+    expect(view.kind === "searchResults" ? view.routers.map((row) => row.id) : []).toEqual([
+      "auto-provider:model:grok-4.7",
+    ]);
+  });
+
   it("matches models by their provider label", () => {
     const view = resolveModelBrowserAllView({
       providers,

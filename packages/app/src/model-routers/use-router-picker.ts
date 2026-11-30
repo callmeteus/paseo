@@ -14,6 +14,7 @@ export interface RouterPickerRow {
   name: string;
   description: string;
   iconId: ModelIconId | null;
+  hidesModelsInSearch: boolean;
 }
 
 interface RouterPicker {
@@ -53,6 +54,7 @@ export function useRouterPicker(serverId: string | null): RouterPicker {
         ? `${modeLabel(router.mode, t)} · ${router.summary}`
         : modeLabel(router.mode, t),
       iconId: resolveRouterIconId(router),
+      hidesModelsInSearch: router.hideModelsInSearch === true,
     }));
   }, [routers, t]);
 

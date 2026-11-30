@@ -1795,9 +1795,33 @@ function ModelBrowserContent({
         normalizedQuery,
         isSearchFocused: searchAllOnFocus && isSearchFocused,
         hiddenSearchKeys: routerPicker.hiddenSearchKeys,
+        routerRows: routerPicker.rows,
+        selectedProvider,
+        selectedModel,
       }),
-    [isSearchFocused, normalizedQuery, providers, routerPicker.hiddenSearchKeys, searchAllOnFocus],
+    [
+      isSearchFocused,
+      normalizedQuery,
+      providers,
+      routerPicker.hiddenSearchKeys,
+      routerPicker.rows,
+      searchAllOnFocus,
+      selectedModel,
+      selectedProvider,
+    ],
   );
+  const searchRouterHeader = useMemo(() => {
+    if (allView.kind !== "searchResults" || allView.routers.length === 0) {
+      return undefined;
+    }
+    return (
+      <RoutersPickerList
+        rows={allView.routers}
+        selectedRouterId={highlightedRouterId}
+        onSelect={handleRouterSelect}
+      />
+    );
+  }, [allView, handleRouterSelect, highlightedRouterId]);
   const hasResults = useMemo(
     () =>
       profiles !== null ||
@@ -1867,7 +1891,7 @@ function ModelBrowserContent({
         selectedModel={selectedModel}
         onSelect={onSelect}
         showProviderLabel
-        header={routerHeader}
+        header={searchRouterHeader ?? routerHeader}
         scrolling={scrolling}
         profiledLookup={profiledLookup}
         onCreateProfile={onCreateProfile}
