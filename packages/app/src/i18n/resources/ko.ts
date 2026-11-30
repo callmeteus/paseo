@@ -3574,6 +3574,11 @@ export const ko: TranslationResources = {
           },
           info: "대화를 유지하면서 에이전트 프로세스를 중지합니다. 메시지를 보내면 다시 이어집니다.\n\n진행 중인 작업, 대기 중인 알림, 프로바이더 안전 검사가 있으면 정리하지 않습니다.",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "$PASEO_HOME/hooks.json의 명령은 에이전트가 시작하거나, 프롬프트를 받거나, 도구를 쓰거나, 턴을 끝낼 때 실행됩니다.",
+          info: "Claude 세션은 이 명령을 harness의 네이티브 hook으로 주입합니다. 다른 provider는 세션 스트림에서 같은 이벤트를 발생시킵니다.\n\n종료 코드 2는 프롬프트를 차단할 수 있습니다. 관찰된 PreToolUse는 이미 시작된 도구를 차단할 수 없습니다. 터미널 에이전트 hook 및 플러그인 hook과는 별개입니다.",
+        },
       },
       workspaces: {
         unavailable: "워크스페이스를 관리하려면 이 호스트에 연결하세요",

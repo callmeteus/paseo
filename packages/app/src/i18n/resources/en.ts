@@ -3729,6 +3729,11 @@ export const en = {
           },
           info: "Stops the agent's process while keeping its conversation. Send a message to resume.\n\nActive work, pending notifications, and provider safety checks prevent cleanup.",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "Commands in $PASEO_HOME/hooks.json run when an agent starts, is prompted, uses a tool, or finishes a turn.",
+          info: "Claude sessions inject these commands as native harness hooks. Other providers fire the same events from the session stream.\n\nExit code 2 can block a prompt. Observed PreToolUse cannot block a tool that already started. This is separate from terminal agent hooks and from plugin hooks.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

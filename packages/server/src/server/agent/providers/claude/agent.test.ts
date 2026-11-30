@@ -1488,6 +1488,39 @@ describe("ClaudeAgentSession features", () => {
     await userSession.close();
   });
 
+  test("proxies Paseo session hooks into Claude without dropping observation hooks", async () => {
+    const { queryFactory } = createQueryMock();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const session = await client.createSession(
+      {
+        provider: "claude",
+        cwd: process.cwd(),
+      },
+      {
+        agentId: "11111111-1111-1111-1111-111111111111",
+        sessionHooks: {
+          async runNative() {
+            return { continue: true };
+          },
+        },
+      },
+    );
+
+    await session.startTurn("hello");
+    const hooks = queryFactory.mock.calls[0]?.[0].options.hooks as {
+      PreToolUse?: unknown[];
+      Stop?: unknown[];
+    };
+    expect(hooks.PreToolUse?.length).toBeGreaterThanOrEqual(2);
+    expect(hooks.Stop?.length).toBeGreaterThanOrEqual(2);
+
+    await session.close();
+  });
+
   test("turns Claude thinking off without retaining an effort level", async () => {
     const { queryFactory, launches } = createQueryMock();
     const client = new ClaudeAgentClient({

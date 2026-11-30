@@ -8,7 +8,7 @@ category: Plugins
 
 # Plugin hooks
 
-Use `server.addHook(name, handler)` in `index.server.ts`. Hooks run while the plugin is enabled, even with no app connected. `addHook` is available from Paseo 0.14; set `requirements.paseo` to the release you build against.
+Use `server.addHook(name, handler)` in `index.server.ts`. Hooks run while the plugin is enabled, even with no app connected. `addHook` is available from Paseo 0.14; set `requirements.paseo` to the release you build against. These are TypeScript plugin handlers, not the shell [session hooks](/docs/hooks) in `hooks.json`.
 
 ```ts
 import type { PluginServerContext } from "@getpaseo/plugin/server";

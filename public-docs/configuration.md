@@ -95,6 +95,10 @@ Listen addresses, authentication, relay endpoints and TLS, worktree allocation, 
 
 Deployment environment variables and legacy supervisor flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, passwords, relay endpoints and TLS, service-proxy and web UI settings, logging, speech, and voice configuration. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Stop and relaunch the deployment without the override to make the file value authoritative.
 
+## Session hooks
+
+Commands that run on agent events live in `$PASEO_HOME/hooks.json`, with an optional `hooks` key in `paseo.json`. See [Hooks](/docs/hooks).
+
 ## Agent providers
 
 Agent providers, both the first-class ones Paseo ships with and custom entries you add under `agents.providers`, are documented on their own page.

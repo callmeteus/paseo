@@ -93,6 +93,10 @@ paseo daemon restart
 
 部署环境变量和旧版进程管理器参数仍然具有最终决定权。当某个启动覆盖项阻止了文件中已更改的设置生效时，重新加载会在 `overrideControlledPaths` 下报告它。这包括启动设置，例如监听地址、密码、中继端点和 TLS、服务代理和 Web UI 设置、日志、语音合成与识别以及语音配置。主机名和 CORS 来源等列表设置仍然在各个来源之间追加，因此 `config.json` 中的值继续生效。要让文件中的值具有决定权，请停止该部署并在不带覆盖项的情况下重新启动。
 
+## Session hooks {#session-hooks}
+
+在 agent 事件上运行的命令放在 `$PASEO_HOME/hooks.json`，也可以写在 `paseo.json` 的 `hooks` 键下。见 [Hooks](/docs/hooks)。
+
 ## Agent Provider {#agent-providers}
 
 Agent Provider，包括 Paseo 自带的一等 Provider 和你在 `agents.providers` 下添加的自定义条目，都在单独的页面中介绍。

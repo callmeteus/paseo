@@ -3589,6 +3589,11 @@ export const ar: TranslationResources = {
           },
           info: "يوقف عملية الوكيل مع الاحتفاظ بمحادثته. أرسل رسالة لاستئنافها.\n\nيمنع العمل النشط والإشعارات المعلّقة وفحوصات أمان المزوّد عملية التنظيف.",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "الأوامر في $PASEO_HOME/hooks.json تعمل عند بدء الوكيل أو تلقي مطالبة أو استخدام أداة أو إنهاء جولة.",
+          info: "جلسات Claude تحقن هذه الأوامر كـ hooks أصلية في الـ harness. بقية المزودين يطلقون الأحداث نفسها من مجرى الجلسة.\n\nرمز الخروج 2 يمكنه حظر مطالبة. لا يستطيع PreToolUse المرصود حظر أداة بدأت بالفعل. هذا منفصل عن hooks وكلاء الطرفية وعن hooks الإضافات.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

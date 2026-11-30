@@ -6,7 +6,7 @@ nav: 钩子
 
 # 插件钩子 {#plugin-hooks}
 
-在 `index.server.ts` 中使用 `server.addHook(name, handler)`。钩子在插件启用时运行，即使没有连接的应用。`addHook` 从 Paseo 0.14 起可用；将 `requirements.paseo` 设置为你开发插件时使用的版本。
+在 `index.server.ts` 中使用 `server.addHook(name, handler)`。钩子在插件启用时运行，即使没有连接的应用。`addHook` 从 Paseo 0.14 起可用；将 `requirements.paseo` 设置为你开发插件时使用的版本。这些是插件里的 TypeScript 处理函数，不是 `hooks.json` 里的 shell [session hook](/docs/hooks)。
 
 ```ts
 import type { PluginServerContext } from "@getpaseo/plugin/server";

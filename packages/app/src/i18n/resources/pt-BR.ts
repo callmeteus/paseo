@@ -3642,6 +3642,11 @@ export const ptBR: TranslationResources = {
           },
           info: "Encerra o processo do agente e mantém a conversa. Envie uma mensagem para retomar.\n\nTrabalho ativo, notificações pendentes e verificações de segurança do provedor impedem a limpeza.",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "Comandos em $PASEO_HOME/hooks.json rodam quando um agente inicia, recebe um prompt, usa uma ferramenta ou termina um turno.",
+          info: "Sessões Claude injetam esses comandos como hooks nativos do harness. Os outros providers disparam os mesmos eventos a partir do stream da sessão.\n\nO código de saída 2 pode bloquear um prompt. O PreToolUse observado não consegue bloquear uma ferramenta que já começou. Isso é separado dos hooks de agentes de terminal e dos hooks de plugin.",
+        },
       },
       workspaces: {
         unavailable: "Conecte-se a este host para gerenciar workspaces",

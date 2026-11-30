@@ -129,6 +129,7 @@ import {
   type AgentDraftControls,
   type AgentOptionControl,
   type AgentLaunchContext,
+  type AgentSessionHookPort,
   type AgentMetadata,
   type AgentMode,
   type AgentModelDefinition,
@@ -180,6 +181,8 @@ import {
   cliHelpListsModelsCommand,
 } from "../../cli-model-refresh.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
+import { mergeClaudeHooks } from "./hooks.js";
+import { buildClaudeSessionHookProxy } from "../../../session-hooks/claude-proxy.js";
 
 const fsPromises = promises;
 const CLAUDE_SETTING_SOURCES: NonNullable<ClaudeOptions["settingSources"]> = [
@@ -408,6 +411,7 @@ const CLAUDE_CAPABILITIES: AgentCapabilityFlags = {
   supportsRewindConversation: true,
   supportsRewindFiles: true,
   supportsRewindBoth: true,
+  supportsNativeSessionHooks: true,
 };
 
 const DEFAULT_MODES: AgentMode[] = [
@@ -523,6 +527,7 @@ interface ClaudeAgentSessionOptions {
   resolveBinary: () => Promise<string>;
   independentUltracode: boolean;
   rewindSdk?: ClaudeRewindSdk;
+  sessionHooks?: AgentSessionHookPort;
 }
 
 type ClaudeThinkingEffort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -1729,6 +1734,7 @@ export class ClaudeAgentClient implements AgentClient {
       runtimeSettings: this.runtimeSettings,
       agentId: launchContext?.agentId,
       launchEnv: launchContext?.env,
+      sessionHooks: launchContext?.sessionHooks,
       persistSession: options?.persistSession,
       sideQuestion: options?.sideQuestion,
       logger: this.logger,
@@ -1761,6 +1767,7 @@ export class ClaudeAgentClient implements AgentClient {
       handle,
       agentId: launchContext?.agentId,
       launchEnv: launchContext?.env,
+      sessionHooks: launchContext?.sessionHooks,
       logger: this.logger,
       queryFactory: this.queryFactory,
       resolveBinary: this.resolveBinary,
@@ -2467,6 +2474,7 @@ class ClaudeAgentSession implements AgentSession {
   private readonly config: ClaudeAgentConfig;
   private readonly launchEnv?: Record<string, string>;
   private readonly agentId?: string;
+  private readonly sessionHooks?: AgentSessionHookPort;
   private readonly defaults?: { agents?: Record<string, AgentDefinition> };
   private readonly runtimeSettings?: ProviderRuntimeSettings;
   private readonly persistSession?: boolean;
@@ -2607,6 +2615,7 @@ class ClaudeAgentSession implements AgentSession {
     assertClaudeThinkingOptionSupported(config.model, config.thinkingOptionId);
     this.launchEnv = options.launchEnv;
     this.agentId = options.agentId;
+    this.sessionHooks = options.sessionHooks;
     this.defaults = options.defaults;
     this.runtimeSettings = options.runtimeSettings;
     this.harnessEnvironment = this.buildSdkEnv();
@@ -4104,7 +4113,10 @@ class ClaudeAgentSession implements AgentSession {
       // subagents keep running. Without this declaration an interrupt kills every one of them.
       // Claude stops a helper itself with its TaskStop tool.
       perTaskStopAffordance: true,
-      hooks: { ...this.buildSubagentEffortHooks(), Stop: [{ hooks: [this.observeStopHook] }] },
+      hooks: mergeClaudeHooks(
+        { ...this.buildSubagentEffortHooks(), Stop: [{ hooks: [this.observeStopHook] }] },
+        this.buildPaseoSessionHooks(),
+      ),
       ...(this.persistSession === undefined ? {} : { persistSession: this.persistSession }),
       env: sdkEnv,
     };
@@ -5803,6 +5815,19 @@ class ClaudeAgentSession implements AgentSession {
 
   private pushEvent(event: AgentStreamEvent) {
     this.notifySubscribers(event);
+  }
+
+  private buildPaseoSessionHooks(): NonNullable<ClaudeOptions["hooks"]> | Record<string, never> {
+    if (!this.sessionHooks || !this.agentId || this.config.internal === true) {
+      return {};
+    }
+    return buildClaudeSessionHookProxy({
+      sessionHooks: this.sessionHooks,
+      agentId: this.agentId,
+      workspaceId: this.launchEnv?.PASEO_WORKSPACE_ID ?? null,
+      cwd: this.config.cwd,
+      sessionId: this.claudeSessionId,
+    });
   }
 
   /**

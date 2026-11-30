@@ -20,6 +20,10 @@ import {
 import { continuesAssistantMessage, projectTimelineRows } from "./timeline-projection.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
+import { observedHookFromStreamEvent } from "../session-hooks/observed.js";
+import { promptTextFromBlocks, type SessionHookAgentContext } from "../session-hooks/payload.js";
+import type { SessionHookService } from "../session-hooks/service.js";
+import type { SessionHookEvent } from "../session-hooks/events.js";
 import { applyRecordPatch } from "../record-patch.js";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
@@ -268,6 +272,15 @@ export class AgentRunCancellationError extends Error {
       `Cannot ${action} agent ${agentId} because its active run cancellation was not acknowledged`,
     );
     this.name = "AgentRunCancellationError";
+  }
+}
+
+export class SessionHookBlockedError extends Error {
+  readonly code = "session_hook_blocked";
+
+  constructor(reason: string) {
+    super(reason);
+    this.name = "SessionHookBlockedError";
   }
 }
 
@@ -570,6 +583,7 @@ export interface AgentManagerOptions {
   mcpAuthToken?: string;
   /** Home directory for debug logs and other daemon artifacts. */
   paseoHome?: string;
+  sessionHooks?: SessionHookService;
   pluginAgentTools?: PluginAgentToolsRuntime;
   paseoToolsEnabled?: boolean;
   paseoToolCatalogFactory?: PaseoToolCatalogFactory;
@@ -1368,6 +1382,7 @@ export class AgentManager {
   private mcpBridgeManager: McpBridgeManager | null = null;
   private debugIngestBaseUrl: string | null = null;
   private readonly paseoHome: string | undefined;
+  private readonly sessionHooks: SessionHookService | undefined;
   private sessionOpenGeneration = 0;
   private readonly sessionOpenGenerations = new Map<string, number>();
   private readonly attachedPluginTools = new Map<string, AttachedAgentTool[]>();
@@ -1434,6 +1449,7 @@ export class AgentManager {
     this.mcpBaseUrl = options?.mcpBaseUrl ?? null;
     this.mcpAuthToken = options?.mcpAuthToken ?? null;
     this.paseoHome = options.paseoHome;
+    this.sessionHooks = options.sessionHooks;
     this.maestroSkill = options.maestroSkill;
     this.configurePaseoTools(options);
     this.resolvePaseoToolPolicy = options.resolvePaseoToolPolicy ?? (() => undefined);
@@ -4691,6 +4707,32 @@ export class AgentManager {
       this.runs.settleForegroundRun(agentId, pendingRun.token);
       return null;
     }
+    const blocked = await this.blockObservedPromptIfHooked(agent, prompt, options);
+    if (blocked) {
+      const error = new SessionHookBlockedError(blocked);
+      if (pendingRun.settled) {
+        throw error;
+      }
+      this.runs.settleForegroundStart(pendingRun, { status: "failed", error: blocked });
+      try {
+        if (options?.clientMessageId) {
+          this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
+            messageId: options.clientMessageId,
+            text: options.submittedPromptText,
+          });
+        }
+        await this.handleStreamEvent(agent, {
+          type: "turn_failed",
+          provider: agent.provider,
+          error: blocked,
+          code: "session_hook_blocked",
+        });
+        this.finalizeForegroundTurn(agent);
+      } finally {
+        this.runs.settleForegroundRun(agentId, pendingRun.token);
+      }
+      throw error;
+    }
     try {
       const result = await agent.session.startTurn(prompt, options);
       if (pendingRun.settled) {
@@ -6257,6 +6299,7 @@ export class AgentManager {
       this.subscribeToSession(managed);
       await this.drainSessionEvents(managed.id);
       this.assertAgentRegistrationActive(managed);
+      this.fireObservedSessionStartIfInteractive(managed, session);
       return { ...managed };
     } catch (error) {
       if (!registered) {
@@ -6508,7 +6551,72 @@ export class AgentManager {
         agent: describeHookAgent({ ...agent, title: agent.config.title }),
       });
     }
+    this.fireObservedLifecycleHook(agent, "SessionEnd");
   }
+
+  private sessionHookAgentContext(
+    agent: Pick<ManagedAgent, "id" | "provider" | "cwd" | "workspaceId" | "internal">,
+  ): SessionHookAgentContext | null {
+    if (agent.internal || !this.sessionHooks) return null;
+    return {
+      agentId: agent.id,
+      workspaceId: agent.workspaceId ?? null,
+      provider: agent.provider,
+      cwd: agent.cwd,
+    };
+  }
+
+  private deliversNativeSessionHooks(provider: AgentProvider): boolean {
+    return this.clients.get(provider)?.capabilities.supportsNativeSessionHooks === true;
+  }
+
+  private fireObservedSessionStartIfInteractive(
+    agent: Pick<ManagedAgent, "id" | "provider" | "cwd" | "workspaceId" | "internal">,
+    session: AgentSession,
+  ): void {
+    if (this.historySessions.has(session)) return;
+    this.fireObservedLifecycleHook(agent, "SessionStart");
+  }
+
+  private fireObservedLifecycleHook(
+    agent: Pick<ManagedAgent, "id" | "provider" | "cwd" | "workspaceId" | "internal">,
+    event: Extract<SessionHookEvent, "SessionStart" | "SessionEnd">,
+  ): void {
+    const context = this.sessionHookAgentContext(agent);
+    if (!context || this.deliversNativeSessionHooks(agent.provider)) return;
+    void this.sessionHooks?.runObserved({ event, agent: context });
+  }
+
+  private fireObservedStreamHook(agent: LiveManagedAgent, event: AgentStreamEvent): void {
+    const context = this.sessionHookAgentContext(agent);
+    if (!context || this.deliversNativeSessionHooks(agent.provider)) return;
+    if (event.type === "turn_failed" && event.code === "session_hook_blocked") return;
+    const observed = observedHookFromStreamEvent(event);
+    if (!observed) return;
+    void this.sessionHooks?.runObserved({
+      event: observed.event,
+      agent: context,
+      matchValue: observed.matchValue,
+      extra: observed.extra,
+    });
+  }
+
+  private async blockObservedPromptIfHooked(
+    agent: ActiveManagedAgent,
+    prompt: AgentPromptInput,
+    options?: AgentRunOptions,
+  ): Promise<string | null> {
+    const context = this.sessionHookAgentContext(agent);
+    if (!context || this.deliversNativeSessionHooks(agent.provider)) return null;
+    const result = await this.sessionHooks?.runObserved({
+      event: "UserPromptSubmit",
+      agent: context,
+      extra: { prompt: promptTextFromBlocks(prompt, options?.submittedPromptText) },
+    });
+    if (!result?.blocked) return null;
+    return result.reason ?? "A session hook blocked this prompt";
+  }
+
   private subscribeToSession(agent: ActiveManagedAgent): void {
     if (agent.unsubscribeSession) {
       return;
@@ -7781,6 +7889,10 @@ export class AgentManager {
       ...(transient ? {} : { epoch: this.timelineStore.getEpoch(agentId) }),
       timestamp: row.timestamp,
     });
+    if (item.type === "tool_call") {
+      const managed = this.agents.get(agentId);
+      if (managed) this.fireObservedStreamHook(managed, event);
+    }
 
     if (
       item.type === "tool_call" &&
@@ -8306,6 +8418,9 @@ export class AgentManager {
         event,
       );
     }
+    if (agent && event.type !== "timeline") {
+      this.fireObservedStreamHook(agent, event);
+    }
   }
 
   private dispatch(event: AgentManagerEvent): void {
@@ -8641,6 +8756,9 @@ export class AgentManager {
         ...env,
         ...agentIdentityEnv({ agentId, cwd, opening }),
       },
+      ...(opening?.purpose === "history" || !this.sessionHooks
+        ? {}
+        : { sessionHooks: this.sessionHooks }),
     };
     const maxTools = this.toolSurfaceLimitFor(client.provider, model);
     if (maxTools) context.maxTools = maxTools;

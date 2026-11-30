@@ -170,6 +170,7 @@ import {
 } from "./agent/tools/paseo-tools.js";
 import type { PaseoToolRuntimeContext } from "./agent/tools/types.js";
 import { createAgentProviderRuntime } from "./agent/provider-runtime.js";
+import { createSessionHookService } from "./session-hooks/service.js";
 import { createProviderCatalogRefreshScheduler } from "./agent/provider-catalog-refresh-scheduler.js";
 import { createOpenWeightRouterSync } from "./agent/open-weight-routers.js";
 import { bootstrapWorkspaceRegistries } from "./workspace-registry-bootstrap.js";
@@ -1205,12 +1206,17 @@ export async function createPaseoDaemon(
     logger,
   });
   maestroSkill.start();
+  const sessionHooks = createSessionHookService({
+    paseoHome: config.paseoHome,
+    logger,
+  });
   const agentManager = new AgentManager({
     pluginLifecycle: pluginRuntime,
     pluginAgentTools: pluginRuntime,
     clients: initialAgentManagerState.clients,
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
+    sessionHooks,
     appendSystemPrompt: config.appendSystemPrompt,
     maestroSkill,
     resolveProjectInstructions: async (cwd) => {

@@ -3519,6 +3519,11 @@ export const zhCN: TranslationResources = {
           },
           info: "停止 Agent 进程，但保留对话。发送消息即可继续。\n\n进行中的工作、待处理的通知和 Provider 安全检查会阻止清理。",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "$PASEO_HOME/hooks.json 中的命令会在 agent 启动、收到提示、使用工具或结束一轮时运行。",
+          info: "Claude session 会把这些命令注入为 harness 的原生 hook。其他 provider 从 session 流触发同样的事件。\n\n退出码 2 可以拦截提示。Observed 的 PreToolUse 无法拦截已经开始的工具。这与终端 Agent hook 和插件 hook 不是一回事。",
+        },
       },
       workspaces: {
         unavailable: "连接到这个 Host 以管理 Workspace",

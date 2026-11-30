@@ -3627,6 +3627,11 @@ export const es: TranslationResources = {
           },
           info: "Detiene el proceso del agente y conserva la conversación. Envía un mensaje para reanudarla.\n\nEl trabajo activo, las notificaciones pendientes y las comprobaciones de seguridad del proveedor impiden la limpieza.",
         },
+        sessionHooks: {
+          title: "Hooks",
+          hint: "Los comandos en $PASEO_HOME/hooks.json se ejecutan cuando un agente arranca, recibe un prompt, usa una herramienta o termina un turno.",
+          info: "Las sesiones de Claude inyectan estos comandos como hooks nativos del harness. Los demás providers disparan los mismos eventos desde el stream de la sesión.\n\nEl código de salida 2 puede bloquear un prompt. El PreToolUse observado no puede bloquear una herramienta que ya empezó. Esto es distinto de los hooks de agentes de terminal y de los hooks de plugin.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

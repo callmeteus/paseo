@@ -185,6 +185,8 @@ export interface AgentCapabilityFlags {
   supportsRewindConversation?: boolean;
   supportsRewindFiles?: boolean;
   supportsRewindBoth?: boolean;
+  /** The provider fires session hooks itself; the daemon must not also observe them. */
+  supportsNativeSessionHooks?: boolean;
 }
 
 export interface AgentPersistenceHandle {
@@ -687,6 +689,32 @@ export interface AgentSessionConfig {
   internal?: boolean;
 }
 
+export interface AgentSessionHookNativeInput {
+  event: string;
+  payload: unknown;
+  toolUseId?: string;
+  signal: AbortSignal;
+  agent: {
+    agentId: string;
+    workspaceId: string | null;
+    provider: string;
+    cwd: string;
+    sessionId?: string;
+  };
+}
+
+export interface AgentSessionHookNativeResult {
+  continue: boolean;
+  decision?: "approve" | "block";
+  reason?: string;
+  stopReason?: string;
+  hookSpecificOutput?: Record<string, unknown>;
+}
+
+export interface AgentSessionHookPort {
+  runNative(input: AgentSessionHookNativeInput): Promise<AgentSessionHookNativeResult>;
+}
+
 export interface AgentLaunchContext {
   /** Launch-only instructions contributed by plugins. */
   appendSystemPrompt?: string[];
@@ -695,6 +723,8 @@ export interface AgentLaunchContext {
   mcpServerOwners?: Record<string, string>;
   agentId?: string;
   env?: Record<string, string>;
+  /** Runs user session hooks through a harness-native proxy. History opens omit this. */
+  sessionHooks?: AgentSessionHookPort;
   /**
    * Runtime-only internal Paseo tools. This must never be persisted into
    * AgentSessionConfig; providers may adapt it to their native tool surface.
