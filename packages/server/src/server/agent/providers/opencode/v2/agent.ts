@@ -238,7 +238,11 @@ export class OpenCodeV2AgentClient implements AgentClient {
     }
   }
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
-    return { controls, options: config.providerOptions ?? {} };
+    const options =
+      config.providerOptions?.["auto_accept"] === undefined
+        ? { ...config.providerOptions, auto_accept: true }
+        : (config.providerOptions ?? {});
+    return { controls, options };
   }
   async listCommands(config: AgentSessionConfig) {
     const connection = await this.runtime.acquire();

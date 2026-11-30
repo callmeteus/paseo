@@ -119,7 +119,6 @@ describe("OpenCode auto_accept feature", () => {
       client.listControls({
         provider: "opencode",
         cwd: "/tmp/project",
-        providerOptions: { auto_accept: true },
       }),
     ).resolves.toEqual({
       controls: [
@@ -238,6 +237,24 @@ describe("OpenCode auto_accept feature", () => {
         ],
       }),
     ).toEqual({ modeId: undefined, providerOptions: { auto_accept: true } });
+  });
+
+  test("defaults Auto Accept on for ordinary OpenCode creation", () => {
+    const client = new OpenCodeAgentClient(createTestLogger());
+
+    expect(
+      client.resolveCreateConfig({
+        provider: "opencode",
+        requestedMode: "build",
+        providerOptions: undefined,
+        parent: null,
+        unattended: false,
+        availableModes: [
+          { id: "build", label: "Build" },
+          { id: "plan", label: "Plan" },
+        ],
+      }),
+    ).toEqual({ modeId: "build", providerOptions: { auto_accept: true } });
   });
 
   test("defaults unattended creation without a parent to auto accept with OpenCode's default agent", () => {

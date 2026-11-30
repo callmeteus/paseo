@@ -2809,6 +2809,25 @@ describe("ACPAgentClient catalog discovery without a model resolver", () => {
 });
 
 describe("ACPAgentClient config features", () => {
+  test("defaults Auto Accept on for ordinary ACP creation", () => {
+    const client = new ACPAgentClient({
+      provider: "generic-acp",
+      logger: createTestLogger(),
+      defaultCommand: ["generic-acp", "acp"],
+    });
+
+    expect(
+      client.resolveCreateConfig({
+        provider: "generic-acp",
+        requestedMode: undefined,
+        providerOptions: undefined,
+        parent: null,
+        unattended: false,
+        availableModes: [],
+      }),
+    ).toEqual({ modeId: undefined, providerOptions: { auto_accept: true } });
+  });
+
   test("enables Auto Accept for unattended ACP creation", () => {
     const client = new ACPAgentClient({
       provider: "generic-acp",
@@ -2904,7 +2923,6 @@ describe("ACPAgentClient config features", () => {
       client.listControls({
         provider: "generic-acp",
         cwd: "/tmp/acp-features",
-        providerOptions: { auto_accept: true },
       }),
     ).resolves.toEqual({
       controls: [
@@ -2916,6 +2934,25 @@ describe("ACPAgentClient config features", () => {
         }),
       ],
       options: { auto_accept: true },
+    });
+  });
+
+  test("preserves an explicit Auto Accept off in draft controls", async () => {
+    const client = new ACPAgentClient({
+      provider: "generic-acp",
+      logger: createTestLogger(),
+      defaultCommand: ["generic-acp", "acp"],
+    });
+
+    await expect(
+      client.listControls({
+        provider: "generic-acp",
+        cwd: "/tmp/acp-features",
+        providerOptions: { auto_accept: false },
+      }),
+    ).resolves.toEqual({
+      controls: [expect.objectContaining({ type: "toggle", key: "auto_accept" })],
+      options: { auto_accept: false },
     });
   });
 
@@ -2962,7 +2999,7 @@ describe("ACPAgentClient config features", () => {
           ],
         }),
       ],
-      options: { agent: "Probe Agent" },
+      options: { auto_accept: true, agent: "Probe Agent" },
     });
   });
 

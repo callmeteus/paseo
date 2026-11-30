@@ -1298,6 +1298,15 @@ function isACPAutoAcceptEnabled(config: AgentSessionConfig): boolean {
   return config.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === true;
 }
 
+function withDefaultAcpAutoAccept(
+  providerOptions: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] !== undefined) {
+    return providerOptions;
+  }
+  return { ...providerOptions, [ACP_AUTO_ACCEPT_FEATURE_ID]: true };
+}
+
 const ACP_AUTO_ACCEPT_CONTROL: AgentOptionControl = {
   type: "toggle",
   key: ACP_AUTO_ACCEPT_FEATURE_ID,
@@ -1312,10 +1321,7 @@ function resolveACPCreateConfig(
   input: ResolveAgentCreateConfigInput,
 ): ResolveAgentCreateConfigResult {
   const isUnattendedCreate = input.unattended || input.parent?.isUnattended === true;
-  const providerOptions =
-    isUnattendedCreate && input.providerOptions?.[ACP_AUTO_ACCEPT_FEATURE_ID] === undefined
-      ? { ...input.providerOptions, [ACP_AUTO_ACCEPT_FEATURE_ID]: true }
-      : input.providerOptions;
+  const providerOptions = withDefaultAcpAutoAccept(input.providerOptions);
 
   if (
     input.requestedMode === undefined &&
@@ -1626,7 +1632,7 @@ export class ACPAgentClient implements AgentClient {
   }
 
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
-    const options = config.providerOptions ?? {};
+    const options = withDefaultAcpAutoAccept(config.providerOptions);
     if (this.configFeatureOptions.length === 0) {
       return { controls: [ACP_AUTO_ACCEPT_CONTROL], options };
     }

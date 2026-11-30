@@ -189,7 +189,7 @@ describe("CursorACPAgentClient model discovery", () => {
           defaultValue: false,
         },
       ],
-      options: { fast: "false" },
+      options: { auto_accept: true, fast: "false" },
     });
   });
 });

@@ -284,8 +284,7 @@ function resolveOpenCodeCreateConfig(
     ? OPENCODE_BUILD_MODE_ID
     : (input.requestedMode ?? inheritedOpenCodeMode);
   const providerOptions =
-    legacyFullAccess ||
-    (isUnattendedCreate && input.providerOptions?.[OPENCODE_AUTO_ACCEPT_FEATURE_ID] === undefined)
+    legacyFullAccess || input.providerOptions?.[OPENCODE_AUTO_ACCEPT_FEATURE_ID] === undefined
       ? withOpenCodeAutoAccept(input.providerOptions, true)
       : input.providerOptions;
 
@@ -1701,7 +1700,11 @@ export class OpenCodeAgentClient implements AgentClient {
 
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
     this.assertConfig(config);
-    return { controls: [OPENCODE_AUTO_ACCEPT_CONTROL], options: config.providerOptions ?? {} };
+    const options =
+      config.providerOptions?.[OPENCODE_AUTO_ACCEPT_FEATURE_ID] === undefined
+        ? withOpenCodeAutoAccept(config.providerOptions, true)
+        : (config.providerOptions ?? {});
+    return { controls: [OPENCODE_AUTO_ACCEPT_CONTROL], options };
   }
 
   async listImportableSessions(
