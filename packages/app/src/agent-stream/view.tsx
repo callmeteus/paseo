@@ -788,7 +788,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       for (let index = all.length - 1; index >= 0; index -= 1) {
         const item = all[index]?.item;
         if (item?.kind === "user_message" && item.text.trim().length > 0) {
-          return item.text;
+          return { text: item.text, clientMessageId: item.clientMessageId };
         }
       }
       return undefined;
@@ -989,7 +989,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 <ProviderErrorRetry
                   serverId={resolvedServerId}
                   agentId={agentId}
-                  fallbackText={lastUserPrompt}
+                  fallbackText={lastUserPrompt?.text}
+                  fallbackClientMessageId={lastUserPrompt?.clientMessageId}
                 />
               ) : null}
               {item.id === limitResumeItemId ? (

@@ -1,3 +1,5 @@
+import { isClosedProviderSessionMessage } from "@getpaseo/protocol/provider-error";
+
 /** Thrown when a prompt reaches a plugin session whose connection died with its plugin. */
 export class StaleProviderSessionError extends Error {
   constructor(sessionId: string) {
@@ -6,6 +8,7 @@ export class StaleProviderSessionError extends Error {
   }
 }
 
-export function isStaleProviderSessionError(error: unknown): error is StaleProviderSessionError {
-  return error instanceof StaleProviderSessionError;
+export function isStaleProviderSessionError(error: unknown): error is Error {
+  if (error instanceof StaleProviderSessionError) return true;
+  return error instanceof Error && isClosedProviderSessionMessage(error.message);
 }

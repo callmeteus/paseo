@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_USAGE_PREFERENCES,
   isUsagePinned,
+  restoreMissingUnifiedPins,
   setUsageDisplayAs,
   setUsageHost,
   toggleUsagePin,
@@ -114,6 +115,26 @@ it("default sidebar windows are pinned on cards and the first toggle removes onl
   });
   const restored = UsagePreferencesSchema.parse(JSON.parse(JSON.stringify(empty)));
   for (const pin of pins) expect(isUsagePinned(restored, pin, reports)).toBe(false);
+});
+
+it("restores the unified pin on window-only selections saved before it existed", () => {
+  expect(restoreMissingUnifiedPins(null)).toBeNull();
+  expect(restoreMissingUnifiedPins([])).toEqual([]);
+  expect(
+    restoreMissingUnifiedPins([
+      { sourceId: "claude", windowId: "five_hour" },
+      { sourceId: "codex", windowId: "weekly" },
+      { sourceId: "claude", windowId: "weekly" },
+    ]),
+  ).toEqual([
+    unifiedUsagePin("claude"),
+    unifiedUsagePin("codex"),
+    { sourceId: "claude", windowId: "five_hour" },
+    { sourceId: "codex", windowId: "weekly" },
+    { sourceId: "claude", windowId: "weekly" },
+  ]);
+  const already = [unifiedUsagePin("claude"), { sourceId: "claude", windowId: "weekly" }];
+  expect(restoreMissingUnifiedPins(already)).toBe(already);
 });
 
 it("pins the unified summary by default and removes only it on the first toggle", () => {

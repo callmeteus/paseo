@@ -229,6 +229,12 @@ export const PASEO_TOOL_CATALOG = {
     context: targetAgent(),
     detail: { inputOrder: ["agentId", "requestId", "response"] },
   },
+  ask_user: {
+    label: "Ask user",
+    completedLabel: "Asked user",
+    context: field("title"),
+    detail: { inputOrder: ["title", "questions"] },
+  },
 
   // Workspaces and scripts
   plan_create_update: {

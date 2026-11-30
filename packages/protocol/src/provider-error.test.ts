@@ -3,6 +3,7 @@ import {
   classifyProviderError,
   isBackgroundProviderNotice,
   isBillingNoticeText,
+  isClosedProviderSessionMessage,
   isSystemErrorText,
   looksLikeProviderFailureText,
   readProviderErrorText,
@@ -65,10 +66,18 @@ describe("provider error classification", () => {
 
   it("detects provider crashes before usage limits", () => {
     expect(classifyProviderError("OpenCode helper server exited (4294967295)")).toBe("crash");
+    expect(classifyProviderError("acp session is closed")).toBe("crash");
+    expect(classifyProviderError("ACP session is closed")).toBe("crash");
   });
 
   it("falls back to unknown for unrecognized text", () => {
     expect(classifyProviderError("Something odd happened")).toBe("unknown");
+  });
+
+  it("recognizes a closed native session without matching other closed-connection wording", () => {
+    expect(isClosedProviderSessionMessage("acp session is closed")).toBe(true);
+    expect(isClosedProviderSessionMessage("cursor session is closed")).toBe(true);
+    expect(isClosedProviderSessionMessage("Provider connection is closed")).toBe(false);
   });
 
   it("recognizes the system error prefix and strips it", () => {

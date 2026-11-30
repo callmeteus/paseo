@@ -8,6 +8,7 @@ import { HUB_AUTOMATION_CHAT_INSTRUCTION } from "./tools/hub-automation-tools.js
 import { startAgentRun } from "./agent-prompt.js";
 import { cursorRulesAddition } from "./providers/opencode/v2/cursor-rules.mjs";
 import { resolveCrashRecovery } from "./agent-crash-recovery.js";
+import { persistAcpCreatePlan } from "./providers/acp-create-plan.js";
 import { submittedPromptMedia } from "./prompt-attachments.js";
 import {
   CURSOR_IMPORT_PARENT_SOURCE_ID_LABEL,
@@ -34,7 +35,10 @@ import {
   type AgentLifecycleStatus,
 } from "@getpaseo/protocol/agent-lifecycle";
 import { parseToolItemLimit } from "@getpaseo/protocol/model-router";
-import { readProviderErrorText } from "@getpaseo/protocol/provider-error";
+import {
+  isClosedProviderSessionMessage,
+  readProviderErrorText,
+} from "@getpaseo/protocol/provider-error";
 import {
   getParentAgentIdFromLabels,
   hasOpenAgentTab,
@@ -175,6 +179,12 @@ import type { McpBridgeManager } from "../mcp/bridge.js";
 import { resolveCreateAgentTitles } from "./create-agent-title.js";
 import type { PaseoToolCatalogFactory } from "./tools/types.js";
 import { isPaseoToolPolicyEnabled } from "./paseo-tool-policy.js";
+import {
+  answersFromPermissionResponse,
+  buildAskUserPermissionRequest,
+  type AskUserQuestionInput,
+  type AskUserQuestionResult,
+} from "./ask-user-question.js";
 import {
   composeWorkflowPrompt,
   workflowChangeNotice,
@@ -583,6 +593,13 @@ export interface AgentManagerOptions {
   mcpAuthToken?: string;
   /** Home directory for debug logs and other daemon artifacts. */
   paseoHome?: string;
+  /** Opens the Explorer sidebar after an ACP Create Plan is copied into `$PASEO_HOME/plans`. */
+  onPlanUpdate?: (input: {
+    workspaceId: string;
+    path: string;
+    title: string;
+    agentId: string;
+  }) => void;
   sessionHooks?: SessionHookService;
   pluginAgentTools?: PluginAgentToolsRuntime;
   paseoToolsEnabled?: boolean;
@@ -675,6 +692,11 @@ function resolveInitialAttention(input: AttentionState | undefined): AttentionSt
 interface StreamEventFlags {
   shouldDispatchEvent: boolean;
   shouldNotifyWaiters: boolean;
+}
+
+interface PendingCallerQuestion {
+  agentId: string;
+  settle: (response: AgentPermissionResponse) => void;
 }
 
 type ActiveTurnTerminalDisposition = "closed_current" | "stale" | "untracked";
@@ -1396,6 +1418,7 @@ export class AgentManager {
    * rejecting it, so the next request must be smaller instead of failing again.
    */
   private readonly toolSurfaceLimits = new Map<string, number>();
+  private readonly pendingCallerQuestions = new Map<string, PendingCallerQuestion>();
   private readonly resolvePaseoToolPolicy: (
     provider: AgentProvider,
   ) => ProviderPaseoToolsPolicy | undefined;
@@ -1403,6 +1426,7 @@ export class AgentManager {
   private readonly maestroSkill?: MaestroSkillService;
   private readonly resolveProjectInstructions?: (cwd: string) => Promise<string>;
   private onAgentAttention?: AgentAttentionCallback;
+  private onPlanUpdate?: AgentManagerOptions["onPlanUpdate"];
   private onAgentArchived?: AgentArchivedCallback;
   private observedSessionTitleHandler:
     | ((input: { agentId: string; title: string }) => void)
@@ -1445,6 +1469,7 @@ export class AgentManager {
     this.registry = options?.registry;
     this.durableTimelineStore = options?.durableTimelineStore;
     this.onAgentAttention = options?.onAgentAttention;
+    this.onPlanUpdate = options.onPlanUpdate;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
     this.mcpBaseUrl = options?.mcpBaseUrl ?? null;
     this.mcpAuthToken = options?.mcpAuthToken ?? null;
@@ -1527,6 +1552,10 @@ export class AgentManager {
 
   setAgentAttentionCallback(callback: AgentAttentionCallback): void {
     this.onAgentAttention = callback;
+  }
+
+  setPlanUpdateHandler(handler: NonNullable<AgentManagerOptions["onPlanUpdate"]>): void {
+    this.onPlanUpdate = handler;
   }
 
   setAgentArchivedCallback(callback: AgentArchivedCallback): void {
@@ -4738,6 +4767,7 @@ export class AgentManager {
       if (pendingRun.settled) {
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
       }
+      this.stripTrailingSystemError(agent);
       return result.turnId;
     } catch (error) {
       if (error instanceof AgentTurnStartCanceledError) {
@@ -5471,6 +5501,35 @@ export class AgentManager {
     });
   }
 
+  async askUserQuestion(
+    agentId: string,
+    input: AskUserQuestionInput,
+  ): Promise<AskUserQuestionResult> {
+    const agent = this.requireSessionAgent(agentId);
+    const requestId = `ask-user-${randomUUID()}`;
+    const request = buildAskUserPermissionRequest({
+      id: requestId,
+      provider: agent.provider,
+      title: input.title,
+      questions: input.questions,
+    });
+    const response = new Promise<AgentPermissionResponse>((settle) => {
+      this.pendingCallerQuestions.set(requestId, { agentId: agent.id, settle });
+    });
+    try {
+      await this.dispatchSessionEvent(agent, {
+        type: "permission_requested",
+        provider: agent.provider,
+        request,
+        turnId: agent.activeForegroundTurnId ?? undefined,
+      });
+    } catch (error) {
+      this.pendingCallerQuestions.delete(requestId);
+      throw error;
+    }
+    return answersFromPermissionResponse(await response);
+  }
+
   async respondToPermission(
     agentId: string,
     requestId: string,
@@ -5483,13 +5542,25 @@ export class AgentManager {
     agent.inFlightPermissionResponses.add(requestId);
 
     try {
-      const result = await agent.session.respondToPermission(requestId, response);
-      agent.pendingPermissions.delete(requestId);
-
-      try {
-        await this.refreshSessionState(agent);
-      } catch {
-        // Ignore refresh errors - state sync after permission approval is best effort.
+      const caller = this.takeCallerQuestion(agentId, requestId);
+      let result: AgentPermissionResult | void = undefined;
+      if (caller) {
+        caller.settle(response);
+        await this.dispatchSessionEvent(agent, {
+          type: "permission_resolved",
+          provider: agent.provider,
+          requestId,
+          resolution: response,
+          turnId: agent.activeForegroundTurnId ?? undefined,
+        });
+      } else {
+        result = await agent.session.respondToPermission(requestId, response);
+        agent.pendingPermissions.delete(requestId);
+        try {
+          await this.refreshSessionState(agent);
+        } catch {
+          // Ignore refresh errors - state sync after permission approval is best effort.
+        }
       }
 
       this.touchUpdatedAt(agent);
@@ -7524,11 +7595,61 @@ export class AgentManager {
         undefined,
         event.transient === true,
       );
+      this.ingestAcpCreatePlan(agent, item);
       if (item.type === "user_message") {
         agent.lastUserMessageAt = new Date();
         this.emitState(agent);
       }
       flags.shouldNotifyWaiters = true;
+    }
+  }
+
+  private ingestAcpCreatePlan(agent: ActiveManagedAgent, item: AgentTimelineItem): void {
+    if (item.type !== "tool_call" || item.status !== "completed") return;
+    if (item.detail.type !== "plan") return;
+    if (item.metadata?.acpCreatePlan !== true) return;
+    const workspaceId = agent.workspaceId;
+    const paseoHome = this.paseoHome;
+    const onPlanUpdate = this.onPlanUpdate;
+    if (!workspaceId || !paseoHome || !onPlanUpdate) return;
+    const title =
+      typeof item.metadata.title === "string" && item.metadata.title.length > 0
+        ? item.metadata.title
+        : item.name;
+    void this.writeAcpCreatePlan({
+      agentId: agent.id,
+      workspaceId,
+      paseoHome,
+      title,
+      markdown: item.detail.text,
+      onPlanUpdate,
+    });
+  }
+
+  private async writeAcpCreatePlan(input: {
+    agentId: string;
+    workspaceId: string;
+    paseoHome: string;
+    title: string;
+    markdown: string;
+    onPlanUpdate: NonNullable<AgentManagerOptions["onPlanUpdate"]>;
+  }): Promise<void> {
+    try {
+      const saved = await persistAcpCreatePlan({
+        paseoHome: input.paseoHome,
+        workspaceId: input.workspaceId,
+        title: input.title,
+        markdown: input.markdown,
+      });
+      if (!saved) return;
+      input.onPlanUpdate({
+        workspaceId: input.workspaceId,
+        path: saved.absolutePath,
+        title: saved.title,
+        agentId: input.agentId,
+      });
+    } catch (error) {
+      this.logger.warn({ err: error, agentId: input.agentId }, "Failed to persist ACP Create Plan");
     }
   }
 
@@ -7692,16 +7813,21 @@ export class AgentManager {
     }
     agent.lastError = event.error;
     this.learnToolSurfaceLimit(agent, event);
+    let recovering = false;
     if (!options?.fromHistory) {
-      const recovering = this.scheduleCrashRecovery(agent, event, eventTurnId, options);
-      this.dropPromptForFailedTurn(agent, eventTurnId, recovering);
+      recovering = this.scheduleCrashRecovery(agent, event, eventTurnId, options);
+      if (!recovering) {
+        this.dropPromptForFailedTurn(agent, eventTurnId);
+      }
     }
-    await this.appendSystemErrorTimelineMessage(
-      agent,
-      event.provider,
-      this.formatTurnFailedMessage(event),
-      options,
-    );
+    if (!recovering) {
+      await this.appendSystemErrorTimelineMessage(
+        agent,
+        event.provider,
+        this.formatTurnFailedMessage(event),
+        options,
+      );
+    }
     this.resolvePendingPermissionsForAgent(agent, event.provider, options, "Turn failed");
   }
 
@@ -7847,22 +7973,37 @@ export class AgentManager {
     this.emitState(agent);
   }
 
+  private takeCallerQuestion(agentId: string, requestId: string): PendingCallerQuestion | null {
+    const pending = this.pendingCallerQuestions.get(requestId);
+    if (!pending || pending.agentId !== agentId) return null;
+    this.pendingCallerQuestions.delete(requestId);
+    return pending;
+  }
+
   private resolvePendingPermissionsForAgent(
     agent: ActiveManagedAgent,
     provider: AgentProvider,
     options: { fromHistory?: boolean } | undefined,
     message: string,
   ): void {
+    const resolution: AgentPermissionResponse = { behavior: "deny", message };
     for (const [requestId] of agent.pendingPermissions) {
       agent.pendingPermissions.delete(requestId);
+      const caller = this.takeCallerQuestion(agent.id, requestId);
+      caller?.settle(resolution);
       if (!options?.fromHistory) {
         this.dispatchStream(agent.id, {
           type: "permission_resolved",
           provider,
           requestId,
-          resolution: { behavior: "deny", message },
+          resolution,
         });
       }
+    }
+    for (const [requestId, pending] of this.pendingCallerQuestions) {
+      if (pending.agentId !== agent.id) continue;
+      this.pendingCallerQuestions.delete(requestId);
+      pending.settle(resolution);
     }
   }
 
@@ -8021,11 +8162,7 @@ export class AgentManager {
    * A turn that dies before producing anything leaves the submitted prompt as
    * dead history. Drop it and tell clients to put the text back in the composer.
    */
-  private dropPromptForFailedTurn(
-    agent: ActiveManagedAgent,
-    turnId: string | undefined,
-    suppressDispatch = false,
-  ): void {
+  private dropPromptForFailedTurn(agent: ActiveManagedAgent, turnId: string | undefined): void {
     const prompt = this.findFailedTurnPrompt(agent, turnId);
     if (!prompt) return;
     const rows = this.timelineStore.getRows(agent.id);
@@ -8037,19 +8174,42 @@ export class AgentManager {
           row.item.type === "tool_call" ||
           row.item.type === "reasoning",
       );
-    // A retry replaces this row with a fresh one, so never keep the old copy.
-    if (producedOutput && !suppressDispatch) return;
+    if (producedOutput) return;
     const removed = this.timelineStore.removeRows(
       agent.id,
       (row) =>
         row.item.type === "user_message" && row.item.clientMessageId === prompt.clientMessageId,
     );
-    if (removed.length === 0 || suppressDispatch) return;
+    if (removed.length === 0) return;
     this.dispatch({
       type: "prompt_dropped",
       agentId: agent.id,
       clientMessageId: prompt.clientMessageId,
       text: prompt.text,
+    });
+  }
+
+  /**
+   * A retry of a failed turn must not sit below the error card. Drop the trailing
+   * system-error rows so the prompt stays (or returns) at the end of the timeline.
+   */
+  private stripTrailingSystemError(agent: ActiveManagedAgent): void {
+    if (!this.timelineStore.has(agent.id)) return;
+    const rows = this.timelineStore.getRows(agent.id);
+    const trailingSeqs = new Set<number>();
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const row = rows[index];
+      if (!row || row.item.type !== "assistant_message") break;
+      if (!row.item.text.startsWith(SYSTEM_ERROR_PREFIX)) break;
+      trailingSeqs.add(row.seq);
+    }
+    if (trailingSeqs.size === 0) return;
+    const removed = this.timelineStore.removeRows(agent.id, (row) => trailingSeqs.has(row.seq));
+    if (removed.length === 0) return;
+    this.dispatch({
+      type: "timeline_replacement",
+      agentId: agent.id,
+      epoch: this.timelineStore.getEpoch(agent.id),
     });
   }
 
@@ -8078,9 +8238,10 @@ export class AgentManager {
     const prompt = this.findFailedTurnPrompt(agent, turnId);
     if (!prompt) return false;
     this.crashRecoveryAttempts.set(key, (this.crashRecoveryAttempts.get(key) ?? 0) + 1);
+    const errorText = event.error ?? event.code ?? event.diagnostic ?? "";
     const timer = setTimeout(() => {
       this.crashRecoveryTimers.delete(key);
-      void this.runCrashRecovery(agent.id, prompt.text, key);
+      void this.runCrashRecovery(agent.id, prompt, key, errorText);
     }, CRASH_RECOVERY_DELAY_MS);
     const previous = this.crashRecoveryTimers.get(key);
     if (previous) clearTimeout(previous);
@@ -8088,17 +8249,40 @@ export class AgentManager {
     return true;
   }
 
-  private async runCrashRecovery(agentId: string, text: string, key: string): Promise<void> {
+  private async runCrashRecovery(
+    agentId: string,
+    prompt: { clientMessageId: string; text: string },
+    key: string,
+    errorText: string,
+  ): Promise<void> {
     const agent = this.getAgent(agentId);
     if (!agent || agent.lifecycle !== "error" || agent.activeForegroundTurnId) return;
     try {
-      await startAgentRun(this, agentId, text, this.logger, {
+      if (isClosedProviderSessionMessage(errorText)) {
+        try {
+          await this.reloadAgentSession(agentId);
+        } catch (error) {
+          this.logger.warn(
+            { agentId, err: error },
+            "Could not reopen the closed provider session before retrying",
+          );
+        }
+      }
+      await startAgentRun(this, agentId, prompt.text, this.logger, {
         replaceRunning: true,
-        runOptions: { clientMessageId: randomUUID(), submittedPromptText: text },
+        runOptions: {
+          clientMessageId: prompt.clientMessageId,
+          submittedPromptText: prompt.text,
+        },
       });
     } catch (error) {
       this.crashRecoveryAttempts.delete(key);
       this.logger.warn({ agentId, err: error }, "Daemon crash recovery failed");
+      await this.appendSystemErrorTimelineMessage(
+        agent,
+        agent.provider,
+        error instanceof Error ? error.message : errorText,
+      );
     }
   }
 
@@ -8629,8 +8813,8 @@ export class AgentManager {
     const bridgeServers = this.mcpBridgeManager?.getAgentMcpServers(agentId);
     const sharedMcpServers = { ...this.sharedMcpServers, ...bridgeServers };
     // Cursor only receives tools passed on session/new. The full catalog stays
-    // behind the inject switch; Hub automation tools and plan_create_update are
-    // registered either way.
+    // behind the inject switch; Hub automation tools, plan_create_update, and
+    // ask_user are registered either way.
     const baseLaunchConfig = this.applyDaemonAppendSystemPrompt(
       withRuntimePaseoMcpServer({
         config: storedConfig,

@@ -1,5 +1,6 @@
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { isPreapprovedAcpMcpTool } from "./acp-tool-policy.js";
+import { extractAcpPlanMarkdown, isAcpCreatePlanTool } from "./acp-create-plan.js";
 import { ACPProviderOptionsSchema } from "./acp-options.js";
 import { applyProviderOptionsPatch, foldFeatureValues } from "../option-controls.js";
 import { assertChangesAreLive } from "../provider-options.js";
@@ -80,6 +81,11 @@ import {
   readACPElicitation,
   type ACPElicitationForm,
 } from "./acp-elicitation.js";
+import {
+  cursorAskQuestionOutcome,
+  isCursorAskQuestionMethod,
+  readCursorAskQuestion,
+} from "./acp-ask-question.js";
 import { UpstreamMcpRegistry } from "../../mcp/upstream.js";
 import { readProjectMcpConfigs } from "../../mcp/project-mcp-config.js";
 import type { Logger } from "pino";
@@ -3680,16 +3686,21 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private askElicitation(
     message: string,
     form: ACPElicitationForm,
+    options?: { name?: string; elicitation?: boolean },
   ): Promise<Record<string, unknown>> {
     const requestId = `elicit-${randomUUID()}`;
+    const elicitation = options?.elicitation !== false;
+    const requestInput: AgentPermissionRequest["input"] = elicitation
+      ? { questions: form.questions, elicitation: true }
+      : { questions: form.questions };
     const request: AgentPermissionRequest = {
       id: requestId,
       provider: this.provider,
-      name: "question",
+      name: options?.name ?? "question",
       kind: "question",
       title: message,
       description: message,
-      input: { questions: form.questions, elicitation: true },
+      input: requestInput,
     };
     const promise = new Promise<Record<string, unknown>>((resolve) => {
       this.pendingElicitations.set(requestId, {
@@ -3713,6 +3724,17 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     method: string,
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
+    if (isCursorAskQuestionMethod(method)) {
+      const parsed = readCursorAskQuestion(params);
+      if (!parsed) {
+        throw RequestError.invalidParams();
+      }
+      const result = await this.askElicitation(parsed.title, parsed.form, {
+        name: "AskQuestion",
+        elicitation: false,
+      });
+      return cursorAskQuestionOutcome(result, parsed.questions);
+    }
     // Agents differ on the exact method name they use for elicitation. Accept
     // any of them rather than dropping the prompt as an unknown extension.
     if (!method.toLowerCase().includes("elicit")) {
@@ -5122,11 +5144,12 @@ function mapToolSnapshotToTimeline(
   const base = {
     type: "tool_call" as const,
     callId: snapshot.toolCallId,
-    name: snapshot.kind ?? snapshot.title,
+    name: detail.type === "plan" ? snapshot.title : (snapshot.kind ?? snapshot.title),
     detail,
     metadata: {
       kind: snapshot.kind ?? undefined,
       title: snapshot.title,
+      ...(detail.type === "plan" ? { acpCreatePlan: true } : {}),
       ...(snapshot.mcpAppHtml ? { mcpAppHtml: snapshot.mcpAppHtml } : {}),
       ...(snapshot.mcpAppResult !== undefined ? { mcpAppResult: snapshot.mcpAppResult } : {}),
       ...(snapshot.rawOutput !== undefined ? { mcpAppResult: snapshot.rawOutput } : {}),
@@ -5195,6 +5218,11 @@ function mapToolDetail(
     rawOutput: readRecord(snapshot.rawOutput),
   };
 
+  const planDetail = buildAcpPlanToolDetail(context);
+  if (planDetail) {
+    return planDetail;
+  }
+
   switch (snapshot.kind) {
     case "read":
       return buildReadToolDetail(context);
@@ -5224,6 +5252,30 @@ function mapToolDetail(
     default:
       return buildDefaultToolDetail(context);
   }
+}
+
+function buildAcpPlanToolDetail(context: MapToolDetailContext): ToolCallDetail | null {
+  const { snapshot, firstLocation, textContent, diffContent, rawInput } = context;
+  if (
+    !isAcpCreatePlanTool({
+      title: snapshot.title,
+      ...(textContent ? { textContent } : {}),
+      ...(firstLocation ? { locationPath: firstLocation } : {}),
+    })
+  ) {
+    return null;
+  }
+  const text = extractAcpPlanMarkdown({
+    title: snapshot.title,
+    ...(textContent ? { textContent } : {}),
+    ...(firstLocation ? { locationPath: firstLocation } : {}),
+    rawInput,
+    ...(diffContent?.newText ? { diffNewText: diffContent.newText } : {}),
+  });
+  if (!text) {
+    return null;
+  }
+  return { type: "plan", text };
 }
 
 function buildReadToolDetail(context: MapToolDetailContext): ToolCallDetail {

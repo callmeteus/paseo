@@ -51,6 +51,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
   });
 
@@ -75,6 +76,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
   });
 
@@ -89,6 +91,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
   });
 
@@ -105,6 +108,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
   });
 
@@ -121,6 +125,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
       "mobile-content-16",
     ]);
   });
@@ -138,6 +143,7 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
   });
 
@@ -182,7 +188,51 @@ describe("migrateAppSettings", () => {
       "allo-ui-font",
       "usage-sidebar-visible",
       "usage-sidebar-visible-persist",
+      "usage-unified-pin-default",
     ]);
+  });
+
+  it("puts the unified pin back on window-only usage selections and leaves an empty list empty", async () => {
+    const stored = {
+      usage: {
+        displayAs: "remaining",
+        pins: [
+          { sourceId: "codex", windowId: "weekly" },
+          { sourceId: "claude", windowId: "five-hour" },
+        ],
+      },
+    };
+    const storage = createInMemoryKeyValueStorage({
+      [APP_SETTINGS_KEY]: JSON.stringify(stored),
+    });
+    const settings: AppSettings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      usage: {
+        ...DEFAULT_CLIENT_SETTINGS.usage,
+        displayAs: "remaining",
+        pins: [
+          { sourceId: "codex", windowId: "weekly" },
+          { sourceId: "claude", windowId: "five-hour" },
+        ],
+      },
+    };
+
+    const first = await migrateAppSettings(settings, storage);
+    expect(first.usage.pins).toEqual([
+      { sourceId: "codex", windowId: "__unified__" },
+      { sourceId: "claude", windowId: "__unified__" },
+      { sourceId: "codex", windowId: "weekly" },
+      { sourceId: "claude", windowId: "five-hour" },
+    ]);
+    expect(JSON.parse(storage.entries.get(APP_SETTINGS_KEY) ?? "{}").usage.pins).toEqual(
+      first.usage.pins,
+    );
+
+    const emptied = await migrateAppSettings(
+      { ...first, usage: { ...first.usage, pins: [] } },
+      storage,
+    );
+    expect(emptied.usage.pins).toEqual([]);
   });
 
   it("persists the usage footer cleanup so an old visible: false does not return on relaunch", async () => {

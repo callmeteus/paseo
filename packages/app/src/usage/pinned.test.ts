@@ -199,6 +199,20 @@ describe("resolvePinnedUsage", () => {
     });
   });
 
+  it("puts each source's unified summary on the sidebar line by default", () => {
+    expect(
+      resolvePinnedUsageItems([claude, codex], preferences(null)).map((item) => [
+        item.kind,
+        item.kind === "unified" ? item.unified.percentText : item.window.percentText,
+      ]),
+    ).toEqual([
+      ["unified", "80%"],
+      ["window", "31%"],
+      ["unified", "12%"],
+      ["window", "12%"],
+    ]);
+  });
+
   it("keeps the sidebar summary when only unified usage is pinned", () => {
     const pins = [unifiedUsagePin("claude"), unifiedUsagePin("codex")];
     const preferencesOnlyUnified = preferences(pins);

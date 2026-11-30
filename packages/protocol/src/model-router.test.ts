@@ -220,6 +220,8 @@ describe("isProviderCrashFailure", () => {
     "process exited with code 1",
     "socket hang up",
     "Transport: connection reset",
+    "acp session is closed",
+    "ACP session is closed",
   ])("treats %s as a crash to retry on the same provider", (error) => {
     expect(isProviderCrashFailure({ error })).toBe(true);
   });

@@ -2926,6 +2926,52 @@ function createToolCatalog(
     },
   );
 
+  if (callerAgentId) {
+    const sessionAgentId = callerAgentId;
+    registerTool(
+      "ask_user",
+      {
+        title: "Ask user",
+        description:
+          "Ask the user a question and wait for the answer. Use this for confirmations (commit, push, destructive actions) instead of treating chat text as yes or no. The turn stays blocked until the user answers in the question card.",
+        inputSchema: {
+          title: z.string().optional().describe("Short heading shown on the question card."),
+          questions: z
+            .array(
+              z.object({
+                question: z.string().min(1).describe("The question shown to the user."),
+                header: z.string().min(1).describe("Stable answer key, for example commit."),
+                options: z
+                  .array(
+                    z.object({
+                      label: z.string().min(1),
+                      description: z.string().optional(),
+                    }),
+                  )
+                  .default([]),
+                multiSelect: z.boolean().optional(),
+                allowOther: z.boolean().optional(),
+                allowEmpty: z.boolean().optional(),
+              }),
+            )
+            .min(1)
+            .max(4),
+        },
+        outputSchema: {
+          answers: z.record(z.string(), z.string()),
+          cancelled: z.boolean(),
+        },
+      },
+      async (args) => {
+        const result = await agentManager.askUserQuestion(sessionAgentId, args);
+        return {
+          content: [],
+          structuredContent: ensureValidJson(result),
+        };
+      },
+    );
+  }
+
   registerTool(
     "plan_create_update",
     {

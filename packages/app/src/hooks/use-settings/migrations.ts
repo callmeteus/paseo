@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readValidatedJson } from "@/storage/validated-storage";
+import { restoreMissingUnifiedPins } from "@/usage/preferences";
 import { APP_SETTINGS_KEY, SETTINGS_MIGRATIONS_KEY } from "./keys";
 import { DEFAULT_UI_FONT_FAMILY } from "@/appearance/font-families";
 import type { AppSettings, KeyValueStorage, PersistedAppSettings } from "./storage";
@@ -37,6 +38,13 @@ const USAGE_SIDEBAR_VISIBLE_MIGRATION = "usage-sidebar-visible";
  * which is why this needs its own id.
  */
 const USAGE_SIDEBAR_VISIBLE_PERSIST_MIGRATION = "usage-sidebar-visible-persist";
+
+/**
+ * Pins saved before the unified summary existed only listed windows, so Overall vanished from
+ * the sidebar on those devices. Restore it once; unpinning it afterwards still sticks.
+ */
+// COMPAT(usageUnifiedPinDefault): added in v0.17, remove after 2027-05-30.
+const USAGE_UNIFIED_PIN_DEFAULT_MIGRATION = "usage-unified-pin-default";
 
 /**
  * Brings stored settings up to date, returning what the caller should use. Owns both writes so
@@ -97,6 +105,15 @@ export async function migrateAppSettings(
     addedMigration = true;
   }
 
+  if (!applied.has(USAGE_UNIFIED_PIN_DEFAULT_MIGRATION)) {
+    const pins = restoreMissingUnifiedPins(migrated.usage.pins);
+    if (pins !== migrated.usage.pins) {
+      migrated = { ...migrated, usage: { ...migrated.usage, pins } };
+    }
+    applied.add(USAGE_UNIFIED_PIN_DEFAULT_MIGRATION);
+    addedMigration = true;
+  }
+
   if (options.native && !applied.has(MOBILE_CONTENT_16_MIGRATION)) {
     migrated = migrated.contentFontSize === 15 ? { ...migrated, contentFontSize: 16 } : migrated;
     applied.add(MOBILE_CONTENT_16_MIGRATION);
@@ -137,6 +154,9 @@ async function patchStoredSettings(
   }
   if (migrated.sidebarFooterItems !== previous.sidebarFooterItems) {
     base.sidebarFooterItems = migrated.sidebarFooterItems;
+  }
+  if (migrated.usage !== previous.usage) {
+    base.usage = migrated.usage;
   }
   return base;
 }

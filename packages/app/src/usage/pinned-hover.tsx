@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { isWeb } from "@/constants/platform";
 import { formatUsageDetailLabel, formatUsagePlanLabel } from "./format";
 import { resolveUsageReport } from "./model";
-import type { PinnedUsageItem } from "./pinned";
+import type { PinnedUsageItem, PinnedUsageLayout } from "./pinned";
 import { UsageSourceIcon } from "./source-icon";
 import type { UsageDisplayAs } from "./preferences";
 import type { UsageReportEntry, UsageWindow } from "./types";
@@ -28,12 +28,14 @@ export function PinnedUsageHover({
   item,
   entry,
   displayAs,
+  layout,
   slotStyle,
   children,
 }: {
   item: PinnedUsageItem;
   entry: UsageReportEntry | null;
   displayAs: UsageDisplayAs;
+  layout: PinnedUsageLayout;
   slotStyle: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
@@ -42,12 +44,15 @@ export function PinnedUsageHover({
   const showHover = useCallback(() => setHovered(true), []);
   const hideHover = useCallback(() => setHovered(false), []);
   const label = hoverLabel(item, t);
-  if (!isWeb) return <View style={[slotStyle, styles.slot]}>{children}</View>;
+  const shareWidth = layout === "meters";
+  const slot = shareWidth ? [slotStyle, styles.slot, styles.slotShare] : [slotStyle, styles.slot];
+  const hit = shareWidth ? [styles.hit, styles.hitShare] : styles.hit;
+  if (!isWeb) return <View style={slot}>{children}</View>;
   return (
     <HoverCard>
-      <HoverCardTrigger style={[slotStyle, styles.slot]} accessibilityLabel={label}>
+      <HoverCardTrigger style={slot} accessibilityLabel={label}>
         <View
-          style={hovered ? [styles.hit, styles.hitHovered] : styles.hit}
+          style={hovered ? [hit, styles.hitHovered] : hit}
           onPointerEnter={showHover}
           onPointerLeave={hideHover}
           testID="sidebar-usage-item"
@@ -188,22 +193,26 @@ function windowsForPin(
 }
 
 const styles = StyleSheet.create((theme) => ({
-  // Each meter owns an equal share of the footer row, including the gaps, so the
-  // hover target is the cell and not the glyphs.
   slot: {
+    alignSelf: "stretch",
+  },
+  // Meters share the leftover width equally. Labels and percents keep their
+  // natural width so "Overall" is not clipped when several pins sit on one line.
+  slotShare: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 0,
-    alignSelf: "stretch",
   },
   hit: {
-    flexGrow: 1,
-    flexShrink: 1,
     alignSelf: "stretch",
     flexDirection: "row",
     alignItems: "center",
-    minWidth: 0,
     borderRadius: theme.borderRadius.md,
+  },
+  hitShare: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
   },
   hitHovered: {
     backgroundColor: theme.colors.surfaceSidebarHover,

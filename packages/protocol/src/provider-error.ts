@@ -42,11 +42,16 @@ const MODEL_PATTERN =
 const CURSOR_BILLING_LINE =
   /^(?:(?:you['\u2019]ve|you have) reached your (?:free )?(?:plan|trial) limit\.\s*)?(?:please\s+)?add a payment method(?: to continue(?: using (?:cursor|an api key))?)?\.?$/i;
 /**
- * A dead helper or a dropped transport. The error card and the model router
- * both use this pattern, so the nine terms cannot drift apart.
+ * The provider process or its session died. The error card and the model router
+ * both use this pattern, so the terms cannot drift apart.
  */
 export const CRASH_PATTERN =
-  /(helper server exited|process exited|exited \(\d+\)|transport|econnreset|epipe|socket hang up|connection reset|terminated unexpectedly)/i;
+  /(helper server exited|process exited|exited \(\d+\)|transport|econnreset|epipe|socket hang up|connection reset|terminated unexpectedly|session is closed)/i;
+
+/** Cursor ACP and other adapters reject a prompt this way once the native session is gone. */
+export function isClosedProviderSessionMessage(message: string): boolean {
+  return /\bsession is closed\b/i.test(message);
+}
 
 /**
  * Providers usually report failures through a turn-failed event. Some CLIs — Cursor's, for

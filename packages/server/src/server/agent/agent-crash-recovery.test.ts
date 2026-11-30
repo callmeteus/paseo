@@ -31,4 +31,14 @@ describe("resolveCrashRecovery", () => {
     ).toBe("none");
     expect(resolveCrashRecovery({ event: crash, fromHistory: true, attempts: 0 })).toBe("none");
   });
+
+  it("retries a closed ACP session as a crash", () => {
+    expect(
+      resolveCrashRecovery({
+        event: { error: "acp session is closed" },
+        fromHistory: false,
+        attempts: 0,
+      }),
+    ).toBe("retry");
+  });
 });

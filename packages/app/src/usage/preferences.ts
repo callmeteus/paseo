@@ -18,6 +18,20 @@ export function unifiedUsagePin(sourceId: string): UsagePin {
   return { sourceId, windowId: UNIFIED_USAGE_PIN_ID };
 }
 
+/**
+ * Selections saved before the unified pin existed only stored window ids. Put the
+ * unified summary back for each of those sources. An explicit empty list stays empty.
+ */
+export function restoreMissingUnifiedPins(pins: UsagePin[] | null): UsagePin[] | null {
+  if (pins === null || pins.length === 0) return pins;
+  if (pins.some((pin) => pin.windowId === UNIFIED_USAGE_PIN_ID)) return pins;
+  const sourceIds: string[] = [];
+  for (const pin of pins) {
+    if (!sourceIds.includes(pin.sourceId)) sourceIds.push(pin.sourceId);
+  }
+  return [...sourceIds.map(unifiedUsagePin), ...pins];
+}
+
 /** Device-local. `pins` is in selection order. */
 export interface UsagePreferences {
   displayAs: UsageDisplayAs;

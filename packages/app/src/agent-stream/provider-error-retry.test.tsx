@@ -78,7 +78,12 @@ describe("ProviderErrorRetry", () => {
   it("resends the fallback prompt when the draft was not restored", async () => {
     act(() =>
       root?.render(
-        <ProviderErrorRetry serverId={serverId} agentId={agentId} fallbackText="faz deploy" />,
+        <ProviderErrorRetry
+          serverId={serverId}
+          agentId={agentId}
+          fallbackText="faz deploy"
+          fallbackClientMessageId="client-message-1"
+        />,
       ),
     );
 
@@ -90,7 +95,7 @@ describe("ProviderErrorRetry", () => {
     expect(mocks.sendAgentMessage).toHaveBeenCalledWith(
       agentId,
       "faz deploy",
-      expect.objectContaining({ messageId: expect.any(String) }),
+      expect.objectContaining({ messageId: "client-message-1" }),
     );
   });
 
@@ -113,6 +118,33 @@ describe("ProviderErrorRetry", () => {
       agentId,
       "texto do draft",
       expect.objectContaining({ messageId: expect.any(String) }),
+    );
+  });
+
+  it("reuses the original client id when the restored draft matches the failed prompt", async () => {
+    useDraftStore
+      .getState()
+      .saveDraftInput({ draftKey, draft: { text: "faz deploy", attachments: [] } });
+    act(() =>
+      root?.render(
+        <ProviderErrorRetry
+          serverId={serverId}
+          agentId={agentId}
+          fallbackText="faz deploy"
+          fallbackClientMessageId="client-message-1"
+        />,
+      ),
+    );
+
+    const button = container.querySelector("[data-testid='provider-error-retry']");
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(mocks.sendAgentMessage).toHaveBeenCalledWith(
+      agentId,
+      "faz deploy",
+      expect.objectContaining({ messageId: "client-message-1" }),
     );
   });
 

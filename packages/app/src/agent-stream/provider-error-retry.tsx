@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { generateMessageId } from "@/types/stream";
+import { retryMessageIdForPrompt } from "@/agent-stream/retry-prompt-identity";
 
 /**
  * Re-sends the prompt the provider rejected. The daemon normally drops that turn and the
@@ -12,15 +12,20 @@ import { generateMessageId } from "@/types/stream";
  * also present in the transcript, so keep the button available with that text as a fallback:
  * a failed turn whose dropped-prompt event never reached the app used to leave the error
  * card with no visible retry, and the user had to type something to make it appear.
+ *
+ * When the failed prompt is still in the chat, reuse its client id so the retry rewinds
+ * the error card instead of appending a second copy of a message the model never saw.
  */
 export function ProviderErrorRetry({
   serverId,
   agentId,
   fallbackText,
+  fallbackClientMessageId,
 }: {
   serverId: string;
   agentId: string;
   fallbackText?: string;
+  fallbackClientMessageId?: string;
 }) {
   const { t } = useTranslation();
   const [isRetrying, setIsRetrying] = useState(false);
@@ -40,7 +45,14 @@ export function ProviderErrorRetry({
     setIsRetrying(true);
     void (async () => {
       try {
-        await client.sendAgentMessage(agentId, text, { messageId: generateMessageId() });
+        await client.sendAgentMessage(agentId, text, {
+          messageId: retryMessageIdForPrompt(
+            text,
+            fallbackText
+              ? { text: fallbackText.trim(), clientMessageId: fallbackClientMessageId }
+              : null,
+          ),
+        });
         useDraftStore.getState().clearDraftInput({ draftKey });
       } catch (error) {
         console.warn("[ProviderErrorRetry] failed to resend the prompt", error);
@@ -48,7 +60,7 @@ export function ProviderErrorRetry({
         setIsRetrying(false);
       }
     })();
-  }, [agentId, draftKey, fallbackText, serverId]);
+  }, [agentId, draftKey, fallbackClientMessageId, fallbackText, serverId]);
 
   return (
     <Button

@@ -11690,6 +11690,185 @@ test("turn_failed drops a prompt that produced no output and asks for it back", 
   });
 });
 
+test("retrying a kept prompt with the same client id replaces the error card", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-prompt-retry-kept-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let turns = 0;
+
+  class PartialThenSucceedSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      turns += 1;
+      const turnId = `turn-kept-retry-${turns}`;
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (turns === 1) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text: "Vou começar o deploy." },
+          });
+          this.pushEvent({
+            type: "turn_failed",
+            provider: this.provider,
+            error: "Free usage limit reached.",
+            turnId,
+          });
+          return;
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+
+  class PartialThenSucceedClient implements AgentClient {
+    readonly provider = "codex" as const;
+    readonly capabilities = TEST_CAPABILITIES;
+
+    async isAvailable(): Promise<boolean> {
+      return true;
+    }
+
+    async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new PartialThenSucceedSession(config);
+    }
+
+    async resumeSession(config?: Partial<AgentSessionConfig>): Promise<AgentSession> {
+      return new PartialThenSucceedSession({
+        provider: "codex",
+        cwd: config?.cwd ?? process.cwd(),
+      });
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new PartialThenSucceedClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000135",
+  });
+
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Kept prompt retry in place" },
+    undefined,
+    { workspaceId: undefined },
+  );
+
+  await expect(
+    manager.runAgent(agent.id, "faz deploy por favor", {
+      clientMessageId: "client-message-kept-1",
+      submittedPromptText: "faz deploy por favor",
+    }),
+  ).rejects.toThrow("Free usage limit reached");
+
+  await manager.runAgent(agent.id, "faz deploy por favor", {
+    clientMessageId: "client-message-kept-1",
+    submittedPromptText: "faz deploy por favor",
+  });
+
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .filter((item) => item.type === "user_message" && item.text === "faz deploy por favor"),
+  ).toHaveLength(1);
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .some(
+        (item) =>
+          item.type === "assistant_message" &&
+          typeof item.text === "string" &&
+          item.text.includes("[System Error]"),
+      ),
+  ).toBe(false);
+});
+
+test("a retry after a failed turn without output replaces the error card", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-prompt-retry-in-place-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let turns = 0;
+
+  class FailThenSucceedSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      turns += 1;
+      const turnId = `turn-retry-${turns}`;
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent(
+          turns === 1
+            ? {
+                type: "turn_failed",
+                provider: this.provider,
+                error: "Free usage limit reached.",
+                turnId,
+              }
+            : { type: "turn_completed", provider: this.provider, turnId },
+        );
+      }, 0);
+      return { turnId };
+    }
+  }
+
+  class FailThenSucceedClient implements AgentClient {
+    readonly provider = "codex" as const;
+    readonly capabilities = TEST_CAPABILITIES;
+
+    async isAvailable(): Promise<boolean> {
+      return true;
+    }
+
+    async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new FailThenSucceedSession(config);
+    }
+
+    async resumeSession(config?: Partial<AgentSessionConfig>): Promise<AgentSession> {
+      return new FailThenSucceedSession({ provider: "codex", cwd: config?.cwd ?? process.cwd() });
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new FailThenSucceedClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000134",
+  });
+
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Prompt retry in place" },
+    undefined,
+    { workspaceId: undefined },
+  );
+
+  await expect(
+    manager.runAgent(agent.id, "faz deploy por favor", {
+      clientMessageId: "client-message-retry-1",
+      submittedPromptText: "faz deploy por favor",
+    }),
+  ).rejects.toThrow("Free usage limit reached");
+
+  await manager.runAgent(agent.id, "faz deploy por favor", {
+    clientMessageId: "client-message-retry-2",
+    submittedPromptText: "faz deploy por favor",
+  });
+
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .filter((item) => item.type === "user_message" && item.text === "faz deploy por favor"),
+  ).toHaveLength(1);
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .some(
+        (item) =>
+          item.type === "assistant_message" &&
+          typeof item.text === "string" &&
+          item.text.includes("[System Error]"),
+      ),
+  ).toBe(false);
+});
+
 test("turn_failed keeps a prompt whose turn had already produced output", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-prompt-kept-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -11840,6 +12019,105 @@ test("a provider crash is re-driven by the daemon without asking for the prompt 
   expect(dropped).toEqual([]);
   expect(turns).toBe(2);
   expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .filter((item) => item.type === "user_message" && item.text === "faz deploy por favor"),
+  ).toHaveLength(1);
+});
+
+test("a closed ACP session is retried without duplicating the prompt", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-session-closed-recovery-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let turns = 0;
+
+  class ClosedThenRecoveringSession extends TestAgentSession {
+    override async startTurn(): Promise<{ turnId: string }> {
+      turns += 1;
+      const turnId = `turn-closed-${turns}`;
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent(
+          turns === 1
+            ? {
+                type: "turn_failed",
+                provider: this.provider,
+                error: "acp session is closed",
+                turnId,
+              }
+            : { type: "turn_completed", provider: this.provider, turnId },
+        );
+      }, 0);
+      return { turnId };
+    }
+  }
+
+  class ClosedSessionClient implements AgentClient {
+    readonly provider = "codex" as const;
+    readonly capabilities = TEST_CAPABILITIES;
+
+    async isAvailable(): Promise<boolean> {
+      return true;
+    }
+
+    async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ClosedThenRecoveringSession(config);
+    }
+
+    async resumeSession(config?: Partial<AgentSessionConfig>): Promise<AgentSession> {
+      return new ClosedThenRecoveringSession({
+        provider: "codex",
+        cwd: config?.cwd ?? process.cwd(),
+      });
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new ClosedSessionClient() },
+    registry: storage,
+    logger,
+  });
+  const dropped: string[] = [];
+  manager.subscribe((event) => {
+    if (event.type === "prompt_dropped") dropped.push(event.clientMessageId);
+  });
+
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Session closed recovery test" },
+    undefined,
+    { workspaceId: undefined },
+  );
+
+  await expect(
+    manager.runAgent(agent.id, "Todas as métricas estão demorando demais", {
+      clientMessageId: "client-message-closed-1",
+      submittedPromptText: "Todas as métricas estão demorando demais",
+    }),
+  ).rejects.toThrow("acp session is closed");
+
+  await new Promise((resolve) => setTimeout(resolve, 1_600));
+
+  expect(dropped).toEqual([]);
+  expect(turns).toBe(2);
+  expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .filter(
+        (item) =>
+          item.type === "user_message" && item.text === "Todas as métricas estão demorando demais",
+      ),
+  ).toHaveLength(1);
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .some(
+        (item) =>
+          item.type === "assistant_message" &&
+          typeof item.text === "string" &&
+          item.text.includes("[System Error]"),
+      ),
+  ).toBe(false);
 });
 
 test("turn_failed surfaces provider code and diagnostic in system error message", async () => {

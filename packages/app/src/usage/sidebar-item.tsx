@@ -341,8 +341,9 @@ function PinnedUsageCluster({
   const tone = item.kind === "unified" ? item.unified.tone : item.window.tone;
   const shortLabel =
     item.kind === "unified" ? t("providerUsage.unified.short") : item.window.shortLabel;
-  // A narrow line keeps the bare period token ("5h", "wk") instead of dropping every label.
-  const compactLabel = item.kind === "unified" ? "" : item.window.compactLabel;
+  // Unified keeps its short name ("Overall" / "Geral") in the compact layout too; an empty
+  // compact token used to drop that label and make the pin look missing.
+  const compactLabel = item.kind === "unified" ? shortLabel : item.window.compactLabel;
   const suffix = layout === "compact" ? compactLabel : shortLabel;
   const leadStyle = startsSource ? styles.iconGap : null;
   const testID = pinnedUsageTestID(measuring, item.kind);
@@ -381,7 +382,13 @@ function PinnedUsageCluster({
   );
   if (measuring) return <View style={slotStyle}>{body}</View>;
   return (
-    <PinnedUsageHover item={item} entry={entry} displayAs={displayAs} slotStyle={slotStyle}>
+    <PinnedUsageHover
+      item={item}
+      entry={entry}
+      displayAs={displayAs}
+      layout={layout}
+      slotStyle={slotStyle}
+    >
       {body}
     </PinnedUsageHover>
   );

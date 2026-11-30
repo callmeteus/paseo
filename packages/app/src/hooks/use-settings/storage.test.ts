@@ -352,6 +352,8 @@ describe("loadAppSettingsFromStorage", () => {
     expect((await loadAppSettingsFromStorage(deps)).usage).toEqual({
       displayAs: "remaining",
       pins: [
+        { sourceId: "codex", windowId: "__unified__" },
+        { sourceId: "claude", windowId: "__unified__" },
         { sourceId: "codex", windowId: "weekly" },
         { sourceId: "claude", windowId: "five-hour" },
       ],
@@ -393,7 +395,10 @@ describe("loadAppSettingsFromStorage", () => {
 
     expect((await loadAppSettingsFromStorage(deps)).usage).toEqual({
       displayAs: "used",
-      pins: [{ sourceId: "claude", windowId: "weekly" }],
+      pins: [
+        { sourceId: "claude", windowId: "__unified__" },
+        { sourceId: "claude", windowId: "weekly" },
+      ],
       serverId: null,
       cardOrder: [],
       cardsOff: [],

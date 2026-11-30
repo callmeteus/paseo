@@ -1034,6 +1034,33 @@ describe("Paseo tool timeline presentation", () => {
   });
 });
 
+describe("ask_user MCP tool", () => {
+  const logger = createTestLogger();
+
+  it("stays listed when the rest of the Paseo catalog is off", async () => {
+    const server = await createAgentMcpServer({
+      agentManager: new BoundaryAgentManagerFake() as AgentManager,
+      agentStorage: new BoundaryAgentStorageFake() as AgentStorage,
+      providerSnapshotManager:
+        new BoundaryProviderSnapshotManagerFake() as unknown as ProviderSnapshotManager,
+      callerAgentId: "agent-1",
+      paseoToolPolicy: { enabled: false },
+      logger,
+    });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      const { tools } = await client.listTools();
+      const names = tools.map((tool) => tool.name);
+      expect(names).toContain("ask_user");
+      expect(names).toContain("plan_create_update");
+      expect(names).not.toContain("list_agents");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe("browser MCP tools", () => {
   const logger = createTestLogger();
 

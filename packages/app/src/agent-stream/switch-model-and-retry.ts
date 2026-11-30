@@ -2,7 +2,8 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { applyProviderSwitch } from "@/composer/agent-controls/apply-provider-switch";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
-import { generateMessageId } from "@/types/stream";
+import { retryMessageIdForPrompt } from "@/agent-stream/retry-prompt-identity";
+import { selectAgentLastUserPrompt, useSessionStore } from "@/stores/session-store";
 
 /**
  * Commits a model pick made from a provider error card and re-sends the prompt the
@@ -125,6 +126,15 @@ async function sendRestoredDraft(input: {
   const text = useDraftStore.getState().getDraftInput(draftKey)?.text;
   if (!text?.trim()) return;
 
-  await input.client.sendAgentMessage(input.agentId, text, { messageId: generateMessageId() });
+  const lastUser =
+    input.agentId === input.draftAgentId
+      ? selectAgentLastUserPrompt(
+          useSessionStore.getState().sessions[input.draftServerId],
+          input.draftAgentId,
+        )
+      : null;
+  await input.client.sendAgentMessage(input.agentId, text, {
+    messageId: retryMessageIdForPrompt(text.trim(), lastUser),
+  });
   useDraftStore.getState().clearDraftInput({ draftKey });
 }

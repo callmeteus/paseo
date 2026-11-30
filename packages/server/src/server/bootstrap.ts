@@ -1816,6 +1816,7 @@ export async function createPaseoDaemon(
     logger.info({ input }, "plan update emitted");
     wsServer?.broadcast(wrapSessionMessage({ type: "plan_update", payload: input }));
   };
+  agentManager.setPlanUpdateHandler(emitPlanUpdate);
   const planBuilds = createPlanBuildTracker({
     paseoHome: config.paseoHome,
     emit: emitPlanUpdate,

@@ -9,9 +9,9 @@ import {
 } from "@/composer/agent-controls/porting-activity";
 import { useToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
-import { selectAgentSentMessages, useSessionStore } from "@/stores/session-store";
+import { selectAgentLastUserPrompt, useSessionStore } from "@/stores/session-store";
 import { providerDisplayName } from "@/utils/provider-display-name";
-import { generateMessageId } from "@/types/stream";
+import { retryMessageIdForPrompt } from "@/agent-stream/retry-prompt-identity";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
@@ -43,11 +43,16 @@ const MAX_CRASH_RETRIES = 5;
 const AGENT_ARRIVAL_TIMEOUT_MS = 5_000;
 const AGENT_ARRIVAL_POLL_MS = 100;
 
+interface LastUserPrompt {
+  text: string;
+  clientMessageId?: string;
+}
+
 interface PortContext {
   client: DaemonClient;
   serverId: string;
   agent: RoutedAgent;
-  lastUserText: string | null;
+  lastUser: LastUserPrompt | null;
   onNoTargets: () => void;
   onPorted: (provider: string) => void;
 }
@@ -60,10 +65,11 @@ async function resendFailedPrompt(
   client: DaemonClient,
   agentId: string,
   text: string,
+  lastUser?: LastUserPrompt | null,
 ): Promise<boolean> {
   const send = async () => {
     await client.sendAgentMessage(agentId, text, {
-      messageId: generateMessageId(),
+      messageId: retryMessageIdForPrompt(text, lastUser),
       activeTurnBehavior: "interrupt",
     });
   };
@@ -130,12 +136,12 @@ async function repairCorruptedSession(
     client: DaemonClient;
     serverId: string;
     agent: RoutedAgent;
-    lastUserText: string | null;
+    lastUser: LastUserPrompt | null;
   },
   onRepaired: (provider: string) => void,
   onFailed: (error: unknown) => void,
 ): Promise<void> {
-  const { client, serverId, agent, lastUserText } = input;
+  const { client, serverId, agent, lastUser } = input;
   startPortingActivity(serverId, agent.id, { toProvider: agent.provider });
   try {
     const applied = await applyProviderSwitch({
@@ -155,7 +161,7 @@ async function repairCorruptedSession(
       force: true,
     });
     await waitForAgentArrival(serverId, applied.agentId);
-    if (lastUserText) await resendFailedPrompt(client, applied.agentId, lastUserText);
+    if (lastUser) await resendFailedPrompt(client, applied.agentId, lastUser.text);
     navigateToAgent({
       serverId,
       agentId: applied.agentId,
@@ -175,7 +181,7 @@ async function repairCorruptedSession(
 
 /** Moves the chat to the next router target and carries the prompt over. */
 async function portToNextTarget(context: PortContext): Promise<void> {
-  const { client, serverId, agent, lastUserText } = context;
+  const { client, serverId, agent, lastUser } = context;
   const boundRouterId = agent.modelRouterId?.trim();
   if (!boundRouterId) return;
   // A staged target pick wins over the watchdog: porting now would replace the
@@ -212,7 +218,7 @@ async function portToNextTarget(context: PortContext): Promise<void> {
     persistPreference: async () => {},
   });
   await waitForAgentArrival(serverId, applied.agentId);
-  if (lastUserText) await resendFailedPrompt(applied.client, applied.agentId, lastUserText);
+  if (lastUser) await resendFailedPrompt(applied.client, applied.agentId, lastUser.text);
   navigateToAgent({
     serverId: applied.serverId,
     agentId: applied.agentId,
@@ -266,21 +272,21 @@ function retryCrashedProvider(input: {
   agentId: string;
   errorKey: string;
   provider: string;
-  lastUserText: string | null;
+  lastUser: LastUserPrompt | null;
   notify: RouterFailureHandlerInput["notify"];
   state: RouterFailureHandlerInput["state"];
 }): void {
-  const { client, serverId, agentId, errorKey, provider, lastUserText, notify, state } = input;
+  const { client, serverId, agentId, errorKey, provider, lastUser, notify, state } = input;
   const crashKey = `${serverId}:${agentId}:${errorKey}`;
   const attempts = state.crashRetries.current.get(crashKey) ?? 0;
   if (attempts >= MAX_CRASH_RETRIES) {
     notify.crashPersists(provider);
     return;
   }
-  if (!lastUserText) return;
+  if (!lastUser) return;
   state.crashRetries.current.set(crashKey, attempts + 1);
   notify.retrying(provider);
-  void resendFailedPrompt(client, agentId, lastUserText);
+  void resendFailedPrompt(client, agentId, lastUser.text, lastUser);
 }
 
 /** Hand the chat to the next router target. */
@@ -290,14 +296,14 @@ function startRouterPort(input: {
   agentId: string;
   errorKey: string;
   agent: RoutedAgent;
-  lastUserText: string | null;
+  lastUser: LastUserPrompt | null;
   notify: RouterFailureHandlerInput["notify"];
   state: RouterFailureHandlerInput["state"];
 }): void {
-  const { client, serverId, agentId, errorKey, agent, lastUserText, notify, state } = input;
+  const { client, serverId, agentId, errorKey, agent, lastUser, notify, state } = input;
   // A ported agent can fail before the resend lands: keep walking the chain
   // even when there is no prompt left to carry over.
-  const attemptKey = `${serverId}:${agentId}:${errorKey}:${lastUserText ?? ""}`;
+  const attemptKey = `${serverId}:${agentId}:${errorKey}:${lastUser?.text ?? ""}`;
   if (state.attemptedKey.current === attemptKey || state.inFlight.current) return;
   state.attemptedKey.current = attemptKey;
   state.inFlight.current = true;
@@ -305,7 +311,7 @@ function startRouterPort(input: {
     client,
     serverId,
     agent,
-    lastUserText,
+    lastUser,
     onNoTargets: notify.noTargets,
     onPorted: notify.ported,
   })
@@ -324,7 +330,7 @@ function handleRouterFailure(input: RouterFailureHandlerInput): void {
   const liveAgent = session?.agents?.get(agentId);
   if (!liveAgent || liveAgent.archivedAt) return;
   const provider = liveAgent.provider;
-  const lastUserText = selectAgentSentMessages(session, agentId)[0] ?? null;
+  const lastUser = selectAgentLastUserPrompt(session, agentId);
   const agent: RoutedAgent = {
     id: agentId,
     provider,
@@ -354,7 +360,7 @@ function handleRouterFailure(input: RouterFailureHandlerInput): void {
         agentId,
         errorKey,
         provider,
-        lastUserText,
+        lastUser,
         notify,
         state,
       });
@@ -362,7 +368,7 @@ function handleRouterFailure(input: RouterFailureHandlerInput): void {
 
     case "repair-session":
       void repairCorruptedSession(
-        { client, serverId, agent, lastUserText },
+        { client, serverId, agent, lastUser },
         () => notify.repaired(provider),
         (error) => {
           console.warn("[RouterFallback] session repair failed", error);
@@ -375,9 +381,9 @@ function handleRouterFailure(input: RouterFailureHandlerInput): void {
       // recorded, so the next request is pruned to fit. One retry is enough:
       // a second rejection means the ceiling cannot be met at all.
       state.shrinkAttemptedKey.current = `${agentId}:${errorKey}`;
-      if (!lastUserText) return;
+      if (!lastUser) return;
       notify.shrinking(provider);
-      void resendFailedPrompt(client, agentId, lastUserText);
+      void resendFailedPrompt(client, agentId, lastUser.text, lastUser);
       return;
 
     case "port":
@@ -387,7 +393,7 @@ function handleRouterFailure(input: RouterFailureHandlerInput): void {
         agentId,
         errorKey,
         agent,
-        lastUserText,
+        lastUser,
         notify,
         state,
       });

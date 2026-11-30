@@ -380,16 +380,37 @@ export function selectAgentTimelineState(
   return items.length > 0 ? { status: "painted", items } : { status: "cold" };
 }
 
+function agentUserMessageItems(session: SessionState | undefined, agentId: string): StreamItem[] {
+  if (!session) return [];
+  return [
+    ...(session.agentStreamTail.get(agentId) ?? []),
+    ...(session.agentStreamHead.get(agentId) ?? []),
+  ];
+}
+
+/** Newest loaded user prompt, including the client id a retry must reuse. */
+export function selectAgentLastUserPrompt(
+  session: SessionState | undefined,
+  agentId: string,
+): { text: string; clientMessageId?: string } | null {
+  const items = agentUserMessageItems(session, agentId);
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.kind !== "user_message" || item.text.trim().length === 0) continue;
+    return {
+      text: item.text,
+      ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+    };
+  }
+  return null;
+}
+
 /** Text of the loaded user messages, newest first, with back-to-back repeats collapsed. */
 export function selectAgentSentMessages(
   session: SessionState | undefined,
   agentId: string,
 ): string[] {
-  if (!session) return [];
-  const items = [
-    ...(session.agentStreamTail.get(agentId) ?? []),
-    ...(session.agentStreamHead.get(agentId) ?? []),
-  ];
+  const items = agentUserMessageItems(session, agentId);
   const messages: string[] = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];

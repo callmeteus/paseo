@@ -106,6 +106,48 @@ describe("buildACPClientCapabilities", () => {
   });
 });
 
+test("cursor/ask_question reaches the app as a question card and maps option ids back", async () => {
+  const session = createSession({ provider: "cursor" });
+  const events: AgentStreamEvent[] = [];
+  const unsubscribe = session.subscribe((event) => events.push(event));
+  try {
+    const pending = session.extMethod("cursor/ask_question", {
+      toolCallId: "call_1",
+      title: "Need confirmation",
+      questions: [
+        {
+          id: "commit",
+          prompt: "Commit and push to master?",
+          options: [
+            { id: "sim", label: "Commit and push" },
+            { id: "nao", label: "Don't commit" },
+          ],
+        },
+      ],
+    });
+
+    const asked = events.find((event) => event.type === "permission_requested");
+    expect(asked && asked.type === "permission_requested" && asked.request.kind).toBe("question");
+    if (!asked || asked.type !== "permission_requested") throw new Error("No question card");
+    expect(asked.request.name).toBe("AskQuestion");
+    expect(asked.request.input).toMatchObject({
+      questions: [{ header: "commit", question: "Commit and push to master?" }],
+    });
+    expect(asked.request.input).not.toMatchObject({ elicitation: true });
+
+    await session.respondToPermission(asked.request.id, {
+      behavior: "allow",
+      updatedInput: { answers: { commit: "Commit and push" } },
+    });
+    await expect(pending).resolves.toEqual({
+      outcome: "answered",
+      answers: [{ questionId: "commit", selectedOptionIds: ["sim"] }],
+    });
+  } finally {
+    unsubscribe();
+  }
+});
+
 test("session/elicitation reaches the app as a question card and maps the answer back", async () => {
   const session = createSession({ provider: "cursor" });
   const events: AgentStreamEvent[] = [];
@@ -4045,6 +4087,73 @@ describe("ACPAgentSession", () => {
       });
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  test("maps Cursor Create Plan to a plan timeline card from the saved file", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-create-plan-"));
+    const planPath = path.join(dir, "LM payment load test-297bb657.plan.md");
+    await writeFile(
+      planPath,
+      `<!-- id -->
+---
+todos:
+  - id: one
+    content: First step
+    status: pending
+isProject: false
+---
+# Plano de carga
+
+O runner é k6.
+`,
+      "utf8",
+    );
+    try {
+      const session = createSession();
+      const events: AgentStreamEvent[] = [];
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      session.subscribe((event) => events.push(event));
+
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "plan-1",
+          title: "Create Plan: LM payment load test",
+          kind: "other",
+          status: "completed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: `Plan saved to file://${encodeURI(planPath)}`,
+              },
+            },
+          ],
+        } as SessionUpdate,
+      });
+
+      expect(
+        events.filter((event) => event.type === "timeline").map((event) => event.item),
+      ).toEqual([
+        {
+          type: "tool_call",
+          callId: "plan-1",
+          name: "Create Plan: LM payment load test",
+          status: "completed",
+          error: null,
+          detail: { type: "plan", text: "# Plano de carga\n\nO runner é k6." },
+          metadata: {
+            kind: "other",
+            title: "Create Plan: LM payment load test",
+            acpCreatePlan: true,
+          },
+        },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

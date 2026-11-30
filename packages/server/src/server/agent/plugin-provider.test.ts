@@ -2124,6 +2124,7 @@ describe("PluginAgentClientRegistry", () => {
         );
       expect(failure).toBeInstanceOf(StaleProviderSessionError);
       expect(isStaleProviderSessionError(failure)).toBe(true);
+      expect(isStaleProviderSessionError(new Error("ACP session is closed"))).toBe(true);
       expect(isStaleProviderSessionError(new Error("Provider connection is closed"))).toBe(false);
       expect(isStaleProviderSessionError(new Error("boom"))).toBe(false);
     } finally {

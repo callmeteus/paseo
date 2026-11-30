@@ -5,6 +5,7 @@ import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 
 import {
   normalizeWorkspaceDescriptor,
+  selectAgentLastUserPrompt,
   selectAgentSentMessages,
   selectAgentTurnPresentation,
   selectAgentTimelineState,
@@ -253,6 +254,10 @@ describe("agent timeline state", () => {
       selectAgentSentMessages(useSessionStore.getState().sessions["test-server"], "agent-1"),
     ).toEqual(["refactor the wrong module", "add tests", "fix the auth bug"]);
     expect(selectAgentSentMessages(undefined, "agent-1")).toEqual([]);
+    expect(
+      selectAgentLastUserPrompt(useSessionStore.getState().sessions["test-server"], "agent-1"),
+    ).toEqual({ text: "refactor the wrong module", clientMessageId: "m5" });
+    expect(selectAgentLastUserPrompt(undefined, "agent-1")).toBeNull();
   });
 
   it("preserves older availability when an applied response leaves it unchanged", () => {
