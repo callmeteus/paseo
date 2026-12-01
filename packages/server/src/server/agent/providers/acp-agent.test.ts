@@ -26,6 +26,7 @@ import {
   ACPAgentClient,
   ACPAgentSession,
   ACP_RETRIABLE_PROMPT_RETRY_DELAYS_MS,
+  isClosedAcpSessionFailure,
   isRetriableAbortedReadError,
   isRetriableHttp2CancelError,
   isRetriableProviderError,
@@ -4727,6 +4728,154 @@ O runner é k6.
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("fails a Cursor turn immediately when Puzzle reports a closed session", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession({ provider: "claude-acp", providerId: "cursor" });
+      const events: AgentStreamEvent[] = [];
+      const prompt = vi.fn(() =>
+        Promise.reject(new Error("RetriableError: acp session is closed")),
+      );
+
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = { prompt, cancel: async () => {} };
+      session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn("hello");
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(ACP_RETRIABLE_PROMPT_RETRY_DELAYS_MS[0]);
+
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(events.find((event) => event.type === "turn_failed")).toMatchObject({
+        type: "turn_failed",
+        turnId,
+        error: "RetriableError: acp session is closed",
+      });
+      expect(events.find((event) => event.type === "turn_completed")).toBeUndefined();
+      expect(
+        events.some(
+          (event) =>
+            event.type === "timeline" &&
+            event.transient === true &&
+            event.item.type === "error" &&
+            event.item.message.includes("temporarily unavailable"),
+        ),
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("fails a Cursor turn when Puzzle writes session-closed as assistant text", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession({ provider: "claude-acp", providerId: "cursor" });
+      const events: AgentStreamEvent[] = [];
+      const failure = "Error: acp session is closed";
+      const prompt = vi.fn(async () => {
+        await session.sessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: failure },
+          } as SessionUpdate,
+        });
+        return { stopReason: "end_turn" } as PromptResponse;
+      });
+      const cancel = vi.fn(async () => {});
+
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = { prompt, cancel };
+      session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn("hello");
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(ACP_RETRIABLE_PROMPT_RETRY_DELAYS_MS[0]);
+
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(events.find((event) => event.type === "turn_failed")).toMatchObject({
+        type: "turn_failed",
+        turnId,
+        error: failure,
+      });
+      expect(events.find((event) => event.type === "turn_completed")).toBeUndefined();
+      expect(
+        events.some(
+          (event) =>
+            event.type === "timeline" &&
+            event.item.type === "assistant_message" &&
+            event.item.text.includes("session is closed"),
+        ),
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("cancels in-progress tools when Puzzle closes the session mid-turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession({ provider: "claude-acp", providerId: "cursor" });
+      const events: AgentStreamEvent[] = [];
+      const prompt = vi.fn(async () => {
+        await session.sessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-1",
+            title: "Run tests",
+            kind: "execute",
+            status: "in_progress",
+          } as SessionUpdate,
+        });
+        await session.sessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "acp session is closed" },
+          } as SessionUpdate,
+        });
+        return new Promise<PromptResponse>(() => {});
+      });
+
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = { prompt, cancel: async () => {} };
+      session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn("hello");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(events.find((event) => event.type === "turn_failed")).toMatchObject({
+        type: "turn_failed",
+        turnId,
+        error: "acp session is closed",
+      });
+      expect(
+        events.some(
+          (event) =>
+            event.type === "timeline" &&
+            event.item.type === "tool_call" &&
+            event.item.status === "canceled",
+        ),
+      ).toBe(true);
+      expect(asInternals<ACPSessionInternals>(session).activeForegroundTurnId).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("classifies a short Puzzle session-closed line as a closed ACP session", () => {
+    expect(isClosedAcpSessionFailure("acp session is closed")).toBe(true);
+    expect(isClosedAcpSessionFailure("Error: ACP session is closed")).toBe(true);
+    expect(isClosedAcpSessionFailure("RetriableError: session is closed")).toBe(true);
+    expect(isClosedAcpSessionFailure("cursor session is closed")).toBe(true);
+    expect(isClosedAcpSessionFailure("RetriableError: [resource_exhausted] Error")).toBe(false);
+    expect(
+      isClosedAcpSessionFailure(`${"The previous session is closed. ".padEnd(401, ".")}`),
+    ).toBe(false);
   });
 
   test("classifies only the short aborted-read failure as retriable", () => {

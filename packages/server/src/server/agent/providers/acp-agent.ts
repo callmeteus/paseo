@@ -15,6 +15,7 @@ import { setImmediate } from "node:timers/promises";
 
 import {
   isBackgroundProviderNotice,
+  isClosedProviderSessionMessage,
   stripBackgroundProviderNotice,
 } from "@getpaseo/protocol/provider-error";
 
@@ -514,6 +515,17 @@ export function isRetriableHttp2CancelError(message: string): boolean {
 
 function isRetriableCursorTransportFailure(message: string): boolean {
   return isRetriableAbortedReadError(message) || isRetriableHttp2CancelError(message);
+}
+
+/**
+ * Cursor's ACP adapter (Puzzle) reports a dead native session as a short
+ * assistant line or a `RetriableError`. Retrying the same connection cannot
+ * reopen it; fail the turn so daemon crash recovery can load a fresh session.
+ */
+export function isClosedAcpSessionFailure(message: string): boolean {
+  const normalized = normalizeShortTransportFailure(message);
+  if (normalized === null) return false;
+  return isClosedProviderSessionMessage(normalized);
 }
 
 function resolveTurnIdleLimitMs(provider: string, options: AgentRunOptions | undefined): number {
@@ -2583,13 +2595,18 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     // upstream stream. Another provider that rejects with the same text is
     // a real failure.
     const cursorTransportFailure = isRetriableCursorTransportFailure(summary.message);
+    const closedSession = isClosedAcpSessionFailure(summary.message);
     const shouldRetry =
       retryDelayMs !== undefined &&
       !this.closed &&
       !this.turnCancelRequested &&
+      !closedSession &&
       isRetriableProviderError(summary.message) &&
       (this.providerId === "cursor" || !cursorTransportFailure);
     if (!shouldRetry) {
+      if (closedSession) {
+        this.synthesizeCanceledToolCalls();
+      }
       this.finishTurn({
         type: "turn_failed",
         provider: this.provider,
@@ -4342,6 +4359,30 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   /**
+   * Puzzle writes `acp session is closed` as assistant text, then the prompt
+   * may hang or resolve. Fail the open turn immediately so the composer unlocks
+   * and daemon crash recovery can reopen a session.
+   */
+  private failTurnForClosedSession(text: string): boolean {
+    if (this.replayingHistory || this.activeForegroundTurnId === null) return false;
+    if (!isClosedAcpSessionFailure(text)) return false;
+    const turnId = this.activeForegroundTurnId;
+    const message = text.trim();
+    this.synthesizeCanceledToolCalls();
+    if (this.connection && this.sessionId) {
+      void this.connection.cancel({ sessionId: this.sessionId }).catch(() => undefined);
+    }
+    this.finishTurn({
+      type: "turn_failed",
+      provider: this.provider,
+      error: message,
+      diagnostic: this.collectDiagnostic(message),
+      turnId,
+    });
+    return true;
+  }
+
+  /**
    * Cursor reports a dropped upstream stream as assistant text, then resolves
    * the prompt. Hold that line off the timeline so the prompt retry can run
    * before the turn is shown as a dead provider.
@@ -4388,7 +4429,11 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       if (text === null || text.length === 0) {
         return null;
       }
-      if (this.holdRetriableTransportFailure(text) || this.holdImageUnsupportedError(text)) {
+      if (
+        this.failTurnForClosedSession(text) ||
+        this.holdRetriableTransportFailure(text) ||
+        this.holdImageUnsupportedError(text)
+      ) {
         return null;
       }
       return {
