@@ -320,6 +320,8 @@ export interface DaemonServerInfo {
   version: string | null;
   commit?: string | null;
   mainCommit?: string | null;
+  commitDate?: string | null;
+  updateChannel?: "stable" | "beta" | "homolog" | null;
   desktopManaged?: boolean;
   capabilities?: ServerCapabilities;
   features?: ServerInfoStatusPayload["features"];
@@ -332,6 +334,8 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
     version: serverInfo.version ?? null,
     ...(serverInfo.commit ? { commit: serverInfo.commit } : {}),
     ...(serverInfo.mainCommit ? { mainCommit: serverInfo.mainCommit } : {}),
+    ...(serverInfo.commitDate ? { commitDate: serverInfo.commitDate } : {}),
+    ...(serverInfo.updateChannel ? { updateChannel: serverInfo.updateChannel } : {}),
     ...(serverInfo.desktopManaged !== undefined
       ? { desktopManaged: serverInfo.desktopManaged }
       : {}),

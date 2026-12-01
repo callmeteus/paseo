@@ -3236,9 +3236,10 @@ export const fr: TranslationResources = {
       releaseChannel: {
         label: "Canal de publication",
         description:
-          "Passez à la Bêta pour recevoir les mises à jour plus tôt et contribuer à les façonner",
+          "Stable et Bêta utilisent GitHub Releases. Homolog compile depuis la branche develop de ce fork.",
         stable: "Stable",
         beta: "Bêta",
+        homolog: "Homolog",
       },
       updates: {
         label: "Mises à jour de l’application",

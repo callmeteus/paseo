@@ -69,7 +69,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
 
 const DESKTOP_SETTINGS_FILENAME = "desktop-settings.json";
 
-const ReleaseChannelSchema = z.enum(["stable", "beta"]);
+const ReleaseChannelSchema = z.enum(["stable", "beta", "homolog"]);
 
 const NotificationsSchema = z
   .looseObject({

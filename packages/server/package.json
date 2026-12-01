@@ -39,6 +39,11 @@
       "source": "./src/server/hub/local-install.ts",
       "default": "./dist/server/server/hub/local-install.js"
     },
+    "./homolog": {
+      "types": "./dist/server/server/homolog/api.d.ts",
+      "source": "./src/server/homolog/api.ts",
+      "default": "./dist/server/server/homolog/api.js"
+    },
     "./configuration": {
       "types": "./dist/server/server/config.d.ts",
       "source": "./src/server/config.ts",

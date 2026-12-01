@@ -23,8 +23,10 @@ import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
 import {
   formatDaemonVersionLabel,
+  formatInstalledVersionLabel,
   formatVersionWithPrefix,
 } from "@/desktop/updates/desktop-updates";
+import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -56,7 +58,7 @@ const changelogLeadingIcon = (
 );
 
 function HostVersionHint({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const daemonVersion = useSessionStore(
     (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
@@ -67,6 +69,12 @@ function HostVersionHint({ host }: { host: HostProfile }) {
   const daemonMainCommit = useSessionStore(
     (state) => state.sessions[host.serverId]?.serverInfo?.mainCommit ?? null,
   );
+  const daemonCommitDate = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.commitDate ?? null,
+  );
+  const daemonUpdateChannel = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.updateChannel ?? null,
+  );
   let version: string;
   if (!isConnected) {
     version = t("settings.about.offline");
@@ -74,7 +82,10 @@ function HostVersionHint({ host }: { host: HostProfile }) {
     version = formatDaemonVersionLabel({
       commit: daemonCommit,
       mainCommit: daemonMainCommit,
+      commitDate: daemonCommitDate,
       version: daemonVersion,
+      homolog: daemonUpdateChannel === "homolog",
+      locale: i18n.language,
     });
   } else {
     version = formatVersionWithPrefix(daemonVersion);
@@ -113,11 +124,21 @@ export function SidebarHelpMenu() {
 
 /** The Help menu's rows, shared by the Help menu and the footer's overflow page for it. */
 export function SidebarHelpMenuItems() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const shortcutsAvailable = useHardwareKeyboardPresent();
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
-  const version = formatVersionWithPrefix(resolveAppVersion());
+  const localServerId = useLocalDaemonServerId();
+  const localServerInfo = useSessionStore((state) =>
+    localServerId ? (state.sessions[localServerId]?.serverInfo ?? null) : null,
+  );
+  const version = formatInstalledVersionLabel({
+    version: resolveAppVersion(),
+    commit: localServerInfo?.commit,
+    commitDate: localServerInfo?.commitDate,
+    homolog: localServerInfo?.updateChannel === "homolog",
+    locale: i18n.language,
+  });
   const hosts = useHosts();
 
   const openKeyboardShortcuts = useCallback(() => {

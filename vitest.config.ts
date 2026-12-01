@@ -50,6 +50,14 @@ export default defineConfig({
         replacement: path.resolve(__dirname, "packages/server/src/server/daemon-instance.ts"),
       },
       {
+        find: /^@getpaseo\/server\/homolog$/,
+        replacement: path.resolve(__dirname, "packages/server/src/server/homolog/api.ts"),
+      },
+      {
+        find: /^@getpaseo\/server\/configuration$/,
+        replacement: path.resolve(__dirname, "packages/server/src/server/config.ts"),
+      },
+      {
         find: /^@getpaseo\/server\/process$/,
         replacement: path.resolve(__dirname, "packages/server/src/utils/spawn.ts"),
       },

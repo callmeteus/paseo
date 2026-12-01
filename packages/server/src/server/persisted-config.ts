@@ -28,6 +28,7 @@ import {
 } from "@getpaseo/protocol/daemon-config-schemas";
 import { RemoteAccessConfigSchema } from "@getpaseo/protocol/remote-access";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
+import { UPDATE_CHANNELS } from "@getpaseo/protocol/update-channel";
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -383,6 +384,18 @@ export const PersistedConfigSchema = z
           .optional()
           .describe(
             "Origin this computer's local Hub is reachable on from other machines, for example http://100.66.222.98:25000. The Hub process still listens on its own port; this is the address the app and other daemons open.",
+          ),
+      })
+      .strict()
+      .optional(),
+
+    updates: z
+      .object({
+        channel: z
+          .enum(UPDATE_CHANNELS)
+          .optional()
+          .describe(
+            "stable and beta use GitHub Releases. homolog compiles from this fork's develop branch. PASEO_UPDATE_CHANNEL overrides this field.",
           ),
       })
       .strict()

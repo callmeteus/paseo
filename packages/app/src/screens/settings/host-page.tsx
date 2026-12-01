@@ -62,7 +62,11 @@ import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { hasNewerMainCommit, isVersionMismatch } from "@/desktop/updates/desktop-updates";
+import {
+  formatInstalledVersionLabel,
+  hasNewerMainCommit,
+  isVersionMismatch,
+} from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import { formatLatency } from "@/utils/latency";
@@ -160,8 +164,25 @@ function formatActiveConnectionBadge(
   };
 }
 
-function formatDaemonVersionBadge(version: string | null): string | null {
-  const trimmed = version?.trim();
+function formatDaemonVersionBadge(
+  input: {
+    version: string | null;
+    commit?: string | null;
+    commitDate?: string | null;
+    updateChannel?: string | null;
+  },
+  locale?: string,
+): string | null {
+  if (input.updateChannel === "homolog" && input.commit?.trim()) {
+    return formatInstalledVersionLabel({
+      version: input.version,
+      commit: input.commit,
+      commitDate: input.commitDate,
+      homolog: true,
+      locale,
+    });
+  }
+  const trimmed = input.version?.trim();
   if (!trimmed) return null;
   return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
 }
@@ -183,11 +204,20 @@ function HostNotFound() {
 }
 
 function HostStatusBadges({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { theme } = useUnistyles();
   const snapshot = useHostRuntimeSnapshot(serverId);
   const daemonVersion = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.version ?? null,
+  );
+  const daemonCommit = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.commit ?? null,
+  );
+  const daemonCommitDate = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.commitDate ?? null,
+  );
+  const daemonUpdateChannel = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.updateChannel ?? null,
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
@@ -214,7 +244,15 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
     statusDotColor = theme.colors.statusDotDanger;
   }
   const connectionBadge = formatActiveConnectionBadge(activeConnection, theme, t);
-  const versionBadgeText = formatDaemonVersionBadge(daemonVersion);
+  const versionBadgeText = formatDaemonVersionBadge(
+    {
+      version: daemonVersion,
+      commit: daemonCommit,
+      commitDate: daemonCommitDate,
+      updateChannel: daemonUpdateChannel,
+    },
+    i18n.language,
+  );
   const statusDotStyle = useMemo(
     () => [styles.statusDot, { backgroundColor: statusDotColor }],
     [statusDotColor],

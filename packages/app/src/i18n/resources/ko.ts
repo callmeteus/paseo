@@ -3182,9 +3182,11 @@ export const ko: TranslationResources = {
       versionDiffers: "이 기기와 버전이 다릅니다",
       releaseChannel: {
         label: "릴리스 채널",
-        description: "Beta로 전환하면 업데이트를 더 빨리 받고 개선에 참여할 수 있습니다",
+        description:
+          "Stable과 Beta는 GitHub Releases를 사용합니다. Homolog는 이 포크의 develop 브랜치에서 빌드합니다.",
         stable: "안정",
         beta: "베타",
+        homolog: "Homolog",
       },
       updates: {
         label: "앱 업데이트",

@@ -269,11 +269,16 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     level, format,
     console: { level, format },
     file: { level, path, rotate: { maxSize, maxFiles } }
+  },
+  updates: {
+    channel: "stable" | "beta" | "homolog"  // PASEO_UPDATE_CHANNEL overrides
   }
 }
 ```
 
-All fields are optional with sensible defaults.
+All fields are optional with sensible defaults. `updates.channel` is `stable`
+unless set. Homolog compiles from this fork's `develop` branch; see
+[Homolog](forgejo-ci.md#homolog).
 
 Managed plugins appear as directory sources in `config.json`; it owns the active path and enabled
 state. `plugins/sources.json` is written atomically and stores only managed kind and the Git acquisition

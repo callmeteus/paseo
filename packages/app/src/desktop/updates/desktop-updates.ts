@@ -24,7 +24,7 @@ export interface DesktopRuntimeInfo {
   runningUnderARM64Translation: boolean;
 }
 
-export type DesktopReleaseChannel = "stable" | "beta";
+export type DesktopReleaseChannel = "stable" | "beta" | "homolog";
 export type DesktopAppUpdateCheckIntent = "automatic" | "manual";
 
 export interface LocalDaemonUpdateResult {
@@ -188,6 +188,44 @@ export function formatVersionWithPrefix(version: string | null | undefined): str
   return value.startsWith("v") ? value : `v${value}`;
 }
 
+export function formatCommitDateLabel(
+  iso: string | null | undefined,
+  locale?: string,
+): string | null {
+  if (!iso?.trim()) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(locale ?? "en", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/**
+ * Homolog shows the packaged version next to the git identity. Source
+ * checkouts without the homolog flag keep the existing main@sha label.
+ */
+export function formatInstalledVersionLabel(input: {
+  version?: string | null;
+  commit?: string | null;
+  commitDate?: string | null;
+  homolog?: boolean;
+  locale?: string;
+}): string {
+  const commit = input.commit?.trim();
+  if (input.homolog && commit) {
+    const version = formatVersionWithPrefix(input.version);
+    const date = formatCommitDateLabel(input.commitDate, input.locale);
+    return date ? `${version} · ${commit} · ${date}` : `${version} · ${commit}`;
+  }
+  if (commit) {
+    return `main@${commit}`;
+  }
+  return formatVersionWithPrefix(input.version);
+}
+
 /**
  * The fork has no release name yet, so source installs identify themselves by
  * the main commit instead of a semantic version.
@@ -196,11 +234,11 @@ export function formatDaemonVersionLabel(input: {
   version?: string | null;
   commit?: string | null;
   mainCommit?: string | null;
+  commitDate?: string | null;
+  homolog?: boolean;
+  locale?: string;
 }): string {
-  if (input.commit?.trim()) {
-    return `main@${input.commit.trim()}`;
-  }
-  return formatVersionWithPrefix(input.version);
+  return formatInstalledVersionLabel(input);
 }
 
 export function hasNewerMainCommit(input: {

@@ -1,3 +1,4 @@
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -111,11 +112,56 @@ function fmtMB(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function findGitRoot(start) {
+  let directory = start;
+  while (true) {
+    if (fs.existsSync(path.join(directory, ".git"))) return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+}
+
+function packagedResourcesDir(appOutDir, platform) {
+  return platform === "darwin"
+    ? path.join(appOutDir, `${EXECUTABLE_NAME}.app`, "Contents", "Resources")
+    : path.join(appOutDir, "resources");
+}
+
+function writeCommitStamp(appOutDir, platform) {
+  const gitRoot = findGitRoot(process.cwd()) ?? findGitRoot(__dirname);
+  if (!gitRoot) return;
+  let commit = "";
+  let commitDate = "";
+  try {
+    commit = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: gitRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    commitDate = execFileSync("git", ["log", "-1", "--format=%cI"], {
+      cwd: gitRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return;
+  }
+  if (!commit || !commitDate) return;
+  const resourcesDir = packagedResourcesDir(appOutDir, platform);
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(resourcesDir, "commit-stamp.json"),
+    `${JSON.stringify({ commit, commitDate })}\n`,
+  );
+}
+
 exports.default = async function afterPack(context) {
   const platform = context.electronPlatformName;
   const arch = ARCH_MAP[context.arch] || process.arch;
 
   pruneNativeModules(context.appOutDir, platform, arch);
+  writeCommitStamp(context.appOutDir, platform);
 
   if (platform === "linux") {
     installLinuxLauncher(context.appOutDir);

@@ -78,6 +78,80 @@ test("install clones callmeteus/paseo-hub, builds it, and starts it", async () =
   });
 });
 
+test("homolog install leaves a running Hub checkout untouched", async () => {
+  const commands: HubInstallCommand[] = [];
+  const files = new Set(["/tmp/paseo-home/hub-app/.git", "/tmp/paseo-home/hub-app/dist/index.js"]);
+  const result = await createHubLocalInstaller({
+    paseoHome: "/tmp/paseo-home",
+    homolog: true,
+    fileExists: async (filePath) => files.has(filePath),
+    probeHealth: async () => true,
+    homologGit: {
+      async run() {
+        throw new Error("should not pull a running Hub");
+      },
+    },
+    run: async (command) => {
+      commands.push(command);
+    },
+    start: async () => {
+      throw new Error("should not start a running Hub");
+    },
+  }).install(() => undefined);
+
+  expect(commands).toEqual([]);
+  expect(result).toEqual({
+    installed: true,
+    running: true,
+    origin: LOCAL_HUB_ORIGIN,
+    publicOrigin: LOCAL_HUB_ORIGIN,
+  });
+});
+
+test("homolog pulls a built Hub checkout and rebuilds when origin moved", async () => {
+  const commands: HubInstallCommand[] = [];
+  let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const files = new Set(["/tmp/paseo-home/hub-app/.git", "/tmp/paseo-home/hub-app/dist/index.js"]);
+  let started = false;
+  let healthy = false;
+  const result = await createHubLocalInstaller({
+    paseoHome: "/tmp/paseo-home",
+    homolog: true,
+    fileExists: async (filePath) => files.has(filePath),
+    probeHealth: async () => healthy,
+    homologGit: {
+      async run(command) {
+        const args = command.args.join(" ");
+        if (args === "status --porcelain") return "";
+        if (args === "rev-parse HEAD") return sha;
+        if (args === "rev-parse --abbrev-ref HEAD") return "develop";
+        if (args.startsWith("merge")) {
+          sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+          return "";
+        }
+        return "";
+      },
+    },
+    run: async (command) => {
+      commands.push(command);
+      if (command.args[0] === "run") {
+        healthy = true;
+      }
+    },
+    start: async () => {
+      started = true;
+    },
+    resolveTools: async () => ({ npm: "/usr/bin/npm", node: "/usr/bin/node" }),
+  }).startInstalled();
+
+  expect(commands.map((command) => command.args[0])).toEqual(["install", "run"]);
+  expect(started).toBe(true);
+  expect(result).toEqual({
+    outcome: "started",
+    origin: LOCAL_HUB_ORIGIN,
+  });
+});
+
 test("a built checkout starts without cloning or installing again", async () => {
   const commands: HubInstallCommand[] = [];
   const phases: string[] = [];

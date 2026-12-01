@@ -1,7 +1,7 @@
 import { UUID } from "builder-util-runtime";
 import { z } from "zod";
 
-export type AppReleaseChannel = "stable" | "beta";
+export type AppReleaseChannel = "stable" | "beta" | "homolog";
 export type AppUpdateCheckIntent = "automatic" | "manual";
 
 export const rolloutManifestSchema = z.object({

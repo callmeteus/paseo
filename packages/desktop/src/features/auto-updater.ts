@@ -1,10 +1,19 @@
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { app } from "electron";
 import { UUID } from "builder-util-runtime";
 import log from "electron-log/main";
 import { autoUpdater } from "electron-updater";
+import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
+import {
+  HOMOLOG_BRANCH,
+  HOMOLOG_PASEO_REMOTE,
+  readAvailableCommitStamp,
+} from "@getpaseo/server/homolog";
 import {
   createAppUpdateService,
   type AppUpdateCheckResult,
@@ -15,6 +24,7 @@ import {
   type RuntimeUpdateCheckResult,
   type RuntimeUpdateInfo,
 } from "./app-update-service.js";
+import { checkHomologAppUpdate, findLinuxDeb, installHomologAppUpdate } from "./homolog-updater.js";
 import {
   bucketFromStagingUserId,
   rolloutManifestSchema,
@@ -150,7 +160,8 @@ class ElectronAppUpdateRuntime implements AppUpdateRuntime {
     // Electron's built-in handler would install an older download without checking
     // whether a newer release has superseded it.
     autoUpdater.autoInstallOnAppQuit = false;
-    autoUpdater.allowPrerelease = input.releaseChannel === "beta";
+    autoUpdater.allowPrerelease =
+      input.releaseChannel === "beta" || input.releaseChannel === "homolog";
     autoUpdater.channel = input.releaseChannel === "beta" ? "beta" : "latest";
     autoUpdater.allowDowngrade = false;
     autoUpdater.isUserWithinRollout = async (info) => {
@@ -246,6 +257,25 @@ const APP_UPDATES_DISABLED = true;
 // Public API
 // ---------------------------------------------------------------------------
 
+const execFileAsync = promisify(execFile);
+
+async function checkHomologFromGit(currentVersion: string): Promise<AppUpdateCheckResult> {
+  const { stdout } = await execFileAsync(
+    "git",
+    ["ls-remote", HOMOLOG_PASEO_REMOTE, `refs/heads/${HOMOLOG_BRANCH}`],
+    { timeout: 30_000 },
+  );
+  return checkHomologAppUpdate({
+    currentVersion,
+    lsRemote: async () => stdout,
+    readStamp: () =>
+      readAvailableCommitStamp({
+        resourcesPath: process.resourcesPath,
+        paseoHome: resolvePaseoHome(process.env),
+      }),
+  });
+}
+
 export async function checkForAppUpdate({
   currentVersion,
   releaseChannel,
@@ -255,6 +285,43 @@ export async function checkForAppUpdate({
   releaseChannel: AppReleaseChannel;
   intent: AppUpdateCheckIntent;
 }): Promise<AppUpdateCheckResult> {
+  if (releaseChannel === "homolog") {
+    updateLifecycleLog.checkStarted({ currentVersion, releaseChannel, intent });
+    try {
+      const result = await checkHomologFromGit(currentVersion);
+      updateLifecycleLog.checkCompleted({
+        currentVersion,
+        targetVersion: result.latestVersion,
+        releaseChannel,
+        intent,
+        hasUpdate: result.hasUpdate,
+        readyToInstall: result.readyToInstall,
+        errorMessage: result.errorMessage,
+      });
+      return result;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const result = {
+        hasUpdate: false,
+        readyToInstall: false,
+        currentVersion,
+        latestVersion: currentVersion,
+        body: null,
+        date: null,
+        errorMessage,
+      };
+      updateLifecycleLog.checkCompleted({
+        currentVersion,
+        targetVersion: currentVersion,
+        releaseChannel,
+        intent,
+        hasUpdate: false,
+        readyToInstall: false,
+        errorMessage,
+      });
+      return result;
+    }
+  }
   if (APP_UPDATES_DISABLED) {
     return {
       hasUpdate: false,
@@ -294,6 +361,65 @@ export async function downloadAndInstallUpdate(
   },
   onBeforeQuit?: () => Promise<void>,
 ): Promise<AppUpdateInstallResult> {
+  if (releaseChannel === "homolog") {
+    if (process.platform !== "linux") {
+      return {
+        installed: false,
+        version: null,
+        message: "Homolog auto-update compiles and installs a .deb on Linux only.",
+      };
+    }
+    const home = resolvePaseoHome(process.env);
+    const result = await installHomologAppUpdate({
+      paseoHome: home,
+      fileExists: existsSync,
+      git: {
+        async run(command) {
+          const { stdout } = await execFileAsync(command.command, [...command.args], {
+            cwd: command.cwd,
+            timeout: 120_000,
+            maxBuffer: 10_000_000,
+          });
+          return stdout;
+        },
+      },
+      npmInstall: async (cwd) => {
+        await execFileAsync("npm", ["install"], { cwd, timeout: 600_000, maxBuffer: 20_000_000 });
+      },
+      buildDesktop: async (cwd) => {
+        await execFileAsync("npm", ["run", "build:desktop", "--", "--publish", "never"], {
+          cwd,
+          timeout: 1_800_000,
+          maxBuffer: 20_000_000,
+        });
+      },
+      findDeb: findLinuxDeb,
+      reinstall: async (debPath) => {
+        const elevate = existsSync("/usr/bin/pkexec") ? "pkexec" : "sudo";
+        await execFileAsync(
+          elevate,
+          [
+            "env",
+            "DEBIAN_FRONTEND=noninteractive",
+            "apt-get",
+            "install",
+            "--reinstall",
+            "-y",
+            debPath,
+          ],
+          { timeout: 300_000 },
+        );
+      },
+    });
+    if (result.installed) {
+      if (onBeforeQuit) await onBeforeQuit();
+      if (existsSync("/opt/Paseo/Paseo")) {
+        spawn("/opt/Paseo/Paseo", [], { detached: true, stdio: "ignore" }).unref();
+      }
+      app.quit();
+    }
+    return result;
+  }
   if (APP_UPDATES_DISABLED) {
     return {
       installed: false,
@@ -316,7 +442,7 @@ export async function installAppUpdateOnQuit({
   releaseChannel: AppReleaseChannel;
   signal: AbortSignal;
 }): Promise<boolean> {
-  if (APP_UPDATES_DISABLED) {
+  if (releaseChannel === "homolog" || APP_UPDATES_DISABLED) {
     return false;
   }
   if (

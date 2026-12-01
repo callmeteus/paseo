@@ -109,6 +109,9 @@ function parseReleaseChannel(
   if (args?.releaseChannel === "beta") {
     return "beta";
   }
+  if (args?.releaseChannel === "homolog") {
+    return "homolog";
+  }
   if (args?.releaseChannel === "stable") {
     return "stable";
   }
@@ -414,18 +417,26 @@ async function runDesktopDaemonStart(): Promise<DesktopDaemonStatus> {
   }
 
   const home = getPaseoHome();
+  const settings = await getDesktopSettingsStore().get();
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
     argvMode: "node-script",
     args: [],
     baseEnv: process.env,
   });
+  const env: NodeJS.ProcessEnv = {
+    ...invocation.env,
+    PASEO_CLI: getBundledCliShimPath(),
+  };
+  if (settings.releaseChannel === "homolog") {
+    env.PASEO_UPDATE_CHANNEL = "homolog";
+  }
   try {
     await startDaemonInstance({
       home,
       timeoutMs: DESKTOP_DAEMON_START_TIMEOUT_MS,
       ...invocation,
-      env: { ...invocation.env, PASEO_CLI: getBundledCliShimPath() },
+      env,
       mode: "managed",
       desktopManaged: true,
       onAcquired: (instance) => {

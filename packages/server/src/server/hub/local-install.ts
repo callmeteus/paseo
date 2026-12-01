@@ -6,6 +6,13 @@ import path from "node:path";
 import type { HubLocalInstallPhase } from "@getpaseo/protocol/messages";
 import { findExecutable } from "../../executable-resolution/executable-resolution.js";
 import { ensurePrivateFile, PRIVATE_FILE_MODE } from "../private-files.js";
+import { isHomologChannel } from "../homolog/channel.js";
+import {
+  currentBranchName,
+  HOMOLOG_BRANCH,
+  updateHomologCheckoutIfNeeded,
+  type HomologGitRunner,
+} from "../homolog/git-checkout.js";
 
 /** The automations tab installs Hub from this public fork. */
 export const HUB_GITHUB_REPOSITORY = "callmeteus/paseo-hub";
@@ -58,11 +65,14 @@ export interface HubLocalInstallerDependencies {
    * still binds its own port; this is only what the app and clients open.
    */
   publicOrigin?: string | undefined;
+  /** When true, pull the Hub checkout from git and rebuild before starting. */
+  homolog?: boolean;
   run(command: HubInstallCommand, onLine: (line: string) => void): Promise<void>;
   probeHealth(origin: string): Promise<boolean>;
   start(checkout: string, dataDirectory: string, nodePath: string): Promise<void>;
   fileExists(filePath: string): Promise<boolean>;
   resolveTools?: () => Promise<{ npm: string; node: string }>;
+  homologGit?: HomologGitRunner;
 }
 
 const PHASE_FLOOR: Record<HubLocalInstallPhase, number> = {
@@ -211,6 +221,7 @@ export function daemonHubLocalInstaller(
   return createHubLocalInstaller({
     paseoHome,
     ...(publicOrigin === undefined ? {} : { publicOrigin }),
+    homolog: isHomologChannel({ paseoHome }),
     run: runHubInstallCommand,
     probeHealth,
     start: (checkout, dataDirectory, nodePath) =>
@@ -228,6 +239,34 @@ export function daemonHubLocalInstaller(
  */
 function announcedHubOrigin(dependencies: HubLocalInstallerDependencies): string {
   return dependencies.publicOrigin ?? LOCAL_HUB_ORIGIN;
+}
+
+function hubGitRunner(dependencies: HubLocalInstallerDependencies): HomologGitRunner {
+  if (dependencies.homologGit) return dependencies.homologGit;
+  return {
+    async run(command) {
+      const lines: string[] = [];
+      await dependencies.run(
+        { command: command.command, args: command.args, cwd: command.cwd },
+        (line) => {
+          lines.push(line);
+        },
+      );
+      return lines.join("\n");
+    },
+  };
+}
+
+async function pullHomologHub(
+  dependencies: HubLocalInstallerDependencies,
+  checkout: string,
+): Promise<{ changed: boolean }> {
+  const cloned = await dependencies.fileExists(path.join(checkout, ".git"));
+  if (!cloned) return { changed: false };
+  const runner = hubGitRunner(dependencies);
+  const branch = (await currentBranchName(runner, checkout)) ?? HOMOLOG_BRANCH;
+  const updated = await updateHomologCheckoutIfNeeded(runner, { cwd: checkout, branch });
+  return { changed: updated.changed };
 }
 
 /**
@@ -264,6 +303,22 @@ async function startInstalledHub(
   if (await dependencies.probeHealth(LOCAL_HUB_ORIGIN)) {
     return { outcome: "already_running", origin: announcedHubOrigin(dependencies) };
   }
+  if (dependencies.homolog) {
+    const updated = await pullHomologHub(dependencies, checkout);
+    if (updated.changed) {
+      const tools = dependencies.resolveTools
+        ? await dependencies.resolveTools()
+        : await resolveInstallTools();
+      await dependencies.run(
+        { command: tools.npm, args: ["install"], cwd: checkout },
+        () => undefined,
+      );
+      await dependencies.run(
+        { command: tools.npm, args: ["run", "build"], cwd: checkout },
+        () => undefined,
+      );
+    }
+  }
   await startBuiltHub(
     dependencies,
     checkout,
@@ -299,7 +354,7 @@ async function runInstall(
     report("ready");
     return withPublicOrigin(dependencies, { installed: true, running: true });
   }
-  if (built) {
+  if (built && !dependencies.homolog) {
     return startBuiltHub(dependencies, checkout, dataDirectory, onProgress);
   }
 
@@ -320,6 +375,16 @@ async function runInstall(
         report("downloading", lines);
       },
     );
+  } else if (dependencies.homolog) {
+    report("downloading");
+    const updated = await pullHomologHub(dependencies, checkout);
+    if (built && !updated.changed) {
+      if (alreadyRunning) {
+        report("ready");
+        return withPublicOrigin(dependencies, { installed: true, running: true });
+      }
+      return startBuiltHub(dependencies, checkout, dataDirectory, onProgress);
+    }
   }
 
   const tools = dependencies.resolveTools

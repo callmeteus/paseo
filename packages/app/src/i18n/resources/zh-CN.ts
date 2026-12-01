@@ -3130,9 +3130,10 @@ export const zhCN: TranslationResources = {
       versionDiffers: "版本与此设备不同",
       releaseChannel: {
         label: "发布通道",
-        description: "切换到 Beta 可更早获取更新并参与改进",
+        description: "Stable 和 Beta 使用 GitHub Releases。Homolog 从此 fork 的 develop 分支编译。",
         stable: "Stable",
         beta: "Beta",
+        homolog: "Homolog",
       },
       updates: {
         label: "应用更新",

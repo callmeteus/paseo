@@ -28,6 +28,7 @@ import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
 import { getHostName } from "./host-name.js";
 import { getPaseoCommitInfo } from "./version-info.js";
+import { resolveHomologUpdateChannel } from "./homolog/channel.js";
 import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { AgentManager, AgentMetricsSnapshot } from "./agent/agent-manager.js";
@@ -2138,6 +2139,7 @@ export class VoiceAssistantWebSocketServer {
 
   private buildServerInfoStatusPayload(session: Session): ServerInfoStatusPayload {
     const commits = getPaseoCommitInfo();
+    const updateChannel = resolveHomologUpdateChannel({ paseoHome: this.paseoHome });
     return {
       status: "server_info",
       protocolVersion: WS_PROTOCOL_VERSION,
@@ -2147,6 +2149,8 @@ export class VoiceAssistantWebSocketServer {
       // COMPAT(forkCommits): remove once the fork has a release name.
       ...(commits.commit ? { commit: commits.commit } : {}),
       ...(commits.mainCommit ? { mainCommit: commits.mainCommit } : {}),
+      ...(commits.commitDate ? { commitDate: commits.commitDate } : {}),
+      ...(updateChannel !== "stable" ? { updateChannel } : {}),
       sourceId: session.getHostSourceId(),
       permissions: session.getPermissions(),
       // COMPAT(desktopManaged): added in v0.1.X, remove optional parsing after 2027-01-16.

@@ -3232,9 +3232,11 @@ export const ptBR: TranslationResources = {
       versionDiffers: "A versão é diferente da deste dispositivo",
       releaseChannel: {
         label: "Canal de lançamento",
-        description: "Troque para Beta para receber atualizações antes e ajudar a moldá-las",
+        description:
+          "Stable e Beta usam GitHub Releases. Homologação compila a partir da branch develop deste fork.",
         stable: "Stable",
         beta: "Beta",
+        homolog: "Homologação",
       },
       updates: {
         label: "Atualizações do app",

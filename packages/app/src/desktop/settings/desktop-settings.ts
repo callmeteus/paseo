@@ -155,7 +155,10 @@ function parseDesktopSettings(raw: unknown): DesktopSettings {
   const daemon = isRecord(record.daemon) ? record.daemon : {};
 
   return {
-    releaseChannel: record.releaseChannel === "beta" ? "beta" : "stable",
+    releaseChannel:
+      record.releaseChannel === "beta" || record.releaseChannel === "homolog"
+        ? record.releaseChannel
+        : "stable",
     notifications: {
       playSound:
         typeof notifications.playSound === "boolean"

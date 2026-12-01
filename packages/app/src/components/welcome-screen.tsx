@@ -16,7 +16,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
 import { Button } from "@/components/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";
-import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
+import { formatInstalledVersionLabel } from "@/desktop/updates/desktop-updates";
+import { useSessionStore } from "@/stores/session-store";
+import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -161,11 +163,21 @@ function useAnyHostOnline(serverIds: string[]): string | null {
 
 export function WelcomeScreen() {
   const { theme } = useUnistyles();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const appVersion = resolveAppVersion();
-  const appVersionText = formatVersionWithPrefix(appVersion);
+  const localServerId = useLocalDaemonServerId();
+  const localServerInfo = useSessionStore((state) =>
+    localServerId ? (state.sessions[localServerId]?.serverInfo ?? null) : null,
+  );
+  const appVersionText = formatInstalledVersionLabel({
+    version: appVersion,
+    commit: localServerInfo?.commit,
+    commitDate: localServerInfo?.commitDate,
+    homolog: localServerInfo?.updateChannel === "homolog",
+    locale: i18n.language,
+  });
   const hosts = useHosts();
   const anyOnlineServerId = useAnyHostOnline(hosts.map((h) => h.serverId));
 

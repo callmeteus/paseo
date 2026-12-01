@@ -3217,9 +3217,10 @@ export const ru: TranslationResources = {
       releaseChannel: {
         label: "Канал выпуска",
         description:
-          "Переключитесь на бета-канал, чтобы раньше получать обновления и помогать развивать Paseo.",
+          "Stable и Beta используют GitHub Releases. Homolog собирается из ветки develop этого форка.",
         stable: "Стабильный",
         beta: "Бета",
+        homolog: "Homolog",
       },
       updates: {
         label: "Обновления приложения",

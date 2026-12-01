@@ -3320,9 +3320,11 @@ export const en = {
       versionDiffers: "Version differs from this device",
       releaseChannel: {
         label: "Release channel",
-        description: "Switch to Beta to get updates sooner and help shape them",
+        description:
+          "Stable and Beta use GitHub Releases. Homolog compiles from this fork's develop branch.",
         stable: "Stable",
         beta: "Beta",
+        homolog: "Homolog",
       },
       updates: {
         label: "App updates",

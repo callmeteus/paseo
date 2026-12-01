@@ -3,14 +3,21 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shortSha } from "./homolog/git-checkout.js";
+import { readAvailableCommitStamp } from "./homolog/stamp.js";
 
 export interface PaseoCommitInfo {
   commit: string | null;
   mainCommit: string | null;
+  commitDate: string | null;
 }
 
 const GIT_TIMEOUT_MS = 5_000;
-const SHORT_SHA_LENGTH = 7;
+const EMPTY_COMMIT_INFO: PaseoCommitInfo = {
+  commit: null,
+  mainCommit: null,
+  commitDate: null,
+};
 
 function gitOutput(cwd: string, args: readonly string[]): string | null {
   try {
@@ -40,26 +47,59 @@ function resolveSourceRoot(): string | null {
   }
 }
 
+function remoteTrackingHead(root: string): string | null {
+  const develop = gitOutput(root, ["ls-remote", "origin", "refs/heads/develop"]);
+  const main = gitOutput(root, ["ls-remote", "origin", "refs/heads/main"]);
+  const line = develop || main;
+  const sha = line?.split(/\s+/)[0];
+  return sha ? shortSha(sha) : null;
+}
+
+function fromGitCheckout(root: string): PaseoCommitInfo {
+  const commit = gitOutput(root, ["rev-parse", "HEAD"]);
+  return {
+    commit: commit ? shortSha(commit) : null,
+    mainCommit: remoteTrackingHead(root),
+    commitDate: gitOutput(root, ["log", "-1", "--format=%cI"]),
+  };
+}
+
+function fromStamp(): PaseoCommitInfo | null {
+  const resourcesPath =
+    "resourcesPath" in process && typeof process.resourcesPath === "string"
+      ? process.resourcesPath
+      : undefined;
+  const stamp = readAvailableCommitStamp({
+    resourcesPath,
+    paseoHome: process.env.PASEO_HOME,
+  });
+  if (!stamp) return null;
+  return {
+    commit: shortSha(stamp.commit),
+    mainCommit: null,
+    commitDate: stamp.commitDate,
+  };
+}
+
 let cached: PaseoCommitInfo | null = null;
 
 /**
- * Commit identity for the running daemon. Both values are best effort: packaged
- * installs have no checkout, and the remote read needs network access.
+ * Commit identity for the running daemon. Packaged homolog installs read the
+ * stamp written at build time; source checkouts read git.
  */
 export function getPaseoCommitInfo(): PaseoCommitInfo {
   if (cached) {
     return cached;
   }
   const root = resolveSourceRoot();
-  if (!root) {
-    cached = { commit: null, mainCommit: null };
+  if (root) {
+    cached = fromGitCheckout(root);
     return cached;
   }
-  const commit = gitOutput(root, ["rev-parse", "--short", "HEAD"]);
-  const remoteHead = gitOutput(root, ["ls-remote", "origin", "refs/heads/main"]);
-  cached = {
-    commit,
-    mainCommit: remoteHead?.split(/\s+/)[0]?.slice(0, SHORT_SHA_LENGTH) ?? null,
-  };
+  cached = fromStamp() ?? EMPTY_COMMIT_INFO;
   return cached;
+}
+
+export function resetPaseoCommitInfoCache(): void {
+  cached = null;
 }

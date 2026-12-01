@@ -4695,6 +4695,10 @@ export const ServerInfoStatusPayloadSchema = z
     commit: z.string().trim().optional(),
     // COMPAT(forkCommits): added for the callmeteus fork; remove once the fork has a release name.
     mainCommit: z.string().trim().optional(),
+    // COMPAT(forkCommits): ISO committer date for homolog version labels.
+    commitDate: z.string().trim().optional(),
+    // COMPAT(homologChannel): added for fork homolog builds that compile from git.
+    updateChannel: z.enum(["stable", "beta", "homolog"]).optional(),
     // Authenticated producer for host registration ownership, separate from admission authority.
     sourceId: z.string().optional(),
     // COMPAT(sessionPermissions): optional while clients support older daemons.

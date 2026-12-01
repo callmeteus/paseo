@@ -91,6 +91,7 @@ import { isElectronRuntime } from "@/desktop/host";
 import { useDesktopAppUpdater } from "@/desktop/updates/use-desktop-app-updater";
 import {
   formatDaemonVersionLabel,
+  formatInstalledVersionLabel,
   formatVersionWithPrefix,
 } from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -592,7 +593,7 @@ function HostVersionRow({
   showBorder: boolean;
   clientVersion: string | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const daemonVersion = useSessionStore(
     (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
@@ -602,6 +603,12 @@ function HostVersionRow({
   );
   const daemonMainCommit = useSessionStore(
     (state) => state.sessions[host.serverId]?.serverInfo?.mainCommit ?? null,
+  );
+  const daemonCommitDate = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.commitDate ?? null,
+  );
+  const daemonUpdateChannel = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.updateChannel ?? null,
   );
 
   const rowStyle = useMemo(
@@ -621,7 +628,10 @@ function HostVersionRow({
     valueText = formatDaemonVersionLabel({
       commit: daemonCommit,
       mainCommit: daemonMainCommit,
+      commitDate: daemonCommitDate,
       version: normalizedHost,
+      homolog: daemonUpdateChannel === "homolog",
+      locale: i18n.language,
     });
   } else if (normalizedHost) {
     valueText = formatVersionWithPrefix(normalizedHost);
@@ -704,6 +714,7 @@ function DesktopAppUpdateRow() {
     () => [
       { value: "stable" as const, label: t("settings.about.releaseChannel.stable") },
       { value: "beta" as const, label: t("settings.about.releaseChannel.beta") },
+      { value: "homolog" as const, label: t("settings.about.releaseChannel.homolog") },
     ],
     [t],
   );
@@ -744,8 +755,8 @@ function DesktopAppUpdateRow() {
 
   return (
     <>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-        <View style={settingsStyles.rowContent}>
+      <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.releaseChannelRow]}>
+        <View style={[settingsStyles.rowContent, styles.releaseChannelContent]}>
           <Text style={settingsStyles.rowTitle}>{t("settings.about.releaseChannel.label")}</Text>
           <Text style={settingsStyles.rowHint}>
             {t("settings.about.releaseChannel.description")}
@@ -1156,21 +1167,32 @@ export interface SettingsScreenProps {
 
 export default function SettingsScreen({ view }: SettingsScreenProps) {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const voiceAudioEngine = useVoiceAudioEngineOptional();
   const { settings, isLoading: settingsLoading, updateSettings } = useAppSettings();
+  const { settings: desktopSettings } = useSettings();
   const [isPlaybackTestRunning, setIsPlaybackTestRunning] = useState(false);
   const [playbackTestResult, setPlaybackTestResult] = useState<string | null>(null);
   const isDesktopApp = isElectronRuntime();
   const hardwareKeyboardPresent = useHardwareKeyboardPresent();
   const appVersion = resolveAppVersion();
-  const appVersionText = formatVersionWithPrefix(appVersion);
   const isCompactLayout = useIsCompactFormFactor();
   const onContentLayout = useSettingsContentPresented();
   const insets = useSafeAreaInsets();
   const insetBottomStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
   const hosts = useHosts();
   const localServerId = useLocalDaemonServerId();
+  const localServerInfo = useSessionStore((state) =>
+    localServerId ? (state.sessions[localServerId]?.serverInfo ?? null) : null,
+  );
+  const appVersionText = formatInstalledVersionLabel({
+    version: appVersion,
+    commit: localServerInfo?.commit,
+    commitDate: localServerInfo?.commitDate,
+    homolog:
+      desktopSettings.releaseChannel === "homolog" || localServerInfo?.updateChannel === "homolog",
+    locale: i18n.language,
+  });
   const sortedHosts = useSortedHosts(hosts, localServerId);
   const selectedSettingsHostServerId = useSettingsHostSelection();
 
@@ -1532,6 +1554,16 @@ const styles = StyleSheet.create((theme) => ({
   aboutValue: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
+    flexShrink: 1,
+    textAlign: "right",
+  },
+  releaseChannelRow: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: theme.spacing[3],
+  },
+  releaseChannelContent: {
+    marginRight: 0,
   },
   aboutVersionMismatch: {
     color: theme.colors.palette.amber[500],

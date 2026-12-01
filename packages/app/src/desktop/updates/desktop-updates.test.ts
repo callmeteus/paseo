@@ -42,6 +42,15 @@ describe("desktop-updates helpers", () => {
 
     expect(formatDaemonVersionLabel({ commit: "abc1234", version: "0.13.1" })).toBe("main@abc1234");
     expect(formatDaemonVersionLabel({ version: "0.13.1" })).toBe("v0.13.1");
+    expect(
+      formatDaemonVersionLabel({
+        version: "0.13.1",
+        commit: "abc1234",
+        commitDate: "2026-11-30T18:00:00.000Z",
+        homolog: true,
+        locale: "en-GB",
+      }),
+    ).toBe("v0.13.1 · abc1234 · 30 Nov 2026");
     expect(hasNewerMainCommit({ commit: "abc1234", mainCommit: "def5678" })).toBe(true);
     expect(hasNewerMainCommit({ commit: "abc1234", mainCommit: "abc1234" })).toBe(false);
   });

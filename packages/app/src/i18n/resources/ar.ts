@@ -3198,9 +3198,10 @@ export const ar: TranslationResources = {
       versionDiffers: "الإصدار يختلف عن هذا الجهاز",
       releaseChannel: {
         label: "الافراج عن القناة",
-        description: "قم بالتبديل إلى Beta للحصول على التحديثات عاجلاً والمساعدة في تشكيلها",
+        description: "يستخدم Stable وBeta إصدارات GitHub. Homolog يُجمّع من فرع develop لهذا النسخ.",
         stable: "Stable",
         beta: "Beta",
+        homolog: "Homolog",
       },
       updates: {
         label: "تحديثات التطبيق",

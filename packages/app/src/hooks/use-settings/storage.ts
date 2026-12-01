@@ -37,7 +37,7 @@ export const APP_SETTINGS_QUERY_KEY = ["app-settings"];
 export type SendShortcut = "enter" | "mod-enter";
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
-export type ReleaseChannel = "stable" | "beta";
+export type ReleaseChannel = "stable" | "beta" | "homolog";
 export type ServiceUrlBehavior = "ask" | "in-app" | "external";
 export type WorkspaceTitleSource = "title" | "branch";
 export type PullRequestOpenLocation = "main" | "side" | "explorer";
@@ -345,7 +345,7 @@ const StoredAppSettingsSchema = z
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.
     manageBuiltInDaemon: z.boolean().optional().catch(undefined),
-    releaseChannel: z.enum(["stable", "beta"]).optional().catch(undefined),
+    releaseChannel: z.enum(["stable", "beta", "homolog"]).optional().catch(undefined),
   })
   .transform(({ contentMaxWidth, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;

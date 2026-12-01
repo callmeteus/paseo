@@ -64,4 +64,21 @@ describe("desktop-settings-commands", () => {
       manageBuiltInDaemon: false,
     });
   });
+
+  it("writes updates.channel when the release channel changes", async () => {
+    const store = createStoreMock();
+    store.patch = vi.fn(async () => ({
+      ...DEFAULT_DESKTOP_SETTINGS,
+      releaseChannel: "homolog",
+    }));
+    const persistUpdateChannel = vi.fn();
+    const handlers = createDesktopSettingsCommandHandlers({
+      settingsStore: store,
+      persistUpdateChannel,
+    });
+
+    await handlers.patch_desktop_settings({ releaseChannel: "homolog" });
+
+    expect(persistUpdateChannel).toHaveBeenCalledWith("homolog");
+  });
 });

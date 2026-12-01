@@ -3197,9 +3197,11 @@ export const ja: TranslationResources = {
       versionDiffers: "このデバイスとバージョンが異なります",
       releaseChannel: {
         label: "リリースチャンネル",
-        description: "ベータに切り替えると早期に更新を取得してフィードバックを提供できます",
+        description:
+          "Stable と Beta は GitHub Releases を使います。Homolog はこのフォークの develop ブランチからビルドします。",
         stable: "安定版",
         beta: "ベータ",
+        homolog: "Homolog",
       },
       updates: {
         label: "アプリの更新",
