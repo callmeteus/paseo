@@ -19,6 +19,7 @@ import {
   type SidebarShortcutModel,
   type SidebarShortcutSection,
 } from "@/utils/sidebar-shortcuts";
+import { orderBySavedHostTabOrder } from "@/stores/host-tab-order-store";
 import { hostGroupKey, statusWorkspaceGroups, type SidebarWorkspaceGroup } from "./sidebar-labels";
 
 export interface SidebarProjection {
@@ -52,6 +53,7 @@ export interface SidebarProjectionInput {
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
   hostById: ReadonlyMap<string, { label: string; isLocal: boolean }>;
+  hostTabOrder: readonly string[];
   t: TFunction;
 }
 
@@ -78,7 +80,7 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
   const workspaceGroups = buildWorkspaceGroups(input, unpinnedWorkspaces);
   const hostProjects =
     input.groupMode === "host"
-      ? buildHostProjectGroups(pinnedGroups.unpinnedProjects, input.hostById)
+      ? buildHostProjectGroups(pinnedGroups.unpinnedProjects, input.hostById, input.hostTabOrder)
       : [];
 
   const sections: SidebarShortcutSection[] = [];
@@ -129,6 +131,7 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
 function buildHostProjectGroups(
   projects: readonly SidebarProjectEntry[],
   hostById: ReadonlyMap<string, { label: string; isLocal: boolean }>,
+  hostTabOrder: readonly string[],
 ): SidebarHostProjectGroup[] {
   const projectsByServerId = new Map<string, SidebarProjectEntry[]>();
   for (const project of projects) {
@@ -156,6 +159,11 @@ function buildHostProjectGroups(
       isLocal: host?.isLocal ?? false,
     };
   });
+  if (hostTabOrder.length > 0) {
+    return orderBySavedHostTabOrder(groups, hostTabOrder, (group) => group.serverId).map(
+      ({ isLocal: _isLocal, ...group }) => group,
+    );
+  }
   groups.sort(
     (left, right) =>
       Number(right.isLocal) - Number(left.isLocal) || left.label.localeCompare(right.label),

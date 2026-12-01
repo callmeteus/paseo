@@ -62,6 +62,7 @@ import { getLastWorkspaceSelection } from "@/stores/navigation-active-workspace-
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
+import { applyRemoteSidebarLayout } from "@/stores/sidebar-layout-sync";
 import { supportsExtendedEventSubscriptions } from "@/utils/server-info-capabilities";
 import { usePlanStore } from "@/plans/store";
 import { openPlanInExplorerSidebar } from "@/workspace-tabs/open-plan";
@@ -276,6 +277,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     supportsExtendedEventSubscriptions({
       serverInfo: state.sessions[serverId]?.serverInfo,
     }),
+  );
+  const sidebarLayoutSupported = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.sidebarLayout === true,
   );
   const _sessionStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attentionNotifiedRef = useRef<Map<string, number>>(new Map());
@@ -536,6 +540,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         "agent_prompt_dropped",
         "agent.message_queue.changed",
       );
+    if (sidebarLayoutSupported) events.push("sidebar.layout.changed");
     const feeds = client.observeEvents(events, { notifications: true });
     const onFeed = (
       type: SessionOutboundMessage["type"],
@@ -569,6 +574,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     onFeed("agent.message_queue.changed", (message) => {
       if (message.type !== "agent.message_queue.changed") return;
       void applyMessageQueueChange(serverId, { agentId: message.agentId, items: message.items });
+    });
+
+    onFeed("sidebar.layout.changed", (message) => {
+      if (message.type !== "sidebar.layout.changed") return;
+      applyRemoteSidebarLayout(message.layout);
     });
 
     const unsubCheckoutStatusUpdate = onFeed("checkout_status_update", (message) => {
@@ -834,6 +844,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     queryClient,
     serverId,
     extendedEventsSupported,
+    sidebarLayoutSupported,
     isCompactFormFactor,
     setIsPlayingAudio,
     setAgentStreamTail,

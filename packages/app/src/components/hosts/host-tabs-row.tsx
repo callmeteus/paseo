@@ -7,7 +7,7 @@ import { SortableInlineList } from "@/components/sortable-inline-list";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SidebarHostContextMenu } from "@/components/sidebar/sidebar-host-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useHostTabOrderStore } from "@/stores/host-tab-order-store";
+import { orderBySavedHostTabOrder, useHostTabOrderStore } from "@/stores/host-tab-order-store";
 import { connectionLabelKey } from "@/components/host-status-dot";
 import { StatusIcon } from "@/components/status-icon";
 import { useTranslation } from "react-i18next";
@@ -69,13 +69,7 @@ function orderHostsForTabs(
   if (savedOrder.length === 0) {
     return orderHostsLocalFirst(hosts.slice(), localServerId);
   }
-  const rank = new Map(savedOrder.map((serverId, index) => [serverId, index]));
-  const last = Number.MAX_SAFE_INTEGER;
-  return hosts.slice().sort((a, b) => {
-    const aRank = rank.get(a.serverId) ?? last;
-    const bRank = rank.get(b.serverId) ?? last;
-    return aRank - bRank;
-  });
+  return orderBySavedHostTabOrder(hosts, savedOrder, (host) => host.serverId);
 }
 
 /**

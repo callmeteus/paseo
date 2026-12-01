@@ -36,6 +36,7 @@ import type { AgentStorage } from "./agent/agent-storage.js";
 import type { McpBridgeAuthority } from "./mcp/authority.js";
 import type { McpCatalogService } from "./mcp/catalog.js";
 import type { MessageQueueStore } from "./agent/message-queue-store.js";
+import type { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import type { DownloadTokenStore } from "./file-download/token-store.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import type pino from "pino";
@@ -210,6 +211,7 @@ interface WebSocketServerConfig {
   mcpBridgeAuthority?: McpBridgeAuthority;
   mcpCatalog?: McpCatalogService;
   messageQueueStore?: MessageQueueStore;
+  sidebarLayoutStore?: SidebarLayoutStore;
   /** Label this daemon announces as its own host name. Defaults to the machine hostname. */
   selfLabel?: string;
 }
@@ -627,6 +629,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly mcpBridgeAuthority: McpBridgeAuthority | undefined;
   private readonly mcpCatalog: McpCatalogService | undefined;
   private readonly messageQueueStore: MessageQueueStore | undefined;
+  private readonly sidebarLayoutStore: SidebarLayoutStore | undefined;
 
   toolHosts() {
     return createToolHosts(this.connectedHosts);
@@ -882,6 +885,7 @@ export class VoiceAssistantWebSocketServer {
     this.mcpBridgeAuthority = wsConfig.mcpBridgeAuthority;
     this.mcpCatalog = wsConfig.mcpCatalog;
     this.messageQueueStore = wsConfig.messageQueueStore;
+    this.sidebarLayoutStore = wsConfig.sidebarLayoutStore;
     this.passwordHash = auth?.password;
     this.daemonConfigStore = daemonConfigStore;
     this.mcpBaseUrl = mcpBaseUrl;
@@ -1755,6 +1759,7 @@ export class VoiceAssistantWebSocketServer {
       mcpBridgeAuthority: this.mcpBridgeAuthority,
       mcpCatalog: this.mcpCatalog,
       messageQueueStore: this.messageQueueStore,
+      sidebarLayoutStore: this.sidebarLayoutStore,
       remoteAccess: new DaemonConfigRemoteAccessPolicy(this.daemonConfigStore),
       getConnectedHostBufferedAmount: () => {
         let total = 0;
@@ -2409,6 +2414,8 @@ export class VoiceAssistantWebSocketServer {
         globalSkills: true,
         // COMPAT(agentMessageQueue): added in v0.13.4, remove gate after 2027-05-15.
         agentMessageQueue: true,
+        // COMPAT(sidebarLayout): added in v0.17.0, remove gate after 2027-06-01.
+        sidebarLayout: true,
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: true,
       },

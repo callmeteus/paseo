@@ -186,6 +186,27 @@ export {
   type AgentQueuedMessageImage,
 } from "./message-queue/rpc-schemas.js";
 import {
+  SidebarLayoutChangedEventSchema,
+  SidebarLayoutGetRequestSchema,
+  SidebarLayoutGetResponseSchema,
+  SidebarLayoutSetRequestSchema,
+  SidebarLayoutSetResponseSchema,
+} from "./sidebar-layout/rpc-schemas.js";
+export {
+  SidebarLayoutChangedEventSchema,
+  SidebarLayoutGetRequestSchema,
+  SidebarLayoutGetResponseSchema,
+  SidebarLayoutSchema,
+  SidebarLayoutSetRequestSchema,
+  SidebarLayoutSetResponseSchema,
+  type SidebarLayout,
+  type SidebarLayoutChangedEvent,
+  type SidebarLayoutGetRequest,
+  type SidebarLayoutGetResponse,
+  type SidebarLayoutSetRequest,
+  type SidebarLayoutSetResponse,
+} from "./sidebar-layout/rpc-schemas.js";
+import {
   ScheduleCreateRequestSchema,
   ScheduleListRequestSchema,
   ScheduleInspectRequestSchema,
@@ -4215,6 +4236,7 @@ export const SessionEventSubscriptionSchema = z.enum([
   "plan_update",
   "agent_prompt_dropped",
   "agent.message_queue.changed",
+  "sidebar.layout.changed",
   "hub.execution.agent.update",
   "hub.execution.agent.stream",
 ]);
@@ -4273,6 +4295,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   McpCatalogTestRequestSchema,
   AgentMessageQueueListRequestSchema,
   AgentMessageQueueSetRequestSchema,
+  SidebarLayoutGetRequestSchema,
+  SidebarLayoutSetRequestSchema,
 
   BrowserHostRegisterRequestSchema,
   SubscriptionReleaseRequestSchema,
@@ -4992,6 +5016,8 @@ export const ServerInfoStatusPayloadSchema = z
         globalSkills: z.boolean().optional(),
         // COMPAT(agentMessageQueue): added in v0.13.4, remove gate after 2027-05-15.
         agentMessageQueue: z.boolean().optional(),
+        // COMPAT(sidebarLayout): added in v0.17.0, remove gate after 2027-06-01.
+        sidebarLayout: z.boolean().optional(),
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: z.boolean().optional(),
       })
@@ -8732,6 +8758,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentMessageQueueListResponseSchema,
   AgentMessageQueueSetResponseSchema,
   AgentMessageQueueChangedEventSchema,
+  SidebarLayoutGetResponseSchema,
+  SidebarLayoutSetResponseSchema,
+  SidebarLayoutChangedEventSchema,
 
   BrowserHostRegisterResponseSchema,
   SubscriptionReleaseResponseSchema,

@@ -159,6 +159,7 @@ import { AgentManager } from "./agent/agent-manager.js";
 import { generateGoalObjective } from "./agent/goal-objective-rewriter.js";
 import { AgentStorage } from "./agent/agent-storage.js";
 import { MessageQueueStore } from "./agent/message-queue-store.js";
+import { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { ApiTokenStore } from "./api-tokens.js";
 import { createAgentMcpServer } from "./agent/mcp-server.js";
@@ -1106,6 +1107,10 @@ export async function createPaseoDaemon(
 
   const agentStorage = new AgentStorage(config.agentStoragePath, logger);
   const messageQueueStore = new MessageQueueStore({
+    paseoHome: config.paseoHome,
+    logger,
+  });
+  const sidebarLayoutStore = new SidebarLayoutStore({
     paseoHome: config.paseoHome,
     logger,
   });
@@ -2206,6 +2211,7 @@ export async function createPaseoDaemon(
                 mcpBridgeAuthority: sharedMcpAuthority,
                 mcpCatalog,
                 messageQueueStore,
+                sidebarLayoutStore,
                 selfLabel: config.selfLabel,
               },
               workspaceAutoName,

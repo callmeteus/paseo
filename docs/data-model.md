@@ -77,6 +77,7 @@ $PASEO_HOME/
 ├── plugins/
 │   ├── sources.json                      # Managed kind and Git acquisition remote
 │   └── {pluginId}/{uuid}/                # Git checkout or npm package/lockfile/dependency tree
+├── sidebar-layout.json                  # Shared sidebar and grouped host-tab order
 └── push-tokens.json                     # Expo push notification tokens
 ```
 

@@ -16,6 +16,7 @@ import {
   useSidebarViewStore,
   type SidebarGroupMode,
 } from "@/stores/sidebar-view-store";
+import { useHostTabOrderStore } from "@/stores/host-tab-order-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 import { buildSidebarProjection, type SidebarHostProjectGroup } from "./sidebar-projection";
@@ -89,6 +90,7 @@ export function SidebarModelProvider({
   );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
   const pinnedWorkspaceOrder = useSidebarOrderStore((state) => state.pinnedWorkspaceOrder);
+  const hostTabOrder = useHostTabOrderStore((state) => state.order);
   const toggleProjectCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.toggleProjectCollapsed,
   );
@@ -182,6 +184,7 @@ export function SidebarModelProvider({
       collapsedProjectKeys,
       collapsedWorkspaceGroupKeys,
       hostById,
+      hostTabOrder,
       t,
     }),
     [
@@ -189,6 +192,7 @@ export function SidebarModelProvider({
       collapsedWorkspaceGroupKeys,
       groupMode,
       hostById,
+      hostTabOrder,
       list.projectNamesByViewKey,
       filteredProjects,
       pinnedCollapsed,

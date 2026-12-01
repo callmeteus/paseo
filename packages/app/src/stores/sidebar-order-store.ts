@@ -8,6 +8,7 @@ interface SidebarOrderStoreState {
   projectOrder: string[];
   pinnedWorkspaceOrder: string[];
   workspaceOrderByProject: Record<string, string[]>;
+  layoutUpdatedAt: string | null;
   getProjectOrder: () => string[];
   setProjectOrder: (keys: string[]) => void;
   getPinnedWorkspaceOrder: () => string[];
@@ -20,6 +21,7 @@ interface SidebarOrderPersistedState {
   projectOrder?: string[];
   pinnedWorkspaceOrder?: string[];
   workspaceOrderByProject?: Record<string, string[]>;
+  layoutUpdatedAt?: string | null;
   projectOrderByServerId?: Record<string, string[]>;
   workspaceOrderByServerAndProject?: Record<string, string[]>;
 }
@@ -29,6 +31,7 @@ const SidebarOrderPersistedStateSchema = z.strictObject({
   projectOrder: z.array(z.string()).optional(),
   pinnedWorkspaceOrder: z.array(z.string()).optional(),
   workspaceOrderByProject: StringArrayRecordSchema.optional(),
+  layoutUpdatedAt: z.string().nullable().optional(),
   projectOrderByServerId: StringArrayRecordSchema.optional(),
   workspaceOrderByServerAndProject: StringArrayRecordSchema.optional(),
 });
@@ -156,6 +159,7 @@ export const useSidebarOrderStore = create<SidebarOrderStoreState>()(
       projectOrder: [],
       pinnedWorkspaceOrder: [],
       workspaceOrderByProject: {},
+      layoutUpdatedAt: null,
       getProjectOrder: () => get().projectOrder,
       setProjectOrder: (keys) => {
         set({ projectOrder: dedupeKeys(keys) });
@@ -185,9 +189,17 @@ export const useSidebarOrderStore = create<SidebarOrderStoreState>()(
         projectOrder: state.projectOrder,
         pinnedWorkspaceOrder: state.pinnedWorkspaceOrder,
         workspaceOrderByProject: state.workspaceOrderByProject,
+        layoutUpdatedAt: state.layoutUpdatedAt,
       }),
-      version: 3,
-      migrate: migrateSidebarOrderState,
+      version: 4,
+      migrate: (persistedState) => {
+        const migrated = migrateSidebarOrderState(persistedState);
+        const parsed = SidebarOrderPersistedStateSchema.safeParse(persistedState);
+        return {
+          ...migrated,
+          layoutUpdatedAt: parsed.success ? (parsed.data.layoutUpdatedAt ?? null) : null,
+        };
+      },
     },
   ),
 );

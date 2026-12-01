@@ -50,6 +50,7 @@ import {
   SessionInboundMessageSchema,
   type ActiveTurnBehavior,
   type AgentQueuedMessage,
+  type SidebarLayout,
   type DetectedMcpServer,
   type McpBridgeServer,
   type McpBridgeTool,
@@ -7017,6 +7018,31 @@ export class DaemonClient {
     });
     if (payload.error) throw new Error(payload.error);
     return payload.items;
+  }
+
+  async getSidebarLayout(requestId?: string): Promise<SidebarLayout | null> {
+    const payload = await this.sendCorrelatedSessionRequest<"sidebar.layout.get.response">({
+      requestId,
+      message: { type: "sidebar.layout.get.request", requestId: requestId ?? "" },
+      responseType: "sidebar.layout.get.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload.layout;
+  }
+
+  async setSidebarLayout(layout: SidebarLayout, requestId?: string): Promise<SidebarLayout> {
+    const payload = await this.sendCorrelatedSessionRequest<"sidebar.layout.set.response">({
+      requestId,
+      message: {
+        type: "sidebar.layout.set.request",
+        requestId: requestId ?? "",
+        layout,
+      },
+      responseType: "sidebar.layout.set.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    if (!payload.layout) throw new Error("Sidebar layout was not saved");
+    return payload.layout;
   }
 
   async writeProjectConfig(input: WriteProjectConfigInput): Promise<WriteProjectConfigPayload> {

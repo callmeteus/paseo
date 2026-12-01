@@ -2,7 +2,13 @@
 
 A saved host belongs to the daemon that stores it. The app keeps its own registry and mirrors the
 saved connections another machine can reach into the daemon it bootstrapped from, so a browser client
-of that daemon sees the same fleet. Mirrored rows use an `app-registry:` source key and carry a salted
+of that daemon sees the same fleet.
+
+Sidebar project, workspace, pin, and grouped host-tab order is the same kind of client-owned
+layout. Capable daemons persist it in `$PASEO_HOME/sidebar-layout.json` and advertise
+`server_info.features.sidebarLayout`. A reorder writes to every connected host with that flag;
+other clients, including the web UI, apply the newest `updatedAt`. Old daemons keep the
+device-local order they already had. Mirrored rows use an `app-registry:` source key and carry a salted
 hash of their connection in `metadata`; the app adds, updates, and removes only the rows its own
 producer created. Loopback, unix socket, pipe, and SSH connections stay local because only the client
 that saved them can dial them.

@@ -87,6 +87,7 @@ import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/co
 import { hydrateQueuedMessages } from "@/composer/queue-persistence";
 import { mergeQueuedMessages } from "@/composer/queue-merge";
 import { persistQueueWithReplicas } from "@/composer/queue-replication";
+import { hydrateSidebarLayoutFromHost, startSidebarLayoutSync } from "@/stores/sidebar-layout-sync";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
 import { encodeImages } from "@/utils/encode-images";
@@ -2032,6 +2033,8 @@ export class HostRuntimeStore {
   /** Epoch of the last successful queue hydration, so a restarted daemon refetches. */
   private messageQueuesHydratedEpochs = new Map<string, number>();
   private messageQueueHydrationInFlight = new Set<string>();
+  private sidebarLayoutHydratedEpochs = new Map<string, number>();
+  private sidebarLayoutHydrationInFlight = new Set<string>();
   private onlineServerIds = new Set<string>();
   private observedServerIds = new Set<string>();
   private hiddenSince: number | null = null;
@@ -2064,6 +2067,7 @@ export class HostRuntimeStore {
     this.storage = input?.storage ?? AsyncStorage;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore());
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
+    startSidebarLayoutSync(() => this.listSidebarLayoutClients());
   }
 
   // --- Host registry ---
@@ -2987,6 +2991,13 @@ export class HostRuntimeStore {
       ) {
         void this.hydrateMessageQueues(serverId, snapshot.client, snapshot.connectionEpoch);
       }
+      if (
+        serverInfo.features?.sidebarLayout === true &&
+        this.sidebarLayoutHydratedEpochs.get(serverId) !== snapshot.connectionEpoch &&
+        !this.sidebarLayoutHydrationInFlight.has(serverId)
+      ) {
+        void this.hydrateSidebarLayout(serverId, snapshot.client, snapshot.connectionEpoch);
+      }
     }
     this.syncOnlinePresence(serverId, snapshot);
   }
@@ -3056,6 +3067,33 @@ export class HostRuntimeStore {
     }
   }
 
+  private async hydrateSidebarLayout(
+    serverId: string,
+    client: DaemonClient,
+    epoch: number,
+  ): Promise<void> {
+    this.sidebarLayoutHydrationInFlight.add(serverId);
+    try {
+      await hydrateSidebarLayoutFromHost(client);
+      if (useSessionStore.getState().sessions[serverId]?.client !== client) return;
+      this.sidebarLayoutHydratedEpochs.set(serverId, epoch);
+    } catch (error) {
+      console.warn("[HostRuntime] Failed to restore sidebar layout", error);
+    } finally {
+      this.sidebarLayoutHydrationInFlight.delete(serverId);
+    }
+  }
+
+  private listSidebarLayoutClients(): Array<{ serverId: string; client: DaemonClient }> {
+    const result: Array<{ serverId: string; client: DaemonClient }> = [];
+    for (const [serverId, session] of Object.entries(useSessionStore.getState().sessions)) {
+      if (session.client?.isConnected !== true) continue;
+      if (session.serverInfo?.features?.sidebarLayout !== true) continue;
+      result.push({ serverId, client: session.client });
+    }
+    return result;
+  }
+
   private persistQueuedAgentMessage(serverId: string, agentId: string, client: DaemonClient): void {
     const session = useSessionStore.getState().sessions[serverId];
     if (session?.serverInfo?.features?.agentMessageQueue !== true) return;
@@ -3072,6 +3110,8 @@ export class HostRuntimeStore {
     useWorkspaceSetupStore.getState().clearServer(serverId);
     this.messageQueuesHydratedEpochs.delete(serverId);
     this.messageQueueHydrationInFlight.delete(serverId);
+    this.sidebarLayoutHydratedEpochs.delete(serverId);
+    this.sidebarLayoutHydrationInFlight.delete(serverId);
     this.onlineServerIds.delete(serverId);
     this.observedServerIds.delete(serverId);
   }

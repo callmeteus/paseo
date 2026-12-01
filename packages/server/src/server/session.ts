@@ -8,6 +8,7 @@ import type { ConnectedHosts } from "./connected-hosts/index.js";
 import type { McpBridgeAuthority } from "./mcp/authority.js";
 import type { McpCatalogService } from "./mcp/catalog.js";
 import type { MessageQueueStore } from "./agent/message-queue-store.js";
+import type { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
@@ -529,6 +530,7 @@ export interface SessionOptions {
   mcpBridgeAuthority?: McpBridgeAuthority;
   mcpCatalog?: McpCatalogService;
   messageQueueStore?: MessageQueueStore;
+  sidebarLayoutStore?: SidebarLayoutStore;
   remoteAccess?: RemoteAccessPolicy;
   sourceId?: string;
   routed?: boolean;
@@ -793,6 +795,7 @@ export class Session {
   private readonly mcpBridgeAuthority: McpBridgeAuthority | undefined;
   private readonly mcpCatalog: McpCatalogService | undefined;
   private readonly messageQueueStore: MessageQueueStore | undefined;
+  private readonly sidebarLayoutStore: SidebarLayoutStore | undefined;
   private routed = false;
   private hopPath: string[] = [];
   private originServerId: string | null = null;
@@ -962,6 +965,7 @@ export class Session {
   private readonly cursorSkillCatalog: SessionOptions["cursorSkillCatalog"];
   private unsubscribeAgentEvents: (() => void) | null = null;
   private unsubscribeMessageQueueEvents: (() => void) | null = null;
+  private unsubscribeSidebarLayoutEvents: (() => void) | null = null;
   private unsubscribeSkillCatalog: (() => void) | null = null;
   private unsubscribeProjectMutations: (() => void) | null = null;
   private unsubscribePluginChanges: (() => void) | null = null;
@@ -1101,7 +1105,9 @@ export class Session {
     this.mcpBridgeAuthority = options.mcpBridgeAuthority;
     this.mcpCatalog = options.mcpCatalog;
     this.messageQueueStore = options.messageQueueStore;
+    this.sidebarLayoutStore = options.sidebarLayoutStore;
     this.subscribeToMessageQueueChanges();
+    this.subscribeToSidebarLayoutChanges();
     this.connectedHostSession = createHostSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
@@ -2332,6 +2338,16 @@ export class Session {
     });
   }
 
+  private subscribeToSidebarLayoutChanges(): void {
+    if (!this.sidebarLayoutStore) return;
+    this.unsubscribeSidebarLayoutEvents = this.sidebarLayoutStore.subscribe((layout) => {
+      this.emit({
+        type: "sidebar.layout.changed",
+        layout,
+      });
+    });
+  }
+
   private forwardAgentRemoved(event: {
     agentId: string;
     workspaceId?: string;
@@ -3099,6 +3115,81 @@ export class Session {
     }
   }
 
+  private dispatchSidebarLayoutMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "sidebar.layout.get.request":
+        return this.handleSidebarLayoutGet(msg);
+      case "sidebar.layout.set.request":
+        return this.handleSidebarLayoutSet(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private async handleSidebarLayoutGet(
+    msg: Extract<SessionInboundMessage, { type: "sidebar.layout.get.request" }>,
+  ): Promise<void> {
+    if (!this.sidebarLayoutStore) {
+      this.emit({
+        type: "sidebar.layout.get.response",
+        payload: {
+          requestId: msg.requestId,
+          layout: null,
+          error: "Sidebar layout persistence is unavailable",
+        },
+      });
+      return;
+    }
+    try {
+      const layout = await this.sidebarLayoutStore.get();
+      this.emit({
+        type: "sidebar.layout.get.response",
+        payload: { requestId: msg.requestId, layout, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "sidebar.layout.get.response",
+        payload: {
+          requestId: msg.requestId,
+          layout: null,
+          error: toErrorMessage(error),
+        },
+      });
+    }
+  }
+
+  private async handleSidebarLayoutSet(
+    msg: Extract<SessionInboundMessage, { type: "sidebar.layout.set.request" }>,
+  ): Promise<void> {
+    if (!this.sidebarLayoutStore) {
+      this.emit({
+        type: "sidebar.layout.set.response",
+        payload: {
+          requestId: msg.requestId,
+          layout: null,
+          error: "Sidebar layout persistence is unavailable",
+        },
+      });
+      return;
+    }
+    try {
+      const layout = await this.sidebarLayoutStore.set(msg.layout);
+      this.emit({
+        type: "sidebar.layout.set.response",
+        payload: { requestId: msg.requestId, layout, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "sidebar.layout.set.response",
+        payload: {
+          requestId: msg.requestId,
+          layout: null,
+          error: toErrorMessage(error),
+        },
+      });
+    }
+  }
+
   private async handleAgentMessageQueueList(
     msg: Extract<SessionInboundMessage, { type: "agent.message_queue.list.request" }>,
   ): Promise<void> {
@@ -3196,6 +3287,8 @@ export class Session {
     if (catalog) return catalog;
     const messageQueue = this.dispatchAgentMessageQueueMessage(msg);
     if (messageQueue) return messageQueue;
+    const sidebarLayout = this.dispatchSidebarLayoutMessage(msg);
+    if (sidebarLayout) return sidebarLayout;
     if (msg.type === "workspace.setup.subscribe.request") return this.subscribeWorkspaceSetup(msg);
     if (msg.type === "browser.host.register.request") return this.registerBrowserHost(msg);
     if (msg.type === "provider.installation.update.subscribe.request")
@@ -11392,6 +11485,8 @@ export class Session {
     }
     this.unsubscribeMessageQueueEvents?.();
     this.unsubscribeMessageQueueEvents = null;
+    this.unsubscribeSidebarLayoutEvents?.();
+    this.unsubscribeSidebarLayoutEvents = null;
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;
     this.unsubscribePluginChanges?.();
@@ -11483,6 +11578,7 @@ const DIRECT_SESSION_EVENT_MESSAGE_TYPES: ReadonlySet<SessionOutboundMessage["ty
   "plan_update",
   "agent_prompt_dropped",
   "agent.message_queue.changed",
+  "sidebar.layout.changed",
   "hub.execution.agent.update",
   "hub.execution.agent.stream",
 ]);
@@ -11531,6 +11627,10 @@ function legacyWantsEvent(
     // Legacy clients validate outbound messages against their older union and
     // would drop this event as unknown; only explicit subscribers receive it.
     case "agent.message_queue.changed":
+    // COMPAT(sidebarLayout): added in v0.17.0, remove after 2027-06-01.
+    // Legacy clients validate outbound messages against their older union and
+    // would drop this event as unknown; only explicit subscribers receive it.
+    case "sidebar.layout.changed":
       return false;
     default:
       return true;

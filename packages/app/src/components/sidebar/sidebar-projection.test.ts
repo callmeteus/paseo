@@ -88,6 +88,7 @@ function projectionInput(options?: {
     collapsedProjectKeys: new Set<string>(),
     collapsedWorkspaceGroupKeys: new Set<string>(),
     hostById: new Map([["srv", { label: "Host", isLocal: true }]]),
+    hostTabOrder: [] as string[],
     t: i18n.t,
   };
 }
@@ -180,6 +181,27 @@ describe("buildSidebarProjection", () => {
     expect(
       projection.hostProjects[1]?.projects[0]?.workspaces.map((entry) => entry.workspaceId),
     ).toEqual(["remote-one"]);
+  });
+
+  it("orders grouped hosts by the saved top-tab order", () => {
+    const local = makeWorkspace("local-one", "done", [], "project", "local");
+    const remote = makeWorkspace("remote-one", "done", [], "project", "remote");
+    const input = projectionInput({ groupMode: "host" });
+    input.projects = [makeProject([local.placement, remote.placement])];
+    input.pinnedKeys = { pinnedWorkspaceKeys: [], pinnedAtByKey: {} };
+    input.workspaceEntriesByKey = new Map([
+      [local.entry.workspaceKey, local.entry],
+      [remote.entry.workspaceKey, remote.entry],
+    ]);
+    input.hostById = new Map([
+      ["local", { label: "This machine", isLocal: true }],
+      ["remote", { label: "Remote", isLocal: false }],
+    ]);
+    input.hostTabOrder = ["remote", "local"];
+
+    const projection = buildSidebarProjection(input);
+
+    expect(projection.hostProjects.map((host) => host.serverId)).toEqual(["remote", "local"]);
   });
 
   it("keeps pinned chats above status groups and removes them from those groups", () => {

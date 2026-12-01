@@ -36,6 +36,7 @@ import {
   type FileTransferFrame,
 } from "@getpaseo/protocol/binary-frames/index";
 import { Session } from "./session.js";
+import { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import { StaticRemoteAccessPolicy } from "./remote-access/policy.js";
 import { RemoteAccessConfigSchema } from "@getpaseo/protocol/remote-access";
 import {
@@ -358,6 +359,7 @@ interface SessionForTestOptions {
   orchestrationSkills?: SessionOptions["orchestrationSkills"];
   workspaceLabelService?: WorkspaceLabelService;
   remoteAccess?: SessionOptions["remoteAccess"];
+  sidebarLayoutStore?: SessionOptions["sidebarLayoutStore"];
 }
 
 function createSessionForTest(options: SessionForTestOptions = {}): Session {
@@ -472,6 +474,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     daemonRuntimeConfig: options.daemonRuntimeConfig,
     permissions: options.permissions ?? OWNER_PERMISSIONS,
     remoteAccess: options.remoteAccess,
+    sidebarLayoutStore: options.sidebarLayoutStore,
   };
   if (options.sendToSource) sessionOptions.onMessageToSource = options.sendToSource;
   return new Session(sessionOptions);
@@ -6971,5 +6974,44 @@ test("deduplicates repeated command names in list_commands_response for live age
       error: null,
       commands: expected,
     },
+  });
+});
+
+describe("sidebar.layout", () => {
+  const layout = {
+    updatedAt: "2026-12-01T17:00:00.000Z",
+    projectOrder: ["project-a"],
+    pinnedWorkspaceOrder: [],
+    workspaceOrderByProject: {},
+    hostTabOrder: ["srv_local"],
+  };
+
+  test("get returns null until a layout is saved, then broadcasts changes", async () => {
+    const home = mkdtempSync(join(tmpdir(), "paseo-sidebar-layout-session-"));
+    const store = new SidebarLayoutStore({
+      paseoHome: home,
+      logger: pino({ level: "silent" }),
+    });
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({ messages, sidebarLayoutStore: store });
+
+    await session.handleMessage({
+      type: "sidebar.layout.get.request",
+      requestId: "get-empty",
+    });
+    expect(findByType(messages, "sidebar.layout.get.response")).toMatchObject({
+      payload: { requestId: "get-empty", layout: null, error: null },
+    });
+
+    messages.length = 0;
+    await session.handleMessage({
+      type: "sidebar.layout.set.request",
+      requestId: "set-1",
+      layout,
+    });
+    expect(findByType(messages, "sidebar.layout.set.response")).toMatchObject({
+      payload: { requestId: "set-1", layout, error: null },
+    });
+    rmSync(home, { recursive: true, force: true });
   });
 });
