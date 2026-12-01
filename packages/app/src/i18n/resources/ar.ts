@@ -58,6 +58,7 @@ export const ar: TranslationResources = {
       dismiss: "رفض",
       reload: "إعادة التحميل",
       retry: "أعد المحاولة",
+      retrying: "جارٍ إعادة المحاولة...",
       search: "يبحث",
       select: "يختار",
       selectAll: "تحديد الكل",

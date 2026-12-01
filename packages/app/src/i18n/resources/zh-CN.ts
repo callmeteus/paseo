@@ -58,6 +58,7 @@ export const zhCN: TranslationResources = {
       dismiss: "关闭",
       reload: "重新加载",
       retry: "重试",
+      retrying: "正在重试...",
       search: "搜索",
       select: "选择",
       selectAll: "全选",

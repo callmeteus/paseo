@@ -56,6 +56,7 @@ export const en = {
       dismiss: "Dismiss",
       reload: "Reload",
       retry: "Retry",
+      retrying: "Retrying...",
       search: "Search",
       select: "Select",
       selectAll: "Select all",

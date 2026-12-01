@@ -60,6 +60,7 @@ export const es: TranslationResources = {
       dismiss: "Despedir",
       reload: "Volver a cargar",
       retry: "Rever",
+      retrying: "Reintentando...",
       search: "Buscar",
       select: "Seleccionar",
       selectAll: "Seleccionar todo",

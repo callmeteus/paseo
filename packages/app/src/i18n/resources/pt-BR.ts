@@ -60,6 +60,7 @@ export const ptBR: TranslationResources = {
       dismiss: "Dispensar",
       reload: "Recarregar",
       retry: "Tentar novamente",
+      retrying: "Tentando novamente...",
       search: "Buscar",
       select: "Selecionar",
       selectAll: "Selecionar tudo",

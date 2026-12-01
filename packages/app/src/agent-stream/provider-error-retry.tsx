@@ -1,10 +1,40 @@
-import { useCallback, useState } from "react";
+import { useCallback, useId } from "react";
+import { create } from "zustand";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { retryMessageIdForPrompt } from "@/agent-stream/retry-prompt-identity";
+
+function agentRetryKey(serverId: string, agentId: string): string {
+  return `${serverId}:${agentId}`;
+}
+
+interface ProviderErrorRetryStore {
+  retryingByAgent: Record<string, string>;
+  startRetry: (agentKey: string, cardId: string) => boolean;
+  stopRetry: (agentKey: string, cardId: string) => void;
+}
+
+export const useProviderErrorRetryStore = create<ProviderErrorRetryStore>((set, get) => ({
+  retryingByAgent: {},
+  startRetry: (agentKey, cardId) => {
+    if (get().retryingByAgent[agentKey]) return false;
+    set((state) => ({
+      retryingByAgent: { ...state.retryingByAgent, [agentKey]: cardId },
+    }));
+    return true;
+  },
+  stopRetry: (agentKey, cardId) => {
+    if (get().retryingByAgent[agentKey] !== cardId) return;
+    set((state) => {
+      const retryingByAgent = { ...state.retryingByAgent };
+      delete retryingByAgent[agentKey];
+      return { retryingByAgent };
+    });
+  },
+}));
 
 /**
  * Re-sends the prompt the provider rejected. The daemon normally drops that turn and the
@@ -28,7 +58,13 @@ export function ProviderErrorRetry({
   fallbackClientMessageId?: string;
 }) {
   const { t } = useTranslation();
-  const [isRetrying, setIsRetrying] = useState(false);
+  const cardId = useId();
+  const agentKey = agentRetryKey(serverId, agentId);
+  const retryingCardId = useProviderErrorRetryStore(
+    (state) => state.retryingByAgent[agentKey] ?? null,
+  );
+  const isAgentRetrying = retryingCardId !== null;
+  const isThisRetrying = retryingCardId === cardId;
   const draftKey = buildDraftStoreKey({ serverId, agentId });
   const draftText = useDraftStore((state) => {
     const text = state.getDraftInput(draftKey)?.text;
@@ -42,7 +78,7 @@ export function ProviderErrorRetry({
     if (!text) return;
     const client = getHostRuntimeStore().getClient(serverId);
     if (!client) return;
-    setIsRetrying(true);
+    if (!useProviderErrorRetryStore.getState().startRetry(agentKey, cardId)) return;
     void (async () => {
       try {
         await client.sendAgentMessage(agentId, text, {
@@ -57,20 +93,21 @@ export function ProviderErrorRetry({
       } catch (error) {
         console.warn("[ProviderErrorRetry] failed to resend the prompt", error);
       } finally {
-        setIsRetrying(false);
+        useProviderErrorRetryStore.getState().stopRetry(agentKey, cardId);
       }
     })();
-  }, [agentId, draftKey, fallbackClientMessageId, fallbackText, serverId]);
+  }, [agentId, agentKey, cardId, draftKey, fallbackClientMessageId, fallbackText, serverId]);
 
   return (
     <Button
       variant="outline"
       size="sm"
       testID="provider-error-retry"
-      disabled={isRetrying || !retryText}
+      loading={isThisRetrying}
+      disabled={isAgentRetrying || !retryText}
       onPress={handleRetry}
     >
-      {t("common.actions.retry")}
+      {isThisRetrying ? t("common.actions.retrying") : t("common.actions.retry")}
     </Button>
   );
 }

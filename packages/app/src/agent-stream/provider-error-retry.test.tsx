@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
-import { ProviderErrorRetry } from "./provider-error-retry";
+import { ProviderErrorRetry, useProviderErrorRetryStore } from "./provider-error-retry";
 
 const mocks = vi.hoisted(() => ({
   sendAgentMessage: vi.fn(),
@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.stubGlobal("MouseEvent", dom.window.MouseEvent);
   vi.stubGlobal("navigator", dom.window.navigator);
   useDraftStore.setState({ drafts: {}, createModalDraft: null });
+  useProviderErrorRetryStore.setState({ retryingByAgent: {} });
   mocks.sendAgentMessage.mockReset();
   mocks.sendAgentMessage.mockResolvedValue({});
   container = document.createElement("div");
@@ -146,6 +147,56 @@ describe("ProviderErrorRetry", () => {
       "faz deploy",
       expect.objectContaining({ messageId: "client-message-1" }),
     );
+  });
+
+  it("disables sibling retries and shows loading on the pressed button", async () => {
+    let resolveSend: (() => void) | undefined;
+    mocks.sendAgentMessage.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveSend = resolve;
+      }),
+    );
+    act(() =>
+      root?.render(
+        <>
+          <ProviderErrorRetry
+            serverId={serverId}
+            agentId={agentId}
+            fallbackText="primeira"
+            fallbackClientMessageId="message-1"
+          />
+          <ProviderErrorRetry
+            serverId={serverId}
+            agentId={agentId}
+            fallbackText="segunda"
+            fallbackClientMessageId="message-2"
+          />
+        </>,
+      ),
+    );
+
+    const buttons = container.querySelectorAll("[data-testid='provider-error-retry']");
+    expect(buttons).toHaveLength(2);
+    await act(async () => {
+      buttons[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(buttons[0]?.textContent).toBe("common.actions.retrying");
+    expect(buttons[0]?.querySelector("[role='progressbar']")).not.toBeNull();
+    expect(buttons[1]?.hasAttribute("disabled")).toBe(true);
+    expect(buttons[1]?.textContent).toBe("common.actions.retry");
+    expect(buttons[1]?.querySelector("[role='progressbar']")).toBeNull();
+
+    await act(async () => {
+      buttons[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(mocks.sendAgentMessage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSend?.();
+    });
+    expect(buttons[0]?.textContent).toBe("common.actions.retry");
+    expect(buttons[1]?.hasAttribute("disabled")).toBe(false);
   });
 
   it("resends the restored prompt and clears the draft", async () => {

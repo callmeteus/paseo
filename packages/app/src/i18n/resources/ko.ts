@@ -59,6 +59,7 @@ export const ko: TranslationResources = {
       dismiss: "닫기",
       reload: "다시 로드",
       retry: "다시 시도",
+      retrying: "다시 시도 중...",
       search: "검색",
       select: "선택",
       selectAll: "모두 선택",

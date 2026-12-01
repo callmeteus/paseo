@@ -60,6 +60,7 @@ export const ru: TranslationResources = {
       dismiss: "Отклонить",
       reload: "Перезагрузить",
       retry: "Повторить",
+      retrying: "Повторная попытка...",
       search: "Поиск",
       select: "Выбрать",
       selectAll: "Выбрать все",
