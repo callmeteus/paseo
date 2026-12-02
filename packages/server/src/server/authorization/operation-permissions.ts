@@ -604,5 +604,10 @@ export function requiredPermissionForOutbound(
     (message.payload.status === "agent_created" || message.payload.status === "agent_create_failed")
   )
     return ["workspace.write", "hub.execute"];
+  // COMPAT(hubMcpPreflight): the envelope also carries the reply to
+  // `hub.mcp.preflight.request`, which a Hub session may send with `hub.execute`
+  // alone. Without this the reply is dropped before it reaches the socket.
+  if (message.type === "status" && message.payload.status === "hub_mcp_preflight")
+    return "hub.execute";
   return OUTBOUND_PERMISSION[message.type];
 }

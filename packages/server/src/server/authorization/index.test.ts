@@ -126,6 +126,24 @@ describe("SessionAuthorization", () => {
     expect(authorization.allowsOutbound(outboundMessage("agent_update"))).toBe(false);
   });
 
+  test("a Hub MCP preflight reply reaches the session that asked for it", () => {
+    const hub = new SessionAuthorization(["hub.execute"]);
+    const reply = {
+      type: "status",
+      payload: {
+        status: "hub_mcp_preflight",
+        requestId: "preflight",
+        ok: true,
+        tools: { local: ["alpha"] },
+      },
+    } as const;
+
+    expect(hub.allowsInbound({ type: "hub.mcp.preflight.request" })).toBe(true);
+    expect(hub.allowsOutbound(reply)).toBe(true);
+    expect(new SessionAuthorization(["daemon.read"]).allowsOutbound(reply)).toBe(false);
+    expect(new SessionAuthorization([]).allowsOutbound(reply)).toBe(false);
+  });
+
   test("correlated authorization errors can always be emitted", () => {
     const authorization = new SessionAuthorization([]);
 
