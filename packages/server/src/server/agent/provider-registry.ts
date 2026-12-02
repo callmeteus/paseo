@@ -186,22 +186,23 @@ function derivedAcpContract(providerId: string): ProviderContract {
 }
 
 const HUB_E2E_PROVIDER_ID = "hub-e2e";
-const HUB_E2E_MCP_SERVER = "hub";
-const HUB_E2E_TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
+const HUB_E2E_MCP_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 // The cross-repository Hub harness owns this synthetic provider ID. It exercises the production
 // registry path. User-defined ACP providers stay fail-closed, except the configured Cursor provider.
 const HUB_E2E_PROVIDER_CONTRACT: ProviderContract = {
   supportsExactMcpPreapproval: true,
   applyToolPolicy: (provider, toolPolicy) => {
     for (const grant of toolPolicy.preapproved) {
+      // Declared servers arrive alongside the Hub's own server, so any exact
+      // identifier-shaped grant is accepted here; only malformed ones fail.
       if (
         grant.kind !== "mcp" ||
-        grant.server !== HUB_E2E_MCP_SERVER ||
-        !HUB_E2E_TOOL_NAME.test(grant.tool)
+        !HUB_E2E_MCP_NAME.test(grant.server) ||
+        !HUB_E2E_MCP_NAME.test(grant.tool)
       ) {
         throw new ToolPolicyUnsupportedError(
           provider,
-          `Provider '${provider}' accepts only exact MCP tool grants for the injected '${HUB_E2E_MCP_SERVER}' server`,
+          `Provider '${provider}' accepts only exact MCP tool grants for declared servers`,
         );
       }
     }

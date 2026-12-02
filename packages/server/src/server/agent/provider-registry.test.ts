@@ -780,6 +780,7 @@ test("Hub E2E ACP provider applies exact grants for its injected MCP server", ()
     preapproved: [
       { kind: "mcp" as const, server: "hub", tool: "reply" },
       { kind: "mcp" as const, server: "hub", tool: "finish_execution" },
+      { kind: "mcp" as const, server: "declared", tool: "alpha" },
     ],
   };
 
@@ -791,7 +792,7 @@ test("Hub E2E ACP provider applies exact grants for its injected MCP server", ()
 
 test.each([
   { kind: "mcp", server: "hub", tool: "*" },
-  { kind: "mcp", server: "other", tool: "finish_execution" },
+  { kind: "mcp", server: "bad server", tool: "finish_execution" },
   { kind: "mcp", server: "hub", tool: "" },
   { kind: "native", server: "hub", tool: "Bash" },
 ])("Hub E2E ACP provider rejects unsupported grant $kind:$server:$tool", (grant) => {
@@ -809,7 +810,7 @@ test.each([
     registry["hub-e2e"].applyToolPolicy({ provider: "hub-e2e", cwd: "/tmp/hub-e2e" }, {
       preapproved: [grant],
     } as unknown as ToolPolicy),
-  ).toThrow(/accepts only exact MCP tool grants for the injected 'hub' server/u);
+  ).toThrow(/accepts only exact MCP tool grants for declared servers/u);
 });
 
 test("ordinary custom ACP providers remain fail-closed for exact MCP grants", () => {
