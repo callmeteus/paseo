@@ -19,6 +19,7 @@ import { createUserMessage, generateMessageId, type UserMessageItem } from "@/ty
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { i18n } from "@/i18n/i18next";
+import { composerSendErrorMessage } from "@/composer/submit";
 import { workflowModeSettled } from "@/composer/agent-controls/workflow-mode-pending";
 
 export interface QueuedComposerMessage {
@@ -417,10 +418,10 @@ export async function sendQueuedComposerMessageNow(
     });
     return {
       status: "failed",
-      errorMessage:
-        error instanceof Error
-          ? error.message
-          : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
+      errorMessage: composerSendErrorMessage(
+        error,
+        input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"),
+      ),
     };
   }
 }

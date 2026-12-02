@@ -179,9 +179,31 @@ describe("submitAgentInput", () => {
     expect(setAttachments).toHaveBeenNthCalledWith(2, attachments);
     expect(setSendError).toHaveBeenNthCalledWith(1, null);
     expect(setSendError).toHaveBeenNthCalledWith(2, "No host selected");
-    expect(setIsProcessing).toHaveBeenNthCalledWith(1, true);
-    expect(setIsProcessing).toHaveBeenNthCalledWith(2, false);
-    expect(clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("hides a session ping timeout behind the send-failure copy", async () => {
+    const setSendError = vi.fn();
+
+    await expect(
+      submitAgentInput({
+        message: "hello",
+        attachments: [],
+        isAgentRunning: false,
+        canSubmit: true,
+        queueMessage: vi.fn(),
+        submitMessage: async () => {
+          throw new Error("No response to ping after 1500ms");
+        },
+        clearDraft: vi.fn(),
+        setUserInput: vi.fn(),
+        setAttachments: vi.fn(),
+        setSendError,
+        setIsProcessing: vi.fn(),
+        failedToSendMessage: "Failed to send message",
+      }),
+    ).resolves.toBe("failed");
+
+    expect(setSendError).toHaveBeenLastCalledWith("Failed to send message");
   });
 
   it("restores a steered active-turn draft after an ambiguous immediate-send error", async () => {

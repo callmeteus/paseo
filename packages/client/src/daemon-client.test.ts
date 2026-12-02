@@ -1538,6 +1538,93 @@ test("keeps the transport connected when a session RPC ping times out", async ()
   expect(client.getConnectionState().status).toBe("connected");
 });
 
+test("foreground verification keeps writes open when the envelope pong arrives and the session ping is late", async () => {
+  useHeartbeatClock();
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "write_path_alive",
+    logger: noopLogger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen();
+  await connecting;
+
+  const send = client.sendAgentMessage("agent", "hello", { messageId: "delivery" });
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request.type).toBe("send_agent_message_request");
+
+  client.forceReconnect({ verifyConnected: true, verifyTimeoutMs: 1_500 });
+  await vi.advanceTimersByTimeAsync(1_500);
+
+  expect(client.getConnectionState()).toEqual({ status: "connected" });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent",
+        accepted: true,
+        error: null,
+      },
+    }),
+  );
+  await expect(send).resolves.toEqual({});
+});
+
+test("foreground verification keeps the socket when reads keep arriving and session ping is silent", async () => {
+  useHeartbeatClock();
+  const daemon = new FakeDaemon();
+  daemon.daemonGoesSilent();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "read_path_alive",
+    logger: noopLogger,
+    reconnect: { enabled: false },
+    transportFactory: () => daemon.transport,
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  daemon.openConnection();
+  await connecting;
+
+  client.forceReconnect({ verifyConnected: true, verifyTimeoutMs: 1_500 });
+  daemon.receiveChunk(true);
+  await vi.advanceTimersByTimeAsync(1_500);
+
+  expect(client.getConnectionState()).toEqual({ status: "connected" });
+  expect(daemon.closesFromClient()).toEqual([]);
+});
+
+test("foreground verification tears down a silent socket after the session ping deadline", async () => {
+  useHeartbeatClock();
+  const daemon = new FakeDaemon();
+  daemon.daemonGoesSilent();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "silent_verify",
+    logger: noopLogger,
+    reconnect: { enabled: false },
+    transportFactory: () => daemon.transport,
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  daemon.openConnection();
+  await connecting;
+
+  client.forceReconnect({ verifyConnected: true, verifyTimeoutMs: 1_500 });
+  await vi.advanceTimersByTimeAsync(1_499);
+  expect(daemon.closesFromClient()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+
+  expect(daemon.closesFromClient()).toEqual([
+    { code: 1001, reason: "Connection verification failed" },
+  ]);
+});
+
 test("waits for the daemon to acknowledge push token revocation", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({

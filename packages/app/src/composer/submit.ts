@@ -2,6 +2,12 @@ import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
 
+export function composerSendErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  if (/^No response to ping after \d+ms$/.test(error.message)) return fallback;
+  return error.message;
+}
+
 export interface AgentInputSubmitActionInput<TAttachment> {
   message: string;
   attachments: TAttachment[];
@@ -71,9 +77,10 @@ export async function submitAgentInput<TAttachment>(
       input.setAttachments(attachments);
     }
     input.setSendError(
-      error instanceof Error
-        ? error.message
-        : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
+      composerSendErrorMessage(
+        error,
+        input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"),
+      ),
     );
     input.setIsProcessing(false);
     return "failed";

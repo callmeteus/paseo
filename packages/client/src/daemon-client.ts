@@ -1557,6 +1557,7 @@ export class DaemonClient {
   private readonly pongWaiters = new Set<PongWaiter>();
   private livenessHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastLivenessRttMs: number | null = null;
+  private inboundFrameCount = 0;
   private consecutiveLivenessFailures = 0;
 
   constructor(private config: DaemonClientConfig) {
@@ -1954,11 +1955,15 @@ export class DaemonClient {
     const transport = this.transport;
     if (!transport || this.connectionVerification === transport) return;
     this.connectionVerification = transport;
-    // A session probe has its own deadline, independent of a heartbeat that the OS
-    // may have suspended. A successful response also proves the session can serve RPCs.
+    const inboundAtStart = this.inboundFrameCount;
+    // Envelope ping is answered off the session RPC path. A pong there, or any
+    // other inbound frame, means the socket can still carry traffic even when a
+    // session ping is delayed behind a busy event loop.
+    void this.sendJsonMessage("ping", "ping", { type: "ping" }).catch(() => undefined);
     void this.ping({ timeoutMs })
       .catch((error: unknown) => {
         if (this.transport !== transport || this.connectionState.status !== "connected") return;
+        if (this.inboundFrameCount > inboundAtStart) return;
         this.disposeTransport(1001, "Connection verification failed");
         this.scheduleReconnect({
           reason: error instanceof Error ? error.message : String(error),
@@ -1974,6 +1979,7 @@ export class DaemonClient {
 
   private recordTransportActivity(): void {
     this.consecutiveLivenessFailures = 0;
+    this.inboundFrameCount += 1;
     if (this.pingProbe) this.pingProbe.receivedActivity = true;
   }
 

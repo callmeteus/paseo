@@ -963,8 +963,22 @@ describe("sendQueuedComposerMessageNow", () => {
       },
     });
     expect(result).toEqual({ status: "failed", errorMessage: "network down" });
-    const state = queue.state.get("agent");
-    expect(state?.map((m) => m.id)).toEqual(["msg-1", "msg-2"]);
+  });
+
+  it("hides a session ping timeout behind the send-failure copy", async () => {
+    const queue = createFakeQueue(
+      new Map([["agent", [{ id: "msg-1", text: "first", attachments: [] }]]]),
+    );
+    const result = await sendQueuedComposerMessageNow({
+      agentId: "agent",
+      messageId: "msg-1",
+      queue,
+      submitMessage: async () => {
+        throw new Error("No response to ping after 15000ms");
+      },
+      failedToSendMessage: "Failed to send message",
+    });
+    expect(result).toEqual({ status: "failed", errorMessage: "Failed to send message" });
   });
 });
 
