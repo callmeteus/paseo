@@ -423,10 +423,13 @@ paseo hub disconnect           # End it
 paseo hub deploy               # Validate and install .paseo/triggers/*.yml
 paseo hub deploy --dry-run     # Validate without installing
 paseo hub deploy -p <project>   # Deploy an existing legacy project bundle
+paseo hub delete <name>        # Delete one trigger from Hub
 paseo hub logout               # Remove the active stored CLI login
 ```
 
 请在仓库根目录运行 `paseo hub deploy`。它默认按确定的路径顺序读取所有直接位于 `.paseo/triggers/*.yml` 下的文件，并在逐个安装前先校验全部触发器。
+
+`paseo hub delete <name>` 按 YAML `name` 删除一个活动触发器，与控制台删除是同一操作。除非传入 `--yes`，否则它会请求确认；`--json` 以及任何非交互运行都必须传入 `--yes`，不会弹出提示。名称不存在时以 `HUB_NOT_FOUND` 退出。
 
 如果在前面的安装成功之后某个安装失败，错误信息会列出已安装的文件。`--dry-run` 只做校验，不会创建或激活版本。对于已有的旧版项目文件包，请传入 `-p, --project <slug>`。
 

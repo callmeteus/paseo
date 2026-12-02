@@ -151,6 +151,22 @@ describe("Hub HTTP client", () => {
     ]);
   });
 
+  it("deletes one trigger by name with a DELETE to its canonical route", async () => {
+    const requests: Array<{ url: string | undefined; body: string }> = [];
+    const methods: string[] = [];
+    const origin = await startServer(
+      () => ({ status: 200, body: { name: "slack-help", deleted: true } }),
+      requests,
+      methods,
+    );
+
+    const result = await new HubHttpClient().deleteTrigger(origin, "secret", "slack-help");
+
+    assert.deepEqual(result, { name: "slack-help", deleted: true });
+    assert.deepEqual(requests, [{ url: "/api/v1/triggers/slack-help", body: "" }]);
+    assert.deepEqual(methods, ["DELETE"]);
+  });
+
   it("reads configuration resources in the Hub's slug vocabulary", async () => {
     const requests: Array<{ url: string | undefined; body: string }> = [];
     const origin = await startServer(
@@ -240,6 +256,7 @@ interface TestResponse {
 async function startServer(
   responseFor: (url: string | undefined) => TestResponse,
   requests: Array<{ url: string | undefined; body: string }>,
+  methods?: string[],
 ): Promise<string> {
   const server = createServer((request, response) => {
     let body = "";
@@ -249,6 +266,7 @@ async function startServer(
     });
     request.on("end", () => {
       requests.push({ url: request.url, body });
+      methods?.push(request.method ?? "");
       const configured = responseFor(request.url);
       response.writeHead(configured.status, {
         "content-type": configured.contentType ?? "application/json",

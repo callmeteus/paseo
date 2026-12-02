@@ -4,6 +4,7 @@ import {
   authorizationPollSchema,
   authorizationSchema,
   configurationResourcesSchema,
+  deletedTriggerSchema,
   enrollmentTokenSchema,
   installResponseSchema,
   projectsResponseSchema,
@@ -17,6 +18,7 @@ import {
   type HubConfigurationResources,
   type HubProject,
   type HubTrigger,
+  type HubTriggerDeletionResult,
   type HubTriggerInstallationResult,
   type HubTriggerValidationResult,
   type HubValidationResult,
@@ -30,6 +32,7 @@ export type {
   HubConfigurationResources,
   HubProject,
   HubTrigger,
+  HubTriggerDeletionResult,
   HubTriggerInstallationResult,
   HubTriggerValidationResult,
   HubValidationResult,
@@ -136,6 +139,18 @@ export class HubHttpClient {
       successStatus: 201,
       schema: triggerInstallationResponseSchema,
       failureMessage: "Hub trigger deployment failed",
+    });
+  }
+
+  deleteTrigger(origin: string, apiKey: string, name: string): Promise<HubTriggerDeletionResult> {
+    return requestHub({
+      origin,
+      path: `/api/v1/triggers/${encodeURIComponent(name)}`,
+      method: "DELETE",
+      apiKey,
+      successStatus: 200,
+      schema: deletedTriggerSchema,
+      failureMessage: "Hub trigger deletion failed",
     });
   }
 

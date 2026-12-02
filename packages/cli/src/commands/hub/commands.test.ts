@@ -30,8 +30,12 @@ describe("Hub commands", () => {
       "projects",
       "export",
       "deploy",
+      "delete",
       "logout",
     ]);
+    const deleteCommand = command.commands.find((child) => child.name() === "delete");
+    assert.match(deleteCommand?.helpInformation() ?? "", /<name>/u);
+    assert.match(deleteCommand?.helpInformation() ?? "", /--yes/u);
     assert.match(connect?.helpInformation() ?? "", /--api-key <secret>/u);
     assert.doesNotMatch(connect?.helpInformation() ?? "", /--token/u);
     assert.match(connect?.helpInformation() ?? "", /\[origin\]/u);
