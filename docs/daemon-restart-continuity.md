@@ -12,6 +12,9 @@ These are restored on boot and are not open issues:
   handles. Runtime sessions resume lazily when a chat is opened or prompted.
 - Provider history. A resumed agent rebuilds missed timeline rows from it. The client keeps an
   authoritative replica and re-pages catch-up after reconnect.
+- Ported chats' pre-port conversation. The target provider session starts empty, so the rows live
+  on the record as `portedTimeline` and are seeded when the agent loads. A record that lost them
+  (ports made before the rows were kept) is rebuilt once from the archived source agent.
 - Projects, workspaces, workspace labels (including the journaled compound commit), message
   queues, finish subscriptions, creation journal, schedules, push tokens, connected hosts, Hub
   relationship, semantic permissions, and the managed-process ledger.

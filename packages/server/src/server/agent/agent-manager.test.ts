@@ -17481,3 +17481,153 @@ function dispatchStarted(dispatch: Awaited<ReturnType<typeof startAgentRun>>): P
   void dispatch.started.catch(() => undefined);
   return dispatch.started;
 }
+
+test("recreating a ported agent from stored config keeps its ported conversation", async () => {
+  const portedAgentId = randomUUID();
+  const sourceAgentId = randomUUID();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-ported-recreate-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { opencode: new TestAgentClient("opencode") },
+    registry: storage,
+    logger,
+  });
+  const portedRows: AgentTimelineRow[] = [
+    {
+      seq: 1,
+      timestamp: "2026-01-01T10:00:00.000Z",
+      item: { type: "user_message", text: "Add a logout button", messageId: "m1" },
+    },
+    {
+      seq: 2,
+      timestamp: "2026-01-01T10:05:00.000Z",
+      item: { type: "assistant_message", text: "Added it to the header.", messageId: "m2" },
+    },
+    {
+      seq: 3,
+      timestamp: "2026-01-01T10:06:00.000Z",
+      item: {
+        type: "porting",
+        status: "completed",
+        fromProvider: "cursor",
+        toProvider: "opencode",
+      },
+    },
+  ];
+  await storage.upsert({
+    id: portedAgentId,
+    provider: "opencode",
+    cwd: workdir,
+    createdAt: "2026-01-01T09:00:00.000Z",
+    updatedAt: "2026-01-01T09:00:00.000Z",
+    labels: {},
+    lastStatus: "closed",
+    config: { model: "opencode-go/hy4-flash" },
+    migratedFrom: {
+      provider: "cursor",
+      agentId: sourceAgentId,
+      portedAt: "2026-01-01T10:06:00.000Z",
+    },
+    portedTimeline: portedRows as StoredAgentRecord["portedTimeline"],
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+
+  try {
+    await manager.createAgentFromRecord(portedAgentId);
+    expect((await manager.getTimelineRows(portedAgentId)).map((row) => row.item.type)).toEqual([
+      "user_message",
+      "assistant_message",
+      "porting",
+    ]);
+    await manager.flush();
+    // A snapshot flush must not erase the only durable copy of the pre-port chat.
+    expect((await storage.get(portedAgentId))?.portedTimeline).toHaveLength(3);
+  } finally {
+    await manager.closeAgent(portedAgentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a ported chat with no stored transcript recovers its history from the source agent", async () => {
+  class HistoryReplaySession extends TestAgentSession {
+    override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
+      yield {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: "Eu quero que o Paseo suporte hooks", messageId: "h1" },
+        timestamp: "2026-01-01T10:00:00.000Z",
+      };
+      yield {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "assistant_message", text: "Plano: proxy de hooks", messageId: "h2" },
+        timestamp: "2026-01-01T10:05:00.000Z",
+      };
+    }
+  }
+  class HistoryClient extends TestAgentClient {
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      return new HistoryReplaySession({
+        provider: "codex",
+        cwd: config?.cwd ?? process.cwd(),
+      } as AgentSessionConfig);
+    }
+  }
+
+  const portedAgentId = randomUUID();
+  const sourceAgentId = randomUUID();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-ported-repair-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new HistoryClient("codex"), opencode: new TestAgentClient("opencode") },
+    registry: storage,
+    logger,
+  });
+  await storage.upsert({
+    id: sourceAgentId,
+    provider: "codex",
+    cwd: workdir,
+    createdAt: "2026-01-01T09:00:00.000Z",
+    updatedAt: "2026-01-01T09:00:00.000Z",
+    labels: {},
+    lastStatus: "closed",
+    archivedAt: "2026-01-01T10:06:00.000Z",
+    config: { model: "gpt-5.2-codex" },
+    persistence: { provider: "codex", sessionId: "source-session", metadata: { cwd: workdir } },
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+  await storage.upsert({
+    id: portedAgentId,
+    provider: "opencode",
+    cwd: workdir,
+    createdAt: "2026-01-01T10:06:00.000Z",
+    updatedAt: "2026-01-01T10:06:00.000Z",
+    labels: {},
+    lastStatus: "closed",
+    config: { model: "opencode-go/hy4-flash" },
+    migratedFrom: {
+      provider: "codex",
+      agentId: sourceAgentId,
+      portedAt: "2026-01-01T10:06:00.000Z",
+    },
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+
+  try {
+    await ensureAgentLoaded(portedAgentId, {
+      agentManager: manager,
+      agentStorage: storage,
+      logger,
+    });
+    expect((await manager.getTimelineRows(portedAgentId)).map((row) => row.item.type)).toEqual([
+      "user_message",
+      "assistant_message",
+      "porting",
+    ]);
+    expect((await storage.get(portedAgentId))?.portedTimeline).toHaveLength(3);
+  } finally {
+    await manager.closeAgent(portedAgentId).catch(() => undefined);
+    await manager.closeAgent(sourceAgentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});

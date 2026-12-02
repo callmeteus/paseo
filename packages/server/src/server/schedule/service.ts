@@ -252,6 +252,7 @@ type ScheduleAgentManager = Pick<
     | "getRegisteredProviderIds"
     | "hydrateTimelineFromProvider"
     | "reconcileTimelineFromProvider"
+    | "repairPortedTimelineIfEmpty"
     | "resumeAgentFromPersistence"
     | "runAgent"
     | "waitForAgentEvent"

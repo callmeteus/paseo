@@ -58,7 +58,21 @@ else
 fi
 
 PASEO_BIN="/opt/Paseo/Paseo"
-if [[ -x "$PASEO_BIN" ]] && ! pgrep -x Paseo >/dev/null 2>&1; then
+if [[ -x "$PASEO_BIN" ]]; then
+  # A running app holds the single-instance lock, so launching the installed
+  # binary only hands off to the old build. Stop the UI first; the daemon lives
+  # in its own supervisor process, so agents keep running. Electron's Linux
+  # launcher reports the process name as `Paseo.bin`, not `Paseo`, which is why
+  # matching only `Paseo` left the old app in place.
+  if pgrep -x "Paseo.bin" >/dev/null 2>&1 || pgrep -x "Paseo" >/dev/null 2>&1; then
+    echo "[reinstall-desktop-linux] Stopping the running Paseo app ..."
+    pkill -x "Paseo.bin" >/dev/null 2>&1 || true
+    pkill -x "Paseo" >/dev/null 2>&1 || true
+    for _ in $(seq 1 40); do
+      pgrep -x "Paseo.bin" >/dev/null 2>&1 || pgrep -x "Paseo" >/dev/null 2>&1 || break
+      sleep 0.25
+    done
+  fi
   echo "[reinstall-desktop-linux] Starting Paseo..."
   setsid -f "$PASEO_BIN" >/dev/null 2>&1 || true
 fi

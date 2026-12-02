@@ -33,6 +33,7 @@ export type AgentLoaderManager = Pick<
   | "getRegisteredProviderIds"
   | "hydrateTimelineFromProvider"
   | "reconcileTimelineFromProvider"
+  | "repairPortedTimelineIfEmpty"
   | "resumeAgentFromPersistence"
 > &
   Partial<Pick<AgentManager, "waitForAgentClose">>;
@@ -165,6 +166,16 @@ export async function ensureAgentLoaded(
       } catch (error) {
         deps.logger.warn({ err: error, agentId }, "Failed to reconcile timeline on resume");
       }
+    }
+    if (record.migratedFrom) {
+      // The target provider session starts empty, so the pre-port conversation
+      // can only come from Paseo. A record that lost those rows shows a blank
+      // chat; recover it from the archived source once.
+      await deps.agentManager
+        .repairPortedTimelineIfEmpty(agentId)
+        .catch((error: unknown) =>
+          deps.logger.warn({ err: error, agentId }, "Failed to restore ported chat history"),
+        );
     }
     return deps.agentManager.getAgent(agentId) ?? snapshot;
   })();

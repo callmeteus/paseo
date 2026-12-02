@@ -493,6 +493,12 @@ export class AgentStorage {
       if (existing?.migratedTo !== undefined) {
         record.migratedTo = existing.migratedTo;
       }
+      // The ported transcript is the only durable copy of a ported chat's history:
+      // the new provider session starts empty. A snapshot built from an agent that
+      // does not carry the rows must not erase them, or a reload loses the chat.
+      if (record.portedTimeline === undefined && existing?.portedTimeline !== undefined) {
+        record.portedTimeline = existing.portedTimeline;
+      }
       // Background is fixed at creation; a runtime opened without it cannot clear it.
       if (existing?.background) record.background = true;
       // A running agent carries resume intent across its closed snapshot on shutdown.

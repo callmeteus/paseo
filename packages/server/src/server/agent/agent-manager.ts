@@ -2069,9 +2069,9 @@ export class AgentManager {
 
   async getTimelineRows(id: string): Promise<AgentTimelineRow[]> {
     this.requireAgent(id);
+    const repaired = await this.repairPortedTimelineIfEmpty(id);
     if (this.durableTimelineStore) {
       const committed = await this.durableTimelineStore.getCommittedRows(id);
-      const repaired = committed.length === 0 ? await this.repairPortedTimelineIfEmpty(id) : null;
       return projectTimelineRows({
         rows: repaired ?? committed,
         mode: "projected",
@@ -2083,28 +2083,72 @@ export class AgentManager {
   }
 
   /**
-   * Ports created before the durable seed fix have migration metadata but no
-   * committed rows, so the app shows an empty chat. Copy the source agent's
-   * committed rows (it is archived, not deleted) and append the porting marker
-   * once, then serve them from there on.
+   * A ported chat keeps its history in Paseo, not in the provider: the target
+   * session starts empty. Records written before the ported rows were kept (and
+   * snapshots taken from an agent that lost them) leave the ported chat blank,
+   * so rebuild the timeline once from the still-archived source agent.
+   *
+   * Runs at most once per agent per daemon process. Returns the rebuilt rows
+   * when it recovered something, `null` otherwise.
    */
-  private async repairPortedTimelineIfEmpty(id: string): Promise<AgentTimelineRow[] | null> {
-    if (!this.durableTimelineStore || !this.registry) return null;
+  async repairPortedTimelineIfEmpty(id: string): Promise<AgentTimelineRow[] | null> {
+    if (!this.registry) return null;
     if (this.portedTimelineRepairs.has(id)) return null;
+    const record = await this.registry.get(id);
+    const migratedFrom = record?.migratedFrom;
+    if (!record || !migratedFrom) return null;
+
+    const currentRows = this.timelineStore.has(id) ? this.timelineStore.getRows(id) : [];
+    const portedAt = migratedFrom.portedAt ?? new Date().toISOString();
+    const portedAtMs = Date.parse(portedAt);
+    // Anything older than the port that is already there means the pre-port
+    // conversation survived; only the marker is expected before it.
+    const hasPrePortRows = currentRows.some(
+      (row) => row.item.type !== "porting" && Date.parse(row.timestamp) < portedAtMs,
+    );
+    if (hasPrePortRows) return null;
+
     this.portedTimelineRepairs.add(id);
     try {
-      const record = await this.registry.get(id);
-      const migratedFrom = record?.migratedFrom;
-      if (!record || !migratedFrom) return null;
-      const sourceRows = await this.durableTimelineStore.getCommittedRows(migratedFrom.agentId);
+      await ensureAgentLoaded(migratedFrom.agentId, {
+        agentManager: this,
+        agentStorage: this.registry,
+        logger: this.logger,
+        purpose: "history",
+      });
+      const sourceRows = await this.loadPreviousRowsForPort(migratedFrom.agentId, this.registry);
       if (sourceRows.length === 0) return null;
-      const rows = buildPortedTimelineRows({
+      const portedRows = buildPortedTimelineRows({
         previousRows: sourceRows,
         fromProvider: migratedFrom.provider,
         toProvider: record.provider,
-        portedAt: migratedFrom.portedAt ?? new Date().toISOString(),
+        portedAt,
       });
-      await this.durableTimelineStore.bulkInsert(id, rows);
+      // Keep what happened after the port (the first prompts of the new chat).
+      const rows: AgentTimelineRow[] = [...portedRows];
+      for (const row of currentRows) {
+        if (row.item.type === "porting") continue;
+        if (Date.parse(row.timestamp) < portedAtMs) continue;
+        rows.push({ seq: rows.length + 1, timestamp: row.timestamp, item: row.item });
+      }
+      this.timelineStore.initialize(id, {
+        rows,
+        nextSeq: rows.length + 1,
+        timestamp: new Date().toISOString(),
+      });
+      await this.registry.upsert({
+        ...record,
+        portedTimeline: rows.map((row) => ({
+          seq: row.seq,
+          timestamp: row.timestamp,
+          item: row.item,
+        })) as StoredAgentRecord["portedTimeline"],
+      });
+      await this.durableTimelineStore?.bulkInsert(id, rows);
+      this.logger.info(
+        { agentId: id, sourceAgentId: migratedFrom.agentId, rowCount: rows.length },
+        "Restored a ported chat's timeline from its source agent",
+      );
       return rows;
     } catch (error) {
       this.logger.warn({ err: error, agentId: id }, "Failed to repair ported agent timeline");
@@ -2324,6 +2368,9 @@ export class AgentManager {
         return this.createAgentInternal(config, resolvedAgentId, {
           labels: record.labels,
           metadata: record.metadata,
+          // The timeline for this id may already be primed (a port seeds it before
+          // the chat is opened). Wiping it here is what left a ported chat blank.
+          preserveTimeline: true,
           workspaceId: record.workspaceId,
           modelRouterId: record.modelRouterId,
           owner: record.owner,
@@ -2438,6 +2485,7 @@ export class AgentManager {
       owner: options.owner,
       migratedFrom: options.migratedFrom,
       migratedTo: options.migratedTo,
+      portedTimeline: options.portedTimeline,
       goal: options.goal,
       idleTimeoutMs: options.idleTimeoutMs,
       background: options.background,
@@ -2845,6 +2893,7 @@ export class AgentManager {
         attention: preservedAttention,
         migratedFrom: existing.migratedFrom,
         migratedTo: existing.migratedTo,
+        portedTimeline: existing.portedTimeline,
         goal: existing.goal,
         idleTimeoutMs: existing.idleTimeoutMs,
         restoring: true,
