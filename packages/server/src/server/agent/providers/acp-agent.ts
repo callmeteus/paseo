@@ -13,6 +13,7 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
+import { stripHarnessSystemNotification } from "@getpaseo/protocol/harness-text";
 import {
   isBackgroundProviderNotice,
   isClosedProviderSessionMessage,
@@ -905,7 +906,8 @@ class ACPImportHistoryCollector {
     current: { messageId: string | null; text: string } | null;
     hasConversation: boolean;
   }): void {
-    if (state.current?.text.trim()) state.completed.push(state.current.text);
+    const visible = state.current ? stripHarnessSystemNotification(state.current.text) : null;
+    if (visible?.trim()) state.completed.push(visible);
     state.current = null;
   }
 }
@@ -4322,10 +4324,14 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       return [];
     }
     this.pendingUserMessage = null;
+    const text = stripHarnessSystemNotification(pending.text);
+    if (text === null) {
+      return [];
+    }
     return [
       this.wrapTimeline({
         type: "user_message",
-        text: pending.text,
+        text,
         ...(pending.messageId ? { messageId: pending.messageId } : {}),
       }),
     ];
@@ -4425,7 +4431,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       const transformed = this.assistantTextTransform
         ? this.assistantTextTransform(chunkText)
         : chunkText;
-      const text = transformed === null ? null : stripBackgroundProviderNotice(transformed);
+      const background = transformed === null ? null : stripBackgroundProviderNotice(transformed);
+      const text = background === null ? null : stripHarnessSystemNotification(background);
       if (text === null || text.length === 0) {
         return null;
       }

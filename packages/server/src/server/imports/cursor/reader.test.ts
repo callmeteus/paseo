@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "vitest";
 
-import { listCursorChats, listCursorSubagentLinks, readCursorChat } from "./reader.js";
+import {
+  cleanUserText,
+  listCursorChats,
+  listCursorSubagentLinks,
+  readCursorChat,
+} from "./reader.js";
 import { openCursorStateDb } from "./state-db.js";
 import { cursorChatToTimeline } from "./timeline.js";
 import { suggestContinuationProvider } from "./model-map.js";
@@ -159,5 +164,28 @@ describe("suggestContinuationProvider", () => {
       "kilo",
       "cline",
     ]);
+  });
+});
+
+describe("cleanUserText", () => {
+  test("drops a background-task notification and unwraps a real prompt", () => {
+    expect(
+      cleanUserText(`<timestamp>Monday, Nov 30, 2026, 4:09 PM (UTC-3)</timestamp>
+<system_notification>
+The following task has finished. If you were already aware, ignore this notification and do not restate prior responses.
+
+<task>
+kind: shell
+status: success
+title: Commit session-hooks changes on develop
+</task>
+</system_notification>
+<user_query>Briefly inform the user about the task result and perform any follow-up actions (if needed). If there's no follow-ups needed, don't explicitly say that.</user_query>`),
+    ).toBe("");
+    expect(
+      cleanUserText(
+        `<timestamp>Monday, Nov 30, 2026, 4:09 PM (UTC-3)</timestamp>\n<user_query>faz deploy</user_query>`,
+      ),
+    ).toBe("faz deploy");
   });
 });

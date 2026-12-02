@@ -47,6 +47,7 @@ import { ProviderErrorCard } from "@/components/provider-error-card";
 import { readProviderErrorText } from "@/agent-stream/provider-error";
 import { latestLimitResumeItemId } from "@/agent-stream/limit-resume";
 import { readSessionLimitNotice } from "@/agent-stream/session-limit";
+import { presentStreamItems } from "@/agent-stream/harness-text";
 import { collapseRepeatedFailures } from "@/agent-stream/repeated-failures";
 import { LimitResumeOffer, SessionLimitNotice } from "@/agent-stream/limit-resume-notice";
 import { ProviderErrorRetry } from "@/agent-stream/provider-error-retry";
@@ -628,8 +629,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // cell-window and turn-lifecycle renders from background agents.
     // When isActive flips back to true, the context change triggers a re-render and
     // the component reads the current (fresh) streamItems/streamHead from props.
-    const effectiveStreamItems = useRetainedValue(streamItems, isActive);
-    const effectiveStreamHead = useRetainedValue(streamHead, isActive);
+    const retainedStreamItems = useRetainedValue(streamItems, isActive);
+    const retainedStreamHead = useRetainedValue(streamHead, isActive);
+    const effectiveStreamItems = useMemo(
+      () => presentStreamItems(retainedStreamItems),
+      [retainedStreamItems],
+    );
+    const effectiveStreamHead = useMemo(
+      () => (retainedStreamHead ? presentStreamItems(retainedStreamHead) : retainedStreamHead),
+      [retainedStreamHead],
+    );
 
     const mergedStreamForFork = useMemo(
       () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],

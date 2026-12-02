@@ -3786,6 +3786,48 @@ describe("ACPAgentSession", () => {
     ]);
   });
 
+  test("drops Cursor background-task notifications from the live transcript", async () => {
+    const session = createSession({ provider: "cursor" });
+    const events: AgentStreamEvent[] = [];
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    session.subscribe((event) => {
+      events.push(event);
+    });
+
+    const dump = `<timestamp>Monday, Nov 30, 2026, 4:09 PM (UTC-3)</timestamp>
+<system_notification>
+The following task has finished. If you were already aware, ignore this notification and do not restate prior responses.
+
+<task>
+kind: shell
+status: success
+title: Commit session-hooks changes on develop
+</task>
+</system_notification>
+<user_query>Briefly inform the user about the task result and perform any follow-up actions (if needed). If there's no follow-ups needed, don't explicitly say that.</user_query>`;
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "user_message_chunk",
+        messageId: "notify-1",
+        content: { type: "text", text: dump },
+      } as SessionUpdate,
+    });
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "assistant-1",
+        content: { type: "text", text: "Committed on develop." },
+      } as SessionUpdate,
+    });
+
+    expect(events.filter((event) => event.type === "timeline").map((event) => event.item)).toEqual([
+      { type: "assistant_message", text: "Committed on develop.", messageId: "assistant-1" },
+    ]);
+  });
+
   test("assigns one fallback ID per contiguous assistant message", async () => {
     const session = createSession();
     const assistantMessages: Array<{ text: string; messageId?: string }> = [];

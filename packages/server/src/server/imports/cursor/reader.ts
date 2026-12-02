@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stripHarnessSystemNotification } from "@getpaseo/protocol/harness-text";
 
 import type { CursorSqliteDatabase } from "./state-db.js";
 import { CursorImportError } from "./types.js";
@@ -489,8 +490,6 @@ function stringifyResult(result: unknown): string {
   }
 }
 
-const LEADING_TIMESTAMP_BLOCK = /^<timestamp>[\s\S]*?<\/timestamp>\s*/;
-const LEADING_SYSTEM_NOTIFICATION = /^<system_notification>[\s\S]*?<\/system_notification>\s*/;
 const LEADING_REPOSITORY_PATH = /^Full Repository Path: [^\n]*\n+/;
 
 /**
@@ -502,18 +501,11 @@ export function cleanUserText(raw: string | undefined): string {
   if (!raw) {
     return "";
   }
-  let text = raw;
-  for (let index = 0; index < 4; index += 1) {
-    const before = text;
-    text = text
-      .replace(LEADING_TIMESTAMP_BLOCK, "")
-      .replace(LEADING_SYSTEM_NOTIFICATION, "")
-      .replace(LEADING_REPOSITORY_PATH, "");
-    if (text === before) {
-      break;
-    }
+  const stripped = stripHarnessSystemNotification(raw);
+  if (stripped === null) {
+    return "";
   }
-  return text.trim();
+  return stripped.replace(LEADING_REPOSITORY_PATH, "").trim();
 }
 
 function truncate(value: string, max: number): string {
