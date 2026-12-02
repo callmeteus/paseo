@@ -201,6 +201,30 @@ describe("wire schema compatibility", () => {
     });
   });
 
+  test("server info keeps hub mcp preflight optional", () => {
+    const base = { status: "server_info" as const, serverId: "srv-1" };
+    expect(ServerInfoStatusPayloadSchema.parse(base).features?.hubMcpPreflight).toBeUndefined();
+    expect(
+      ServerInfoStatusPayloadSchema.parse({
+        ...base,
+        features: { hubMcpPreflight: true },
+      }).features?.hubMcpPreflight,
+    ).toBe(true);
+  });
+
+  test("an older hub agent create request still parses beside mcp preflight", () => {
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "hub.execution.agent.create.request",
+        requestId: "req-1",
+        executionId: "exec-1",
+        provider: "codex",
+        cwd: "/repo",
+        prompt: "Do the work.",
+      }).type,
+    ).toBe("hub.execution.agent.create.request");
+  });
+
   test("server info preserves the extended event subscription capability", () => {
     const base = { status: "server_info" as const, serverId: "srv-1" };
     expect(ServerInfoStatusPayloadSchema.parse(base).features).toBeUndefined();
