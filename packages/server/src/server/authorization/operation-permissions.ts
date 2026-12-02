@@ -22,6 +22,7 @@ const INBOUND_PERMISSION = {
   "mcp.catalog.scan.request": "daemon.read",
   "mcp.catalog.import.request": "daemon.manage",
   "mcp.catalog.test.request": "daemon.manage",
+  "hub.mcp.preflight.request": "hub.execute",
   "agent.message_queue.list.request": "workspace.read",
   "agent.message_queue.set.request": "workspace.write",
   "sidebar.layout.get.request": "workspace.read",

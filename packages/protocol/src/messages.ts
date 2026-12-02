@@ -4140,6 +4140,13 @@ export const CaptureTerminalRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const HubMcpPreflightRequestSchema = z.object({
+  type: z.literal("hub.mcp.preflight.request"),
+  requestId: z.string(),
+  cwd: z.string(),
+  servers: z.record(z.string(), McpServerConfigSchema),
+});
+
 export const HubExecutionAgentCreateRequestSchema = z.object({
   type: z.literal("hub.execution.agent.create.request"),
   requestId: z.string(),
@@ -4293,6 +4300,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   McpCatalogScanRequestSchema,
   McpCatalogImportRequestSchema,
   McpCatalogTestRequestSchema,
+  HubMcpPreflightRequestSchema,
   AgentMessageQueueListRequestSchema,
   AgentMessageQueueSetRequestSchema,
   SidebarLayoutGetRequestSchema,
@@ -4742,6 +4750,8 @@ export const ServerInfoStatusPayloadSchema = z
         hubAgentRpc: z.boolean().optional(),
         // COMPAT(hubAutomationFiles): added in v0.13.2, remove gate after 2027-11-09.
         hubAutomationFiles: z.boolean().optional(),
+        // COMPAT(hubMcpPreflight): added in v0.17.0, remove gate after 2027-12-02.
+        hubMcpPreflight: z.boolean().optional(),
         // COMPAT(internalAgents): added in v0.9.0; remove gate after 2027-03-17.
         internalAgents: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
