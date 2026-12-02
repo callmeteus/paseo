@@ -7,6 +7,7 @@ import { ConnectedHostSession } from "./connected-hosts/index.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import type { McpBridgeAuthority } from "./mcp/authority.js";
 import type { McpCatalogService } from "./mcp/catalog.js";
+import { preflightHubMcpServers } from "./mcp/hub-preflight.js";
 import type { MessageQueueStore } from "./agent/message-queue-store.js";
 import type { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import {
@@ -3007,9 +3008,26 @@ export class Session {
         return this.handleMcpCatalogImport(msg);
       case "mcp.catalog.test.request":
         return this.handleMcpCatalogTest(msg);
+      case "hub.mcp.preflight.request":
+        return this.handleHubMcpPreflight(msg);
       default:
         return undefined;
     }
+  }
+
+  private async handleHubMcpPreflight(
+    msg: Extract<SessionInboundMessage, { type: "hub.mcp.preflight.request" }>,
+  ): Promise<void> {
+    const result = await preflightHubMcpServers(msg.servers, msg.cwd);
+    this.emit({
+      type: "status",
+      payload: {
+        status: "hub_mcp_preflight",
+        requestId: msg.requestId,
+        ok: result.ok,
+        ...(result.ok ? { tools: result.tools } : { server: result.server, detail: result.detail }),
+      },
+    });
   }
 
   private async handleMcpCatalogScan(

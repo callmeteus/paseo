@@ -2183,6 +2183,8 @@ export class VoiceAssistantWebSocketServer {
         hubAgentRpc: true,
         // COMPAT(hubAutomationFiles): added in v0.13.2, remove gate after 2027-11-09.
         hubAutomationFiles: true,
+        // COMPAT(hubMcpPreflight): added in v0.17.0, remove gate after 2027-12-02.
+        hubMcpPreflight: true,
         backgroundWorkspaces: true,
         // COMPAT(virtualWorkspaces): added in v0.13.1, remove gate after 2027-11-09.
         virtualWorkspaces: true,

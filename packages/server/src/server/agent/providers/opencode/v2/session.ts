@@ -339,6 +339,7 @@ export class OpenCodeV2Session implements AgentSession {
                 ? {
                     type: "local",
                     command: [config.command, ...(config.args ?? [])],
+                    ...(config.cwd ? { cwd: config.cwd } : {}),
                     environment: config.env,
                     codemode: false,
                   }

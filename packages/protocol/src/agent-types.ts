@@ -27,6 +27,8 @@ export interface McpStdioServerConfig {
   command: string;
   args?: string[];
   env?: Record<string, string>;
+  /** Working directory on the machine that starts the process. */
+  cwd?: string;
   /**
    * When true, all tools from this server are always included in the prompt
    * and never deferred behind tool search. Honored by the Claude provider.
