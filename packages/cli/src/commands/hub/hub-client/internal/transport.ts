@@ -5,7 +5,7 @@ import { hubRequestFailure } from "./problem.js";
 interface HubRequest<T> {
   origin: string;
   path: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   apiKey?: string;
   body?: unknown;
   successStatus: number;

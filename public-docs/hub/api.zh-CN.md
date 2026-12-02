@@ -28,13 +28,13 @@ Content-Type: application/json
 
 API 密钥限定在单个组织内，并绑定所选的一个或多个权限范围：
 
-| 权限范围                 | 允许的操作                                      |
-| ------------------------ | ----------------------------------------------- |
-| `configuration:validate` | 列出触发器、列出可解析资源并校验触发器。        |
-| `configuration:install`  | 安装触发器，以及创建或轮换触发器 webhook 密钥。 |
-| `runs:dispatch`          | 派发已配置的 `manual.run` 触发器。              |
-| `daemons:enroll`         | 签发短期 daemon 注册令牌。                      |
-| `projects:read`          | 列出组织中的项目。                              |
+| 权限范围                 | 允许的操作                                            |
+| ------------------------ | ----------------------------------------------------- |
+| `configuration:validate` | 列出触发器、列出可解析资源并校验触发器。              |
+| `configuration:install`  | 安装或删除触发器，以及创建或轮换触发器 webhook 密钥。 |
+| `runs:dispatch`          | 派发已配置的 `manual.run` 触发器。                    |
+| `daemons:enroll`         | 签发短期 daemon 注册令牌。                            |
+| `projects:read`          | 列出组织中的项目。                                    |
 
 API 密钥不能用于登录控制台，也不能管理集成或组织成员。
 
@@ -80,6 +80,8 @@ API 错误返回 RFC 9457 `application/problem+json` 格式并带有 `X-Request-
 ```
 
 无效 YAML、未知集成或被拒绝的 Agent 设置会返回 `422` 及字段级错误详情。`paseo hub deploy --dry-run` 和 `paseo hub deploy` 会针对 `.paseo/triggers/*.yml` 调用这两个端点。
+
+`DELETE /api/v1/triggers/{name}`（`configuration:install`）按 YAML `name` 删除单个触发器，效果与控制台删除相同。已保存的运行时会停止匹配事件，下一次自动化 git 同步会移除 `{name}.yml`。Hub 返回 `200` 和 `{ "name": "manual-task", "deleted": true }`；组织中没有该名称的触发器时返回 `404`。`paseo hub delete <name>` 会调用此端点。
 
 ## Webhook 密钥 {#webhook-secrets}
 

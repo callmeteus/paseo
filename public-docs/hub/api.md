@@ -33,7 +33,7 @@ API keys are scoped to one organization and one or more selected scopes:
 | Scope                    | Operations permitted                                             |
 | ------------------------ | ---------------------------------------------------------------- |
 | `configuration:validate` | List triggers, list resolvable resources, and validate triggers. |
-| `configuration:install`  | Install triggers and create or rotate trigger webhook secrets.   |
+| `configuration:install`  | Install or delete triggers, and rotate trigger webhook secrets.  |
 | `runs:dispatch`          | Dispatch a configured `manual.run` trigger.                      |
 | `daemons:enroll`         | Issue a short-lived daemon enrollment token.                     |
 | `projects:read`          | List projects in the organization.                               |
@@ -82,6 +82,8 @@ Both endpoints ask the target daemon to validate `run.agent`, so that daemon mus
 ```
 
 Invalid YAML, unknown integrations, or rejected agent settings return `422` with field issues. `paseo hub deploy --dry-run` and `paseo hub deploy` call these endpoints for `.paseo/triggers/*.yml`.
+
+`DELETE /api/v1/triggers/{name}` (`configuration:install`) deletes one trigger by its YAML `name`, exactly as the dashboard does. The stored runtime stops matching events and the next automation git sync drops `{name}.yml`. Hub returns `200` with `{ "name": "manual-task", "deleted": true }`, and `404` when the organization has no trigger with that name. `paseo hub delete <name>` calls this endpoint.
 
 ## Webhook secrets
 

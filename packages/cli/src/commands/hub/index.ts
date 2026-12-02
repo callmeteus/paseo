@@ -10,6 +10,7 @@ import {
   withHubDaemon,
 } from "./daemon-client.js";
 import { addHubDeployCommand } from "./deploy.js";
+import { addHubDeleteCommand, productionDeletePrompt } from "./delete.js";
 import { addHubDisconnectCommand } from "./disconnect.js";
 import { createCliLoginFlow, type CliLoginFlow } from "./login-flow.js";
 import { addHubLoginCommand } from "./login.js";
@@ -30,6 +31,7 @@ interface HubCommandEnvironment {
   daemon: HubDaemonConnection;
   isInteractive(): boolean;
   confirmDisconnect(origin: string): Promise<boolean>;
+  confirmDelete(name: string, origin: string): Promise<boolean>;
   reporter: HubReporter;
   cwd(): string;
 }
@@ -46,6 +48,7 @@ function productionEnvironment(): HubCommandEnvironment {
     reporter: processHubReporter,
     cwd: () => process.cwd(),
     ...productionLogoutPrompt,
+    ...productionDeletePrompt,
   };
 }
 
@@ -108,6 +111,14 @@ export function createHubCommand(overrides: Partial<HubCommandEnvironment> = {})
     hub: environment.hub,
     reporter: environment.reporter,
     cwd: environment.cwd,
+  });
+  addHubDeleteCommand(hub, {
+    env: environment.env,
+    credentials: environment.credentials,
+    hub: environment.hub,
+    reporter: environment.reporter,
+    isInteractive: environment.isInteractive,
+    confirmDelete: environment.confirmDelete,
   });
   addHubLogoutCommand(hub, {
     credentials: environment.credentials,

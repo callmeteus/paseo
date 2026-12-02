@@ -444,12 +444,15 @@ paseo hub disconnect           # End it
 paseo hub deploy               # Validate and install .paseo/triggers/*.yml
 paseo hub deploy --dry-run     # Validate without installing
 paseo hub deploy -p <project>   # Deploy an existing legacy project bundle
+paseo hub delete <name>        # Delete one trigger from Hub
 paseo hub logout               # Remove the active stored CLI login
 ```
 
 Run `paseo hub deploy` from the repository root. By default, it reads every direct `.paseo/triggers/*.yml` file in deterministic path order and validates all triggers before installing them one at a time.
 
 If an installation fails after earlier ones succeeded, the error lists the installed files. `--dry-run` validates without creating or activating revisions. Pass `-p, --project <slug>` for an existing legacy project bundle.
+
+`paseo hub delete <name>` deletes one active trigger by its YAML `name`, the same operation the dashboard performs. It asks for confirmation unless you pass `--yes`; `--json`, and any non-interactive run, require `--yes` instead of prompting. A name that does not exist exits with `HUB_NOT_FOUND`.
 
 `paseo hub login` opens the Hub approval page and stores an organization-scoped CLI credential under `PASEO_HOME`. In an interactive terminal, it offers to connect this daemon (default yes) and separately asks whether to grant `hub.execute` (default no).
 

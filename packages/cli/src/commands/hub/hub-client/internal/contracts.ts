@@ -62,6 +62,13 @@ export const triggerInstallationResponseSchema = z
   })
   .strict();
 
+export const deletedTriggerSchema = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9_-]*$/u),
+    deleted: z.literal(true),
+  })
+  .strict();
+
 export const configurationResourcesSchema = z
   .object({
     daemons: z.array(z.object({ id: z.string().uuid(), slug: z.string().min(1) }).strict()),
@@ -106,6 +113,7 @@ export type HubProject = z.infer<typeof projectSchema>;
 export type HubTrigger = z.infer<typeof triggerSchema>;
 export type HubTriggerValidationResult = z.infer<typeof triggerValidationResponseSchema>;
 export type HubTriggerInstallationResult = z.infer<typeof triggerInstallationResponseSchema>;
+export type HubTriggerDeletionResult = z.infer<typeof deletedTriggerSchema>;
 export type HubConfigurationResources = z.infer<typeof configurationResourcesSchema>;
 export type HubInstallResult = z.infer<typeof installResponseSchema>;
 export type HubValidationResult = z.infer<typeof validationResponseSchema>;
