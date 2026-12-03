@@ -163,7 +163,7 @@ import { resolveActiveSendBehavior } from "./input/state";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
-import { submitAgentInput } from "@/composer/submit";
+import { shouldQueueAgentInput, submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -2442,12 +2442,20 @@ function ComposerContentImpl({
       setSelectedAttachments([]);
       resetSuppression();
       clearSentAttachments(queuedAttachments);
+      // Turns already drain on idle. A closed harness never "stops running", so
+      // kick drain here or the queued prompt sits until some later stop event.
+      if (!isAgentRunning && !draftQueueKey) {
+        getHostRuntimeStore().drainQueuedAgentMessage(serverId, agentId);
+      }
     },
     [
       agentId,
       clearSentAttachments,
+      draftQueueKey,
+      isAgentRunning,
       queueWriter,
       resetSuppression,
+      serverId,
       setSelectedAttachments,
       replaceUserInput,
     ],
@@ -2468,9 +2476,13 @@ function ComposerContentImpl({
         // Queueing during creation must clear the composer: the text now lives in
         // the draft queue, so preserving it would keep two copies of one message.
         submitBehavior: isDraftCreating ? "clear" : submitBehavior,
-        // While a draft creates its agent there is no turn to steer, so its sends
-        // take the queue path and wait for the agent to go idle.
-        isAgentRunning: isAgentRunning || isDraftCreating,
+        // Draft creation and a cold harness have no turn to steer. Queue instead
+        // of blocking sendAgentMessage on ensureAgentLoaded.
+        isAgentRunning: shouldQueueAgentInput({
+          hasActiveTurn: isAgentRunning,
+          isDraftCreating,
+          agentStatus: agentState.status,
+        }),
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -2516,6 +2528,7 @@ function ComposerContentImpl({
       });
     },
     [
+      agentState.status,
       allowEmptySubmit,
       beginSubmit,
       clearDraft,

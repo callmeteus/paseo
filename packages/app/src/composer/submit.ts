@@ -1,3 +1,4 @@
+import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -6,6 +7,15 @@ export function composerSendErrorMessage(error: unknown, fallback: string): stri
   if (!(error instanceof Error)) return fallback;
   if (/^No response to ping after \d+ms$/.test(error.message)) return fallback;
   return error.message;
+}
+
+export function shouldQueueAgentInput(input: {
+  hasActiveTurn: boolean;
+  isDraftCreating: boolean;
+  agentStatus: AgentLifecycleStatus | null;
+}): boolean {
+  if (input.hasActiveTurn || input.isDraftCreating) return true;
+  return input.agentStatus === "closed" || input.agentStatus === "initializing";
 }
 
 export interface AgentInputSubmitActionInput<TAttachment> {

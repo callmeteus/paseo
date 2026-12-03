@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { submitAgentInput } from "./submit";
+import { shouldQueueAgentInput, submitAgentInput } from "./submit";
 
 function createDeferredPromise<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -271,5 +271,54 @@ describe("submitAgentInput", () => {
       attachments: [],
     });
     expect(clearDraft).toHaveBeenCalledWith("sent");
+  });
+});
+
+describe("shouldQueueAgentInput", () => {
+  it("queues while a turn is already running", () => {
+    expect(
+      shouldQueueAgentInput({
+        hasActiveTurn: true,
+        isDraftCreating: false,
+        agentStatus: "idle",
+      }),
+    ).toBe(true);
+  });
+
+  it("queues while a draft is still creating its agent", () => {
+    expect(
+      shouldQueueAgentInput({
+        hasActiveTurn: false,
+        isDraftCreating: true,
+        agentStatus: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("queues when the harness is closed or still initializing", () => {
+    expect(
+      shouldQueueAgentInput({
+        hasActiveTurn: false,
+        isDraftCreating: false,
+        agentStatus: "closed",
+      }),
+    ).toBe(true);
+    expect(
+      shouldQueueAgentInput({
+        hasActiveTurn: false,
+        isDraftCreating: false,
+        agentStatus: "initializing",
+      }),
+    ).toBe(true);
+  });
+
+  it("sends immediately when the harness is idle", () => {
+    expect(
+      shouldQueueAgentInput({
+        hasActiveTurn: false,
+        isDraftCreating: false,
+        agentStatus: "idle",
+      }),
+    ).toBe(false);
   });
 });
