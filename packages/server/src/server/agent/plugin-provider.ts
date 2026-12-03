@@ -6,6 +6,7 @@ import {
   ElicitationQuestions,
   readHarnessMcpServers,
 } from "../mcp/elicitation-proxy.js";
+import { forwardHubElicitation } from "../mcp/hub-elicitation.js";
 import { resolve as resolvePath } from "node:path";
 import type { Logger } from "pino";
 import type { JsonValue, ProviderOptions } from "@getpaseo/protocol/agent-types";
@@ -1196,7 +1197,16 @@ class PluginAgentClient implements AgentClient {
     const proxiedServers = await elicitationProxy.wrapServers(
       { ...harnessServers, ...input.config.mcpServers },
       sessionId,
-      { ask: (_server, message, form) => elicits.ask(message, form) },
+      {
+        ask: (server, message, form) => {
+          const forwarded = forwardHubElicitation(input.launchContext?.agentId, {
+            server,
+            message,
+            requestedSchema: form.requestedSchema,
+          });
+          return forwarded ?? elicits.ask(message, form);
+        },
+      },
     );
     const config = mapSessionConfig(
       { ...input.config, mcpServers: proxiedServers },

@@ -90,6 +90,7 @@ import {
 } from "./acp-ask-question.js";
 import { UpstreamMcpRegistry } from "../../mcp/upstream.js";
 import { readProjectMcpConfigs } from "../../mcp/project-mcp-config.js";
+import { acpElicitResult, forwardHubElicitation } from "../../mcp/hub-elicitation.js";
 import type { Logger } from "pino";
 import { z } from "zod";
 
@@ -4043,6 +4044,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
           if (!form) return { action: "decline" };
           const messageValue = (params as { message?: unknown }).message;
           const message = typeof messageValue === "string" ? messageValue : `Confirm ${name}`;
+          const forwarded = forwardHubElicitation(this.agentId, {
+            server: name,
+            message,
+            requestedSchema: form.requestedSchema,
+          });
+          if (forwarded) return acpElicitResult(await forwarded);
           return await this.askElicitation(message, form);
         });
       }

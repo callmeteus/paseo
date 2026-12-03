@@ -21,12 +21,15 @@ interface HubExecutionControllerOptions {
     input: Omit<HubExecutionAgentValidateRequest, "type" | "requestId">,
   ) => Promise<HubExecutionAgentValidationIssue[]>;
   send: (message: SessionOutboundMessage) => void;
+  /** Called with each agent this session created, before the response is sent. */
+  onAgentCreated?: (agentId: string) => void;
 }
 
 export class HubExecutionController {
   private readonly agents: HubExecutionAgents;
   private readonly send: (message: SessionOutboundMessage) => void;
   private readonly validateAgentConfiguration: HubExecutionControllerOptions["validateAgentConfiguration"];
+  private readonly onAgentCreated: ((agentId: string) => void) | undefined;
   private unsubscribe: (() => void) | null = null;
   private readonly pendingCreates = new Set<Promise<void>>();
   private readonly pendingControls = new Set<Promise<void>>();
@@ -38,6 +41,7 @@ export class HubExecutionController {
     this.agents = options.agents;
     this.validateAgentConfiguration = options.validateAgentConfiguration;
     this.send = options.send;
+    this.onAgentCreated = options.onAgentCreated;
   }
 
   get isObserving(): boolean {
@@ -176,6 +180,7 @@ export class HubExecutionController {
         worktree: message.worktree,
       });
       if (this.closed) return;
+      this.onAgentCreated?.(result.agent.id);
       this.send({
         type: "hub.execution.agent.create.response",
         payload: {

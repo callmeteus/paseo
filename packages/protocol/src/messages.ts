@@ -4147,6 +4147,40 @@ export const HubMcpPreflightRequestSchema = z.object({
   servers: z.record(z.string(), McpServerConfigSchema),
 });
 
+/**
+ * Answer a Hub sent for one MCP elicitation. `accept` carries the fields the
+ * person filled in; with no fields the server's own defaults apply.
+ */
+export const HubMcpElicitationResponseSchema = z.object({
+  type: z.literal("hub.mcp.elicitation.response"),
+  requestId: z.string(),
+  action: z.enum(["accept", "decline", "cancel"]),
+  content: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type HubMcpElicitationResponse = z.infer<typeof HubMcpElicitationResponseSchema>;
+
+/**
+ * An MCP server asked for operator confirmation while a Hub execution owns the
+ * agent. The Hub shows a card in the conversation that started the run and
+ * answers through {@link HubMcpElicitationResponseSchema}. `timeoutMs` is how
+ * long the daemon will wait before declining on its own.
+ */
+export const HubMcpElicitationRequestSchema = z.object({
+  type: z.literal("hub.mcp.elicitation.request"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    server: z.string(),
+    tool: z.string().nullable(),
+    message: z.string(),
+    requestedSchema: z.unknown(),
+    timeoutMs: z.number().int().positive(),
+  }),
+});
+
+export type HubMcpElicitationRequest = z.infer<typeof HubMcpElicitationRequestSchema>;
+
 export const HubExecutionAgentCreateRequestSchema = z.object({
   type: z.literal("hub.execution.agent.create.request"),
   requestId: z.string(),
@@ -4301,6 +4335,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   McpCatalogImportRequestSchema,
   McpCatalogTestRequestSchema,
   HubMcpPreflightRequestSchema,
+  HubMcpElicitationResponseSchema,
   AgentMessageQueueListRequestSchema,
   AgentMessageQueueSetRequestSchema,
   SidebarLayoutGetRequestSchema,
@@ -4752,6 +4787,8 @@ export const ServerInfoStatusPayloadSchema = z
         hubAutomationFiles: z.boolean().optional(),
         // COMPAT(hubMcpPreflight): added in v0.17.0, remove gate after 2027-12-02.
         hubMcpPreflight: z.boolean().optional(),
+        // COMPAT(hubMcpElicitation): added in v0.18.0, remove gate after 2027-12-20.
+        hubMcpElicitation: z.boolean().optional(),
         // COMPAT(internalAgents): added in v0.9.0; remove gate after 2027-03-17.
         internalAgents: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
@@ -8780,6 +8817,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubExecutionControlResponseSchema,
   HubExecutionAgentUpdateSchema,
   HubExecutionAgentStreamSchema,
+  HubMcpElicitationRequestSchema,
   BrowserAutomationExecuteRequestSchema,
   PluginCatalogGetResponseSchema,
   PluginListResponseSchema,

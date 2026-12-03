@@ -8,6 +8,11 @@ import type { ConnectedHosts } from "./connected-hosts/index.js";
 import type { McpBridgeAuthority } from "./mcp/authority.js";
 import type { McpCatalogService } from "./mcp/catalog.js";
 import { preflightHubMcpServers } from "./mcp/hub-preflight.js";
+import {
+  hubElicitationRouter,
+  type HubElicitationAnswer,
+  type HubElicitationPrompt,
+} from "./mcp/hub-elicitation.js";
 import type { MessageQueueStore } from "./agent/message-queue-store.js";
 import type { SidebarLayoutStore } from "./sidebar-layout-store.js";
 import {
@@ -1044,6 +1049,11 @@ export class Session {
   private readonly projectConfigSession: ProjectConfigSession;
   private readonly daemonSession: DaemonSession;
   private readonly hubExecutionController: HubExecutionController | null;
+  /** MCP elicitations this session forwarded to its Hub, keyed by request id. */
+  private readonly hubElicitations = new Map<
+    string,
+    { agentId: string; resolve: (answer: HubElicitationAnswer) => void; timer: NodeJS.Timeout }
+  >();
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly messageReceipts: Pick<MessageReceipts, "send">;
   private readonly agentMessages: AgentMessageDelivery;
@@ -1392,6 +1402,7 @@ export class Session {
           validateAgentConfiguration: (input) =>
             providerSnapshotManager.validateAgentConfiguration(input),
           send: (message) => this.emit(message),
+          onAgentCreated: (agentId) => this.adoptHubElicitation(agentId),
         })
       : null;
     this.daemonConfigStore = daemonConfigStore;
@@ -4132,6 +4143,9 @@ export class Session {
         return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
       case "agent_permission_response":
         return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
+      case "hub.mcp.elicitation.response":
+        this.handleHubElicitationResponse(msg);
+        return undefined;
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
       default:
@@ -6395,6 +6409,7 @@ export class Session {
           { currentSelection: this.getFocusedAgentSelectionForCwd(resolvedIntent.config.cwd) },
         );
       }
+      this.adoptHubElicitation(snapshot.id);
       this.sessionLogger.info(
         { agentId: snapshot.id, provider: snapshot.provider },
         "Created agent",
@@ -7103,6 +7118,82 @@ export class Session {
       });
       throw error;
     }
+  }
+
+  /** True when this socket belongs to a Hub execution client. */
+  private isHubExecutionSession(): boolean {
+    return this.authorization.allowsPermission("hub.execute");
+  }
+
+  /**
+   * Sends this agent's MCP elicitations to the Hub that created it, instead of
+   * leaving a question card on a daemon nobody is watching.
+   *
+   * @param agentId - Agent this Hub session created or resumed
+   */
+  private adoptHubElicitation(agentId: string): void {
+    if (!this.isHubExecutionSession()) return;
+    hubElicitationRouter.register(agentId, this.sessionId, {
+      ask: (prompt) => this.askHubElicitation(agentId, prompt),
+      cancel: (reason) => this.declineHubElicitations(agentId, reason),
+    });
+  }
+
+  private askHubElicitation(
+    agentId: string,
+    prompt: HubElicitationPrompt,
+  ): Promise<HubElicitationAnswer> {
+    const requestId = uuidv4();
+    return new Promise<HubElicitationAnswer>((resolve) => {
+      const timer = setTimeout(() => {
+        const pending = this.hubElicitations.get(requestId);
+        if (!pending) return;
+        this.hubElicitations.delete(requestId);
+        pending.resolve({ action: "decline" });
+        this.sessionLogger.warn(
+          { agentId, server: prompt.server, requestId },
+          "MCP elicitation expired before the Hub answered",
+        );
+      }, prompt.timeoutMs + 5_000);
+      this.hubElicitations.set(requestId, { agentId, resolve, timer });
+      this.emit({
+        type: "hub.mcp.elicitation.request",
+        payload: {
+          requestId,
+          agentId,
+          server: prompt.server,
+          tool: prompt.tool,
+          message: prompt.message,
+          requestedSchema: prompt.requestedSchema,
+          timeoutMs: prompt.timeoutMs,
+        },
+      });
+    });
+  }
+
+  /** Declines every prompt this agent left waiting, so its MCP call ends. */
+  private declineHubElicitations(agentId: string, reason: string): void {
+    for (const [requestId, pending] of [...this.hubElicitations]) {
+      if (pending.agentId !== agentId) continue;
+      this.hubElicitations.delete(requestId);
+      clearTimeout(pending.timer);
+      pending.resolve({ action: "decline" });
+    }
+    this.sessionLogger.debug({ agentId, reason }, "Hub elicitations declined");
+  }
+
+  private handleHubElicitationResponse(
+    msg: Extract<SessionInboundMessage, { type: "hub.mcp.elicitation.response" }>,
+  ): void {
+    const pending = this.hubElicitations.get(msg.requestId);
+    if (!pending) return;
+    this.hubElicitations.delete(msg.requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(
+      msg.action === "accept"
+        ? { action: "accept", content: msg.content ?? {} }
+        : { action: msg.action },
+    );
   }
 
   private async handleDirectorySuggestionsRequest(msg: DirectorySuggestionsRequest): Promise<void> {
@@ -11038,6 +11129,9 @@ export class Session {
 
     try {
       const agentId = resolved.agentId;
+      // A Hub that reconnects reaches an agent created by its previous socket;
+      // adopt it again so its elicitations keep reaching the Hub.
+      this.adoptHubElicitation(agentId);
 
       const submission = prepareInlineChipSubmission(msg.text);
       const prompt = buildAgentPrompt(submission.promptText, msg.images, msg.attachments);
@@ -11534,6 +11628,12 @@ export class Session {
   public async cleanup(): Promise<void> {
     this.sessionLogger.trace({}, "agent.session.lifecycle.cleanup");
     this.isCleanedUp = true;
+    hubElicitationRouter.unregisterSession(this.sessionId);
+    for (const pending of this.hubElicitations.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ action: "decline" });
+    }
+    this.hubElicitations.clear();
     this.unsubscribeSetupObservation();
     await this.delivery.close();
 

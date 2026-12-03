@@ -101,7 +101,7 @@ export function readCursorAskQuestion(params: unknown): CursorAskQuestionRequest
   return {
     title,
     questions,
-    form: { questions: cardQuestions, fields, urlMode: null },
+    form: { questions: cardQuestions, fields, urlMode: null, requestedSchema: null },
   };
 }
 
