@@ -6,6 +6,7 @@ import {
   deriveInitialAgentTitle,
   isInstructionDerivedTitle,
   resolveCreateAgentTitles,
+  selectWorkspaceSessionTitle,
 } from "./agent/create-agent-title.js";
 
 describe("resolveCreateAgentTitles", () => {
@@ -201,5 +202,36 @@ describe("applyGeneratedChatTitle", () => {
       { id: "reporter", title: "Dados da viagem para a Feira" },
       { id: "other", title: "Pesquisas Diárias" },
     ]);
+  });
+});
+
+describe("selectWorkspaceSessionTitle", () => {
+  test("uses the newest live chat title when the workspace has none", () => {
+    expect(
+      selectWorkspaceSessionTitle([
+        {
+          title: "Older chat",
+          updatedAt: "2026-12-03T17:00:00.000Z",
+        },
+        {
+          title: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+          updatedAt: "2026-12-03T17:45:56.773Z",
+        },
+      ]),
+    ).toBe("Kevin: SSH pelo Warpgate até a Viva Sorte");
+  });
+
+  test("ignores internal and background chats, then falls back to an archived chat", () => {
+    expect(
+      selectWorkspaceSessionTitle([
+        { title: "Hidden helper", updatedAt: "2026-12-03T18:00:00.000Z", background: true },
+        { title: "Internal", updatedAt: "2026-12-03T18:00:00.000Z", internal: true },
+        {
+          title: "Archived chat",
+          updatedAt: "2026-12-03T17:00:00.000Z",
+          archivedAt: "2026-12-03T17:30:00.000Z",
+        },
+      ]),
+    ).toBe("Archived chat");
   });
 });

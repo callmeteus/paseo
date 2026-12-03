@@ -812,6 +812,14 @@ export class OpenCodeV2Session implements AgentSession {
       return;
     }
     if (!("sessionID" in event.data) || event.data.sessionID !== this.id) return;
+    if (event.type === "session.renamed") {
+      // The rename is the generated title. Publishing it here does not wait for
+      // a later session read, which can still be the prompt the session opened with.
+      this.info = { ...this.info, title: event.data.title };
+      this.publishSessionTitle(event.data.title);
+      this.scheduleReconcile();
+      return;
+    }
     if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
       if (event.type === "session.text.started" && this.turns.hasStructuredOutput) return;
       this.timeline.startPart({

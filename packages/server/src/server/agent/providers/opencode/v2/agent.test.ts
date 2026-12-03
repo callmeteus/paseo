@@ -265,6 +265,39 @@ describe("OpenCode v2 session lifecycle", () => {
     await session.close();
   });
 
+  test("publishes an OpenCode session rename without waiting for the next session read", async () => {
+    const harness = new V2Harness();
+    const promptTitle = "# Tarefa: o Kevin não chega no host da Viva Sorte pelo";
+    const generated = "Kevin: SSH pelo Warpgate até a Viva Sorte";
+    harness.api.session.get = async () => harness.info;
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: harness.runtime,
+    });
+    const session = await client.createSession({
+      provider: "opencode",
+      cwd: "/tmp/project",
+      title: promptTitle,
+    });
+    const titles: string[] = [];
+    session.observeSessionTitle?.((title) => {
+      titles.push(title);
+    });
+    try {
+      harness.push({
+        id: "renamed",
+        created: 2,
+        type: "session.renamed",
+        durable: { aggregateID: harness.info.id, seq: 2, version: 1 },
+        data: { sessionID: harness.info.id, title: generated },
+      });
+      await expect.poll(() => titles).toEqual([generated]);
+      expect(harness.info.title).not.toBe(generated);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("completes from execution events without a long-lived HTTP wait", async () => {
     const harness = new V2Harness();
     harness.prompt = async (input) => {

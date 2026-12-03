@@ -140,3 +140,48 @@ test("auto-name gives the workspace and the OpenCode agent the same title", asyn
     "Shorter login fix",
   ]);
 });
+
+test("a provider title names a workspace that is still the git branch", async () => {
+  let workspace = createPersistedWorkspaceRecord({
+    workspaceId: "workspace-branch-title",
+    projectId: "project-branch-title",
+    cwd: "/workspace",
+    kind: "local_checkout",
+    displayName: "master",
+    title: null,
+    createdAt: "2026-12-03T17:45:47.354Z",
+    updatedAt: "2026-12-03T17:45:47.354Z",
+  });
+  const autoName = new WorkspaceAutoName({
+    agentManager: {
+      setTitle: async () => {},
+    } as AgentManager,
+    workspaceRegistry: {
+      update: async (_workspaceId, updater) => {
+        workspace = updater(workspace);
+        return workspace;
+      },
+    },
+    workspaceGitService: {} as WorkspaceGitService,
+    providerSnapshotManager: {} as ProviderSnapshotManager,
+    readDaemonConfig: () => ({}),
+    gitMutation: { notifyGitMutation: async () => {} },
+    emitWorkspaceUpdateForCwd: async () => {},
+    emitWorkspaceUpdateForWorkspaceId: async () => {},
+    logger: pino({ level: "silent" }),
+    listWorkspaceAgentTitles: async () => [
+      { id: "opencode", title: "Kevin: SSH pelo Warpgate até a Viva Sorte" },
+    ],
+    readWorkspace: async () => workspace,
+  });
+
+  await autoName.applyObservedSessionTitle({
+    workspaceId: workspace.workspaceId,
+    agentId: "opencode",
+    agentTitle: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+    observedTitle: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+  });
+
+  expect(workspace.title).toBe("Kevin: SSH pelo Warpgate até a Viva Sorte");
+  expect(workspace.updatedAt).not.toBe(workspace.createdAt);
+});

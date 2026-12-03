@@ -29,6 +29,26 @@ describe("resolveWorkspaceName", () => {
     );
   });
 
+  test("uses the provider chat title when the workspace has no title of its own", () => {
+    expect(
+      resolveWorkspaceName({
+        title: null,
+        derivedDisplayName: "master",
+        sessionTitle: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+      }),
+    ).toBe("Kevin: SSH pelo Warpgate até a Viva Sorte");
+  });
+
+  test("keeps a stored workspace title ahead of the provider chat title", () => {
+    expect(
+      resolveWorkspaceName({
+        title: "CVE Report Agent",
+        derivedDisplayName: "master",
+        sessionTitle: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+      }),
+    ).toBe("CVE Report Agent");
+  });
+
   test("createPersistedWorkspaceRecord defaults background to false and preserves explicit intent", () => {
     const base = {
       workspaceId: "ws-1",

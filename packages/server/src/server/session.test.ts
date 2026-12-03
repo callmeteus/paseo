@@ -426,6 +426,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     agentStorage: asAgentStorage({
       get: vi.fn().mockResolvedValue(undefined),
       list: vi.fn().mockResolvedValue([]),
+      listByWorkspace: vi.fn().mockResolvedValue([]),
       ...options.agentStorage,
     }),
     projectRegistry: {
@@ -4561,6 +4562,77 @@ describe("session workspace descriptors", () => {
     expect(workspaceGitService.getSnapshot).not.toHaveBeenCalled();
     expect(descriptor.diffStat).toBeNull();
     expect(descriptor.gitRuntime).toBeUndefined();
+  });
+
+  test("names an untitled workspace from the provider chat title", async () => {
+    const session = createSessionForTest({
+      agentStorage: {
+        listByWorkspace: vi.fn().mockResolvedValue([
+          {
+            id: "agent-1",
+            title: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+            updatedAt: "2026-12-03T17:45:56.773Z",
+          },
+        ]),
+      },
+    });
+
+    const descriptor = await asSessionInternals(session).describeWorkspaceRecord(
+      {
+        workspaceId: "workspace-1",
+        projectId: "project-1",
+        cwd: "/tmp/workspace",
+        kind: "local_checkout",
+        displayName: "master",
+        title: null,
+      },
+      {
+        projectId: "project-1",
+        rootPath: "/tmp/workspace",
+        displayName: "Project",
+        kind: "git",
+      },
+    );
+
+    expect(descriptor.name).toBe("Kevin: SSH pelo Warpgate até a Viva Sorte");
+  });
+
+  test("keeps the provider chat title when a live branch would otherwise name the workspace", async () => {
+    const workspaceRuntimeStore = {
+      ...createWorkspaceRuntimeStore(),
+      get: vi.fn(() => createWorkspaceGitSnapshot("/tmp/workspace")),
+    };
+    const session = createSessionForTest({
+      workspaceRuntimeStore,
+      agentStorage: {
+        listByWorkspace: vi.fn().mockResolvedValue([
+          {
+            id: "agent-1",
+            title: "Kevin: SSH pelo Warpgate até a Viva Sorte",
+            updatedAt: "2026-12-03T17:45:56.773Z",
+          },
+        ]),
+      },
+    });
+
+    const descriptor = await asSessionInternals(session).describeWorkspaceRecordWithGitData(
+      {
+        workspaceId: "workspace-1",
+        projectId: "project-1",
+        cwd: "/tmp/workspace",
+        kind: "local_checkout",
+        displayName: "master",
+        title: null,
+      },
+      {
+        projectId: "project-1",
+        rootPath: "/tmp/workspace",
+        displayName: "Project",
+        kind: "git",
+      },
+    );
+
+    expect(descriptor.name).toBe("Kevin: SSH pelo Warpgate até a Viva Sorte");
   });
 });
 

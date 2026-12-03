@@ -96,6 +96,7 @@ import {
 import {
   resolveCreateAgentTitles,
   resolveFirstAgentPromptTitle,
+  selectWorkspaceSessionTitle,
 } from "./agent/create-agent-title.js";
 import { respondToAgentPermission } from "./agent/permission-response.js";
 import { exportAgentSnapshot, importAgentSnapshot } from "./agent/agent-snapshot-transfer.js";
@@ -211,7 +212,6 @@ import {
 import { resolveWorkspaceIdForPath } from "./resolve-workspace-id-for-path.js";
 import {
   resolveProjectDisplayName,
-  resolveWorkspaceDisplayName,
   resolveWorkspaceName,
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
@@ -789,6 +789,22 @@ interface ClientActivity {
   lastActivityAt: Date;
   appVisible: boolean;
   appVisibilityChangedAt: Date;
+}
+
+function sessionTitlesByWorkspace(records: readonly StoredAgentRecord[]): Map<string, string> {
+  const grouped = new Map<string, StoredAgentRecord[]>();
+  for (const record of records) {
+    if (!record.workspaceId) continue;
+    const agents = grouped.get(record.workspaceId);
+    if (agents) agents.push(record);
+    else grouped.set(record.workspaceId, [record]);
+  }
+  const titles = new Map<string, string>();
+  for (const [workspaceId, agents] of grouped) {
+    const title = selectWorkspaceSessionTitle(agents);
+    if (title) titles.set(workspaceId, title);
+  }
+  return titles;
 }
 
 export class Session {
@@ -2628,7 +2644,7 @@ export class Session {
     return {
       projectKey: project.projectId,
       projectName: resolveProjectDisplayName(project),
-      workspaceName: resolveWorkspaceDisplayName(workspace),
+      workspaceName: await this.workspaceDescriptorName(workspace, workspace.displayName),
       checkout,
     };
   }
@@ -7571,6 +7587,24 @@ export class Session {
     }
   }
 
+  private async generatedSessionTitle(workspaceId: string): Promise<string | null> {
+    if (typeof this.agentStorage.listByWorkspace !== "function") return null;
+    return selectWorkspaceSessionTitle(await this.agentStorage.listByWorkspace(workspaceId));
+  }
+
+  private async workspaceDescriptorName(
+    workspace: PersistedWorkspaceRecord,
+    derivedDisplayName: string,
+  ): Promise<string> {
+    return resolveWorkspaceName({
+      title: workspace.title,
+      derivedDisplayName,
+      sessionTitle: workspace.title?.trim()
+        ? null
+        : await this.generatedSessionTitle(workspace.workspaceId),
+    });
+  }
+
   private async describeWorkspaceRecord(
     workspace: PersistedWorkspaceRecord,
     projectRecord?: PersistedProjectRecord | null,
@@ -7603,7 +7637,7 @@ export class Session {
       worktreeSlug,
       projectKind: (resolvedProjectRecord?.kind ?? "directory") === "git" ? "git" : "non_git",
       workspaceKind: workspace.kind,
-      name: resolveWorkspaceDisplayName(workspace),
+      name: await this.workspaceDescriptorName(workspace, workspace.displayName),
       title: workspace.title,
       pinnedAt: workspace.pinnedAt,
       ...(workspace.labels && workspace.labels.length > 0 ? { labels: workspace.labels } : {}),
@@ -7668,7 +7702,7 @@ export class Session {
 
     return {
       ...base,
-      name: resolveWorkspaceName({ title: workspace.title, derivedDisplayName: displayName }),
+      name: await this.workspaceDescriptorName(workspace, displayName),
       diffStat: snapshot.git.diffStat ?? null,
       gitRuntime: this.buildWorkspaceGitRuntimePayload(snapshot) ?? undefined,
       githubRuntime: this.buildWorkspaceGitHubRuntimePayload(snapshot),
@@ -10437,13 +10471,19 @@ export class Session {
       const sinceMs = msg.sinceHours ? Date.now() - msg.sinceHours * 60 * 60 * 1000 : null;
       // People remember a chat by its workspace ("@plano de busca"), so the
       // workspace display name is a search field next to the chat title.
+      const storedAgents = await this.agentStorage.listAll();
+      const sessionTitles = sessionTitlesByWorkspace(storedAgents);
       const workspaceNames = new Map(
         (await this.workspaceRegistry.listAll()).map((workspace) => [
           workspace.workspaceId,
-          resolveWorkspaceDisplayName(workspace),
+          resolveWorkspaceName({
+            title: workspace.title,
+            derivedDisplayName: workspace.displayName,
+            sessionTitle: sessionTitles.get(workspace.workspaceId) ?? null,
+          }),
         ]),
       );
-      const records = (await this.agentStorage.listAll())
+      const records = storedAgents
         .filter((record) => !record.internal)
         .filter((record) => includeArchived || !record.archivedAt)
         .filter((record) => !cwd || isSameOrDescendantPath(cwd, record.cwd))

@@ -6417,6 +6417,7 @@ export class AgentManager {
       this.assertAgentRegistrationActive(managed);
       this.emitState(managed, { persist: false });
       this.subscribeToSession(managed);
+      this.reportProviderSessionTitle(managed);
       await this.drainSessionEvents(managed.id);
       this.assertAgentRegistrationActive(managed);
       this.fireObservedSessionStartIfInteractive(managed, session);
@@ -6757,6 +6758,30 @@ export class AgentManager {
       }
     });
     agent.unsubscribeSession = unsubscribe;
+  }
+
+  /**
+   * The provider can already have its generated title before the title listener
+   * is attached. A title that is only the one this session was opened with is
+   * left for a later rename; anything else is the name the sidebar should show.
+   */
+  private reportProviderSessionTitle(agent: ActiveManagedAgent): void {
+    const reported = agent.session.describePersistence()?.metadata?.title;
+    if (typeof reported !== "string") return;
+    const title = reported.trim();
+    if (!title) return;
+    const openedWith = agent.config.title?.trim() ?? "";
+    if (openedWith.length > 0 && title === openedWith) return;
+    const handler = this.observedSessionTitleHandler;
+    if (!handler) return;
+    try {
+      handler({ agentId: agent.id, title });
+    } catch (error) {
+      this.logger.warn(
+        { err: error, agentId: agent.id },
+        "Failed to apply the provider session title",
+      );
+    }
   }
 
   private enqueueSessionEvent(agentId: string, event: AgentStreamEvent): void {

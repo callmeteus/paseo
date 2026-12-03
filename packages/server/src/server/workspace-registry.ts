@@ -727,14 +727,18 @@ export function createPersistedWorkspaceRecord(input: {
   });
 }
 
-// The single workspace-name rule: the title always wins; otherwise fall back to
-// the freshest available derived display name (a live branch snapshot when the
-// caller has one, the persisted displayName otherwise).
+// The visible workspace name. A stored title wins. Otherwise the chat title the
+// provider generated for this workspace wins over the branch.
 export function resolveWorkspaceName(input: {
   title: string | null;
   derivedDisplayName: string;
+  sessionTitle?: string | null;
 }): string {
-  return input.title ?? input.derivedDisplayName;
+  const title = input.title?.trim();
+  if (title) return title;
+  const sessionTitle = input.sessionTitle?.trim();
+  if (sessionTitle) return sessionTitle;
+  return input.derivedDisplayName;
 }
 
 export function resolveWorkspaceDisplayName(record: PersistedWorkspaceRecord): string {

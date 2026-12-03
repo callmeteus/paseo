@@ -229,3 +229,42 @@ export function applyGeneratedChatTitle(input: {
     }),
   };
 }
+
+/**
+ * The chat title a workspace should show when it has no title of its own.
+ * The newest live chat wins. An archived chat is used only when nothing live
+ * has a title, so archiving the chat does not send the row back to the branch.
+ */
+export function selectWorkspaceSessionTitle(
+  agents: readonly {
+    title?: string | null;
+    updatedAt?: string | null;
+    internal?: boolean;
+    archivedAt?: string | null;
+    background?: boolean;
+  }[],
+): string | null {
+  const live = pickWorkspaceSessionTitle(agents.filter((agent) => !agent.archivedAt));
+  return live ?? pickWorkspaceSessionTitle(agents);
+}
+
+function pickWorkspaceSessionTitle(
+  agents: readonly {
+    title?: string | null;
+    updatedAt?: string | null;
+    internal?: boolean;
+    archivedAt?: string | null;
+    background?: boolean;
+  }[],
+): string | null {
+  let best: { title: string; updatedAt: number } | null = null;
+  for (const agent of agents) {
+    if (agent.internal === true || agent.background === true) continue;
+    const title = typeof agent.title === "string" ? agent.title.trim() : "";
+    if (!title || isInstructionDerivedTitle(title)) continue;
+    const parsed = agent.updatedAt ? Date.parse(agent.updatedAt) : 0;
+    const updatedAt = Number.isNaN(parsed) ? 0 : parsed;
+    if (!best || updatedAt >= best.updatedAt) best = { title, updatedAt };
+  }
+  return best?.title ?? null;
+}
