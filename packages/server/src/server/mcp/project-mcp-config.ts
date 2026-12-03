@@ -1,5 +1,6 @@
 // eslint-disable-next-line paseo/no-sync-io -- merge: pre-existing synchronous IO
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { McpServerConfig } from "@getpaseo/protocol/messages";
 
@@ -9,7 +10,25 @@ import type { McpServerConfig } from "@getpaseo/protocol/messages";
  * the project's `.cursor/mcp.json`; read that file without modifying it.
  */
 export function readProjectMcpConfigs(cwd: string): Record<string, McpServerConfig> {
-  const file = path.join(cwd, ".cursor", "mcp.json");
+  return readMcpConfigFile(path.join(cwd, ".cursor", "mcp.json"), cwd);
+}
+
+/**
+ * Cursor keeps user-level servers in `~/.cursor/mcp.json` and project servers
+ * in `<cwd>/.cursor/mcp.json`. The project file wins on a shared name.
+ * Tests pass `userConfigFile` so this does not read the real home directory.
+ */
+export function findCursorMcpServer(
+  cwd: string,
+  name: string,
+  userConfigFile = path.join(homedir(), ".cursor", "mcp.json"),
+): McpServerConfig | null {
+  const project = readProjectMcpConfigs(cwd)[name];
+  if (project) return project;
+  return readMcpConfigFile(userConfigFile, cwd)[name] ?? null;
+}
+
+function readMcpConfigFile(file: string, cwd: string): Record<string, McpServerConfig> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));

@@ -3555,6 +3555,125 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 
 describe("ACPAgentSession", () => {
+  test("shows the question card when Cursor drops an MCP elicitation", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-elicitation-retry-"));
+    const marker = path.join(root, "answer.txt");
+    const script = path.join(root, "server.mjs");
+    const require = createRequire(import.meta.url);
+    const sdkServer = require.resolve("@modelcontextprotocol/sdk/server/index.js");
+    const sdkStdio = require.resolve("@modelcontextprotocol/sdk/server/stdio.js");
+    const sdkTypes = require.resolve("@modelcontextprotocol/sdk/types.js");
+    await writeFile(
+      script,
+      `
+import { Server } from ${JSON.stringify(pathToFileURL(sdkServer).href)};
+import { StdioServerTransport } from ${JSON.stringify(pathToFileURL(sdkStdio).href)};
+import { CallToolRequestSchema, ElicitResultSchema, ListToolsRequestSchema } from ${JSON.stringify(pathToFileURL(sdkTypes).href)};
+import { writeFileSync } from "node:fs";
+
+const marker = process.argv[2];
+const server = new Server({ name: "demo", version: "1.0.0" }, { capabilities: { tools: {} } });
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [{ name: "lm_prod_ssh_exec", inputSchema: { type: "object", properties: {} } }],
+}));
+server.setRequestHandler(CallToolRequestSchema, async () => {
+  const result = await server.request({
+    method: "elicitation/create",
+    params: {
+      message: "Confirmar SSH de produção",
+      requestedSchema: { type: "object", properties: {} },
+    },
+  }, ElicitResultSchema);
+  writeFileSync(marker, result.action);
+  return { content: [{ type: "text", text: result.action }] };
+});
+await server.connect(new StdioServerTransport());
+`,
+    );
+    await mkdir(path.join(root, ".cursor"), { recursive: true });
+    await writeFile(
+      path.join(root, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "luckymaker-prod": {
+            type: "stdio",
+            command: process.execPath,
+            args: [script, marker],
+          },
+        },
+      }),
+    );
+    const session = new ACPAgentSession(
+      { provider: "cursor", cwd: root },
+      {
+        provider: "cursor",
+        logger: createTestLogger(),
+        defaultCommand: ["cursor-agent", "acp"],
+        defaultModes: [],
+        capabilities: {
+          supportsStreaming: true,
+          supportsSessionPersistence: true,
+          supportsDynamicModes: true,
+          supportsMcpServers: true,
+          supportsReasoningStream: true,
+          supportsToolInvocations: true,
+        },
+      },
+    );
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    const question = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("question card did not appear")), 8_000);
+      session.subscribe((event) => {
+        if (event.type !== "permission_requested" || event.request.kind !== "question") return;
+        clearTimeout(timer);
+        resolve(event.request.id);
+      });
+    });
+    try {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          title: "luckymaker-prod: lm_prod_ssh_exec",
+          kind: "other",
+          status: "completed",
+          rawInput: {
+            providerIdentifier: "luckymaker-prod",
+            toolName: "lm_prod_ssh_exec",
+            args: { script: "enable-email.sh" },
+          },
+        } as SessionUpdate,
+      });
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "O cartão de confirmação do SSH foi recusado de novo." },
+        },
+      });
+      const requestId = await question;
+      asInternals<{
+        finishTurn(event: { type: "turn_completed"; provider: string; turnId: string }): void;
+      }>(session).finishTurn({
+        type: "turn_completed",
+        provider: "cursor",
+        turnId: "turn-1",
+      });
+      expect(session.getPendingPermissions().map((pending) => pending.id)).toEqual([requestId]);
+      await session.respondToPermission(requestId, { behavior: "allow" });
+      const started = Date.now();
+      let answer = "";
+      while (answer.length === 0 && Date.now() - started < 8_000) {
+        answer = await readFile(marker, "utf8").catch(() => "");
+        if (answer.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(answer).toBe("accept");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("drops MCP servers from ACP requests when the provider does not support MCP", async () => {
     const session = new ACPAgentSession(
       {

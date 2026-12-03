@@ -89,7 +89,11 @@ import {
   readCursorAskQuestion,
 } from "./acp-ask-question.js";
 import { UpstreamMcpRegistry } from "../../mcp/upstream.js";
-import { readProjectMcpConfigs } from "../../mcp/project-mcp-config.js";
+import { findCursorMcpServer, readProjectMcpConfigs } from "../../mcp/project-mcp-config.js";
+import {
+  callMcpToolWithElicitation,
+  type McpElicitationAnswer,
+} from "../../mcp/elicitation-client.js";
 import { acpElicitResult, forwardHubElicitation } from "../../mcp/hub-elicitation.js";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -237,6 +241,46 @@ function describeACPDisconnect(child: ChildProcess | null): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+const DROPPED_MCP_ELICITATION =
+  /recusad|declined|refused|não suporta elicitation|does not support elicitation|command cancelled by the user/i;
+
+interface McpToolReplay {
+  toolCallId: string;
+  serverName: string;
+  toolName: string;
+  args: Record<string, unknown>;
+}
+
+function mcpToolReplay(snapshot: ACPToolSnapshot): McpToolReplay | null {
+  if (!isRecord(snapshot.rawInput)) return null;
+  const serverName = snapshot.rawInput.providerIdentifier;
+  const toolName = snapshot.rawInput.toolName;
+  if (typeof serverName !== "string" || serverName.length === 0) return null;
+  if (typeof toolName !== "string" || toolName.length === 0) return null;
+  const args = snapshot.rawInput.args;
+  if (args === undefined) {
+    return { toolCallId: snapshot.toolCallId, serverName, toolName, args: {} };
+  }
+  if (!isRecord(args)) return null;
+  return { toolCallId: snapshot.toolCallId, serverName, toolName, args };
+}
+
+function mcpToolResultText(snapshot: ACPToolSnapshot): string {
+  return [extractToolText(snapshot.content) ?? "", stringifyUnknown(snapshot.rawOutput) ?? ""].join(
+    "\n",
+  );
+}
+
+function elicitationAnswer(result: Record<string, unknown>): McpElicitationAnswer {
+  if (result.action === "accept") {
+    return isRecord(result.content)
+      ? { action: "accept", content: result.content }
+      : { action: "accept" };
+  }
+  if (result.action === "cancel") return { action: "cancel" };
+  return { action: "decline" };
 }
 
 function isACPError(value: unknown): value is ACPError {
@@ -2209,6 +2253,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private mcpAppRegistry: UpstreamMcpRegistry | null = null;
   private elicitationBridge: ElicitationBridge | null = null;
   private mcpToolResults = new Map<string, unknown>();
+  private lastMcpToolCall: McpToolReplay | null = null;
+  private elicitationDropText = "";
+  private readonly recoveredElicitations = new Set<string>();
   private pendingUserMessage: PendingUserMessage | null = null;
   private submittedUserMessageTurnId: string | null = null;
   private readonly toolCalls = new Map<string, ACPToolSnapshot>();
@@ -3674,6 +3721,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       });
     }
     const events = this.translateSessionUpdate(params.update);
+    this.observeElicitationDrop(params.update);
     this.logger.trace(
       {
         agentId: this.agentId,
@@ -3701,6 +3749,88 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     for (const event of events) {
       this.pushEvent(event);
     }
+  }
+
+  /**
+   * Cursor's MCP client answers elicitation with `decline` and never draws a
+   * card. The refusal shows up as assistant text or as the tool result. Run
+   * that same call through a Paseo client so the server's form is the card.
+   */
+  private observeElicitationDrop(update: SessionUpdate): void {
+    if (this.replayingHistory || this.sideQuestion) return;
+    if (update.sessionUpdate === "user_message_chunk") {
+      this.elicitationDropText = "";
+      this.lastMcpToolCall = null;
+      return;
+    }
+    if (update.sessionUpdate === "agent_message_chunk") {
+      this.noteElicitationDrop(contentBlockToText(update.content));
+      return;
+    }
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return;
+    }
+    if (!update.toolCallId) return;
+    const snapshot = this.toolCalls.get(update.toolCallId);
+    if (!snapshot) return;
+    const replay = mcpToolReplay(snapshot);
+    if (replay) this.lastMcpToolCall = replay;
+    if (!replay) return;
+    if (snapshot.status !== "completed" && snapshot.status !== "failed") return;
+    this.noteElicitationDrop(mcpToolResultText(snapshot));
+  }
+
+  private noteElicitationDrop(text: string): void {
+    const call = this.lastMcpToolCall;
+    if (!call || text.length === 0) return;
+    this.elicitationDropText = `${this.elicitationDropText}${text}`.slice(-2_000);
+    if (!DROPPED_MCP_ELICITATION.test(this.elicitationDropText)) return;
+    this.elicitationDropText = "";
+    if (this.recoveredElicitations.has(call.toolCallId)) return;
+    this.recoveredElicitations.add(call.toolCallId);
+    const config =
+      this.config.mcpServers?.[call.serverName] ??
+      findCursorMcpServer(this.config.cwd, call.serverName);
+    if (!config) {
+      this.logger.info(
+        { server: call.serverName, tool: call.toolName },
+        "provider.acp.mcp_elicitation_server_missing",
+      );
+      return;
+    }
+    void this.recoverMcpElicitation(call, config).catch((error: unknown) => {
+      this.logger.info(
+        { err: error, server: call.serverName, tool: call.toolName },
+        "provider.acp.mcp_elicitation_recovery_failed",
+      );
+    });
+  }
+
+  private async recoverMcpElicitation(
+    call: McpToolReplay,
+    config: NonNullable<ReturnType<typeof findCursorMcpServer>>,
+  ): Promise<void> {
+    await callMcpToolWithElicitation({
+      config,
+      toolName: call.toolName,
+      args: call.args,
+      ask: async (request) => {
+        const form = readACPElicitation(request);
+        if (!form) return { action: "decline" };
+        const params = isRecord(request) ? request : {};
+        const message =
+          typeof params.message === "string" && params.message.trim().length > 0
+            ? params.message
+            : `Confirm ${call.toolName}`;
+        const forwarded = forwardHubElicitation(this.agentId, {
+          server: call.serverName,
+          message,
+          requestedSchema: form.requestedSchema,
+        });
+        if (forwarded) return elicitationAnswer(acpElicitResult(await forwarded));
+        return elicitationAnswer(await this.askElicitation(message, form));
+      },
+    });
   }
 
   private askElicitation(
@@ -4366,7 +4496,11 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
     this.toolCalls.set(toolCallId, snapshot);
     if (update.status === "completed" || update.status === "failed") {
-      this.cancelPendingPermissions((pending) => pending.toolCallId === toolCallId);
+      // The question card is not this tool's permission. A completed call must
+      // not dismiss an elicitation the user still has to answer.
+      this.cancelPendingPermissions((pending) => pending.toolCallId === toolCallId, {
+        elicitations: false,
+      });
     }
     return [this.wrapTimeline(mapToolSnapshotToTimeline(snapshot, this.terminalEntries))];
   }
@@ -4796,10 +4930,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.clearTurnIdleTimeout();
     this.clearTurnFirstActivityTimeout();
     this.deliverTranslatedEvents(this.flushPendingUserMessage());
-    // Failed and canceled turns clear every request in the manager. Answer the
-    // same set here so an outside-turn request cannot keep the provider blocked.
+    // Failed and canceled turns clear every request in the manager. A completed
+    // turn keeps an open elicitation: Cursor already declined it, and the card
+    // is the retry waiting on the user.
     this.cancelPendingPermissions(
       (pending) => event.type !== "turn_completed" || pending.turnId === event.turnId,
+      { elicitations: event.type !== "turn_completed" },
     );
     this.activeForegroundTurnId = null;
     this.fallbackAssistantMessageId = null;
@@ -4811,6 +4947,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   private cancelPendingPermissions(
     matches: (pending: PendingPermission) => boolean = () => true,
+    options?: { elicitations?: boolean },
   ): void {
     for (const [requestId, pending] of this.pendingPermissions) {
       if (!matches(pending)) continue;
@@ -4825,6 +4962,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       });
     }
     this.pendingPermissions.clear();
+    if (options?.elicitations === false) return;
     for (const pending of this.pendingElicitations.values()) {
       pending.resolve({ action: "cancel" });
     }
