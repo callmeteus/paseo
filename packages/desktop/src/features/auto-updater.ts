@@ -25,6 +25,7 @@ import {
   type RuntimeUpdateInfo,
 } from "./app-update-service.js";
 import { checkHomologAppUpdate, findLinuxDeb, installHomologAppUpdate } from "./homolog-updater.js";
+import { installLinuxDebWithPkexec } from "./linux-deb-install.js";
 import {
   bucketFromStagingUserId,
   rolloutManifestSchema,
@@ -394,22 +395,10 @@ export async function downloadAndInstallUpdate(
         });
       },
       findDeb: findLinuxDeb,
-      reinstall: async (debPath) => {
-        const elevate = existsSync("/usr/bin/pkexec") ? "pkexec" : "sudo";
-        await execFileAsync(
-          elevate,
-          [
-            "env",
-            "DEBIAN_FRONTEND=noninteractive",
-            "apt-get",
-            "install",
-            "--reinstall",
-            "-y",
-            debPath,
-          ],
-          { timeout: 300_000 },
-        );
-      },
+      reinstall: (debPath) =>
+        installLinuxDebWithPkexec(debPath, (command, args) =>
+          execFileAsync(command, [...args], { timeout: 300_000 }),
+        ),
     });
     if (result.installed) {
       if (onBeforeQuit) await onBeforeQuit();
