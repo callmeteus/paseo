@@ -758,8 +758,14 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
         {!isLoadingOperation &&
           historyStartPaginationState.status === "failed" &&
           hasOlderHistory && (
-            <Button variant="ghost" size="sm" onPress={retryHistoryStart}>
-              {t("paneFind.retry")}
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={retryHistoryStart}
+              accessibilityLabel={t("agentStream.historyLoadFailed")}
+              testID="older-history-retry"
+            >
+              {t("common.actions.retry")}
             </Button>
           )}
       </View>

@@ -19,6 +19,7 @@ import { flushSync } from "react-dom";
 import { withUnistyles } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Button } from "@/components/ui/button";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useTranslation } from "react-i18next";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
@@ -1507,9 +1508,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         {!isLoadingOperation &&
           historyStartPaginationState.status === "failed" &&
           hasOlderHistory && (
-            <button type="button" onClick={rearmHistoryStartFromUserIntent}>
-              {t("paneFind.retry")}
-            </button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={rearmHistoryStartFromUserIntent}
+              accessibilityLabel={t("agentStream.historyLoadFailed")}
+              testID="older-history-retry"
+            >
+              {t("common.actions.retry")}
+            </Button>
           )}
       </div>
     );
