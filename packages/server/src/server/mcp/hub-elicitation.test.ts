@@ -5,7 +5,6 @@ import {
   forwardHubElicitation,
   hubElicitationRouter,
   type HubElicitationAnswer,
-  type HubElicitationPrompt,
 } from "./hub-elicitation.js";
 
 function answerOf(answer: HubElicitationAnswer) {

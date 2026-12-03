@@ -1,3 +1,4 @@
+/* eslint-disable paseo/no-sync-io -- records the fixture cwd once, before the MCP event loop */
 import { writeFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
