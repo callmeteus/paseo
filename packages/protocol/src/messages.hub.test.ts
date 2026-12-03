@@ -410,4 +410,35 @@ describe("Hub session protocol", () => {
   ])("accepts trusted management response $type", (message) => {
     expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
   });
+
+  test("round-trips an MCP elicitation the daemon forwards to the Hub", () => {
+    const request = {
+      type: "hub.mcp.elicitation.request" as const,
+      payload: {
+        requestId: "elicit-1",
+        agentId: "agent-1",
+        server: "luckymaker-prod",
+        tool: "lm_prod_ssh_exec",
+        message: "Run `hostname` on prod-1?",
+        requestedSchema: { type: "object", properties: { grant_any: { type: "boolean" } } },
+        timeoutMs: 1_200_000,
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(request)).toEqual(request);
+
+    const response = {
+      type: "hub.mcp.elicitation.response" as const,
+      requestId: "elicit-1",
+      action: "accept" as const,
+      content: { grant_any: false },
+    };
+    expect(SessionInboundMessageSchema.parse(response)).toEqual(response);
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "hub.mcp.elicitation.response",
+        requestId: "elicit-2",
+        action: "decline",
+      }),
+    ).toEqual({ type: "hub.mcp.elicitation.response", requestId: "elicit-2", action: "decline" });
+  });
 });

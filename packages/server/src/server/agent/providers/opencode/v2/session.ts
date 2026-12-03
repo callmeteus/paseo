@@ -53,6 +53,7 @@ import {
   openCodeElicitationToken,
 } from "../../../../mcp/opencode-elicitation-router.js";
 import { wrapMcpServersWithCallback } from "../../../../mcp/elicitation-proxy.js";
+import { forwardHubElicitation } from "../../../../mcp/hub-elicitation.js";
 
 export class OpenCodeV2Session implements AgentSession {
   readonly provider = "opencode";
@@ -95,6 +96,8 @@ export class OpenCodeV2Session implements AgentSession {
     private readonly acquire?: () => Promise<V2Connection>,
     private readonly moved?: (connection: V2Connection) => void,
     private readonly historyOnly = false,
+    /** Daemon agent id, so a Hub execution can be told which agent asks. */
+    private readonly agentId?: string,
   ) {
     const openedWith = config.title?.trim() ?? "";
     this.baselineTitle = openedWith.length > 0 ? openedWith : null;
@@ -291,7 +294,17 @@ export class OpenCodeV2Session implements AgentSession {
       });
       openCodeElicitationRouter.registerCandidate(token, {
         sessionId: this.id,
-        ask: (message, form) => this.elicits.askCard(message, form),
+        ask: (message, form) => {
+          const forwarded = forwardHubElicitation(this.agentId, {
+            server: name,
+            message,
+            requestedSchema: form.requestedSchema,
+          });
+          if (!forwarded) return this.elicits.askCard(message, form);
+          // Nothing local to cancel: the Hub owns the prompt until the person
+          // answers or its deadline passes.
+          return { requestId: `hub-${token}`, answer: forwarded, cancel: () => undefined };
+        },
       });
       this.routedTokens.set(token, name);
       if (first) {

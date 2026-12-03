@@ -4,6 +4,7 @@ import {
   ElicitationQuestions,
   readHarnessMcpServers,
 } from "../../../mcp/elicitation-proxy.js";
+import { forwardHubElicitation } from "../../../mcp/hub-elicitation.js";
 import { setImmediate } from "node:timers/promises";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
@@ -4158,7 +4159,16 @@ class ClaudeAgentSession implements AgentSession {
     const proxied = await this.elicitationProxy.wrapServers(
       { ...harnessServers, ...this.config.mcpServers },
       this.agentId ?? this.usageSessionKey,
-      { ask: (_server, message, form) => this.elicits.ask(message, form) },
+      {
+        ask: (server, message, form) => {
+          const forwarded = forwardHubElicitation(this.agentId, {
+            server,
+            message,
+            requestedSchema: form.requestedSchema,
+          });
+          return forwarded ?? this.elicits.ask(message, form);
+        },
+      },
     );
     return this.normalizeMcpServers(proxied);
   }

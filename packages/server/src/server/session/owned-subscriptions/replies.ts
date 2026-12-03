@@ -35,6 +35,9 @@ const exceptions = {
   "agent.side_question.update": ["agent.side_question.request"],
   "daemon.update.progress": ["daemon.update.request"],
   "hub.local.install.progress": ["hub.local.install.request"],
+  // The daemon asks the Hub; the request id belongs to that direction, and the
+  // Hub answers with `hub.mcp.elicitation.response`.
+  "hub.mcp.elicitation.request": [],
   // Transcription belongs to the explicitly retained voice operation, not a request ID.
   transcription_result: [],
   // This legacy requestId is a producer marker; checkout updates require event demand.

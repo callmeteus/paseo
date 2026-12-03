@@ -178,6 +178,7 @@ import {
 import type { McpBridgeManager } from "../mcp/bridge.js";
 import { resolveCreateAgentTitles } from "./create-agent-title.js";
 import type { PaseoToolCatalogFactory } from "./tools/types.js";
+import { hubElicitationRouter } from "../mcp/hub-elicitation.js";
 import { isPaseoToolPolicyEnabled } from "./paseo-tool-policy.js";
 import {
   answersFromPermissionResponse,
@@ -8657,6 +8658,10 @@ export class AgentManager {
       };
     }
     const agent = this.agents.get(agentId);
+    // A Hub card names the tool whose call is blocked on the person. Providers
+    // do not put it in the elicitation, so keep the latest started call.
+    if (event.type === "timeline" && event.item.type === "tool_call")
+      hubElicitationRouter.noteToolCall(agentId, event.item.name);
     this.logger.trace(
       {
         agentId,

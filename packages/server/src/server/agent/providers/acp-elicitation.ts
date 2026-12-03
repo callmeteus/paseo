@@ -35,6 +35,8 @@ export interface ACPElicitationForm {
   questions: ACPCardQuestion[];
   fields: ElicitationField[];
   urlMode: string | null;
+  /** The schema the server sent, kept so a Hub card can inspect its fields. */
+  requestedSchema: unknown;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -187,6 +189,7 @@ export function readACPElicitation(params: unknown): ACPElicitationForm | null {
       ],
       fields: [],
       urlMode: typeof request.elicitationId === "string" ? request.elicitationId : null,
+      requestedSchema: null,
     };
   }
 
@@ -221,7 +224,7 @@ export function readACPElicitation(params: unknown): ACPElicitationForm | null {
       allowEmpty: true,
     });
   }
-  return { questions: visibleQuestions, fields, urlMode: null };
+  return { questions: visibleQuestions, fields, urlMode: null, requestedSchema: schema };
 }
 
 /** Map the card's string answers back to the schema values the agent expects. */

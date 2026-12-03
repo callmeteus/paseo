@@ -224,6 +224,7 @@ export class OpenCodeV2AgentClient implements AgentClient {
       acquire,
       moved,
       historyOnly,
+      launch?.agentId,
     );
     try {
       await session.initialize(

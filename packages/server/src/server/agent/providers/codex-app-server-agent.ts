@@ -1,4 +1,5 @@
 import { diffTimelineItem, planMarkdownToTodo } from "../plan-tasks.js";
+import { forwardHubElicitation } from "../../mcp/hub-elicitation.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../provider-options.js";
@@ -8016,6 +8017,17 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (parsed.mode === "url") {
       return Promise.resolve({ action: "decline", content: null, _meta: null });
     }
+    const forwarded = forwardHubElicitation(this.agentId, {
+      server: parsed.serverName,
+      message: parsed.message,
+      requestedSchema: parsed.requestedSchema ?? null,
+    });
+    if (forwarded)
+      return forwarded.then((answer) => ({
+        action: answer.action,
+        content: answer.action === "accept" ? answer.content : null,
+        _meta: null,
+      }));
     const requiredFields = toObjectRecord(parsed.requestedSchema)?.required;
     if (Array.isArray(requiredFields) && requiredFields.length > 0) {
       return Promise.resolve({ action: "decline", content: null, _meta: null });
