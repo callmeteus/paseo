@@ -4106,6 +4106,14 @@ export class Session {
   }
 
   private dispatchAgentLifecycleMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    if (msg.type === "hub.mcp.elicitation.response") {
+      this.handleHubElicitationResponse(msg);
+      return undefined;
+    }
+    return this.dispatchAgentLifecycleRequest(msg);
+  }
+
+  private dispatchAgentLifecycleRequest(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
       case "fetch_agents_request":
         return this.handleFetchAgents(msg);
@@ -4143,9 +4151,6 @@ export class Session {
         return this.handleCancelAgentRequest(msg.agentId, msg.requestId);
       case "agent_permission_response":
         return this.handleAgentPermissionResponse(msg.agentId, msg.requestId, msg.response);
-      case "hub.mcp.elicitation.response":
-        this.handleHubElicitationResponse(msg);
-        return undefined;
       case "clear_agent_attention":
         return this.handleClearAgentAttention(msg.agentId, msg.requestId);
       default:
@@ -7144,7 +7149,7 @@ export class Session {
     prompt: HubElicitationPrompt,
   ): Promise<HubElicitationAnswer> {
     const requestId = uuidv4();
-    return new Promise<HubElicitationAnswer>((resolve) => {
+    return new Promise<HubElicitationAnswer>((settle) => {
       const timer = setTimeout(() => {
         const pending = this.hubElicitations.get(requestId);
         if (!pending) return;
@@ -7155,7 +7160,7 @@ export class Session {
           "MCP elicitation expired before the Hub answered",
         );
       }, prompt.timeoutMs + 5_000);
-      this.hubElicitations.set(requestId, { agentId, resolve, timer });
+      this.hubElicitations.set(requestId, { agentId, resolve: settle, timer });
       this.emit({
         type: "hub.mcp.elicitation.request",
         payload: {
@@ -7173,7 +7178,7 @@ export class Session {
 
   /** Declines every prompt this agent left waiting, so its MCP call ends. */
   private declineHubElicitations(agentId: string, reason: string): void {
-    for (const [requestId, pending] of [...this.hubElicitations]) {
+    for (const [requestId, pending] of this.hubElicitations) {
       if (pending.agentId !== agentId) continue;
       this.hubElicitations.delete(requestId);
       clearTimeout(pending.timer);
