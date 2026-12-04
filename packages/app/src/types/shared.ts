@@ -8,6 +8,8 @@ export interface PendingPermission {
   key: string;
   agentId: string;
   request: AgentPermissionRequest;
+  /** The MCP call that opened this card has already ended. */
+  expired?: boolean;
 }
 
 // Agent info interface is provided by SessionContext's Agent type

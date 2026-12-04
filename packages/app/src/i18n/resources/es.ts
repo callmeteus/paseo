@@ -595,6 +595,7 @@ export const es: TranslationResources = {
     },
     question: {
       responseFailed: "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
+      expired: "Expiró. Esta confirmación ya no espera una respuesta.",
       submit: "Entregar",
       next: "Siguiente",
       answerPlaceholder: "Escribe tu respuesta...",

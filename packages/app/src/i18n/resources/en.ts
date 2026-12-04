@@ -587,6 +587,7 @@ export const en = {
     },
     question: {
       responseFailed: "Could not send your response. Try again.",
+      expired: "Expired. This confirmation is no longer waiting for an answer.",
       submit: "Submit",
       next: "Next",
       answerPlaceholder: "Type your answer...",

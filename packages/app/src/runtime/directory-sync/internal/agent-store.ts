@@ -4,6 +4,7 @@ import { useSessionStore, type Agent } from "@/stores/session-store";
 import { acceptAgentDirectoryUpdate } from "@/utils/agent-directory-update-policy";
 import { preserveChosenWorkflowMode } from "@/utils/workflow-mode-selection";
 import { buildAgentDirectoryState, type AgentDirectoryDelta } from "@/utils/agent-directory-sync";
+import type { PendingPermission } from "@/types/shared";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/utils/project-placement";
 import { settleInterruptedStreamItems } from "@/types/stream";
@@ -13,6 +14,17 @@ import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { getInitDeferred, getInitKey, rejectInitDeferred } from "@/utils/agent-initialization";
 import { reduceTurnLiveness, type TurnLivenessTransition } from "@/timeline/turn-liveness";
+
+function withExpiredPermissions(
+  next: Map<string, PendingPermission>,
+  previous: Map<string, PendingPermission> | undefined,
+): Map<string, PendingPermission> {
+  if (!previous) return next;
+  for (const [key, entry] of previous) {
+    if (entry.expired && !next.has(key)) next.set(key, entry);
+  }
+  return next;
+}
 
 function withoutAgent(agentId: string) {
   return <T>(current: Map<string, T>): Map<string, T> => {
@@ -192,17 +204,31 @@ export class AgentStoreProjection {
     store.setAgentLastActivityBatch(
       new Map(Array.from(agents.values(), (agent) => [agent.id, agent.lastActivityAt])),
     );
-    store.setPendingPermissions(this.serverId, new Map(pendingPermissions));
+    store.setPendingPermissions(
+      this.serverId,
+      withExpiredPermissions(
+        new Map(pendingPermissions),
+        store.sessions[this.serverId]?.pendingPermissions,
+      ),
+    );
     store.setHasHydratedAgents(this.serverId, true);
     return agents;
   }
 
   replacePendingPermissions(agent: Agent): void {
     const pending = new Map(useSessionStore.getState().sessions[this.serverId]?.pendingPermissions);
-    for (const [key, entry] of pending) if (entry.agentId === agent.id) pending.delete(key);
+    const expired: Array<[string, PendingPermission]> = [];
+    for (const [key, entry] of pending) {
+      if (entry.agentId !== agent.id) continue;
+      if (entry.expired) expired.push([key, entry]);
+      pending.delete(key);
+    }
     for (const request of agent.pendingPermissions) {
       const key = derivePendingPermissionKey(agent.id, request);
       pending.set(key, { key, agentId: agent.id, request });
+    }
+    for (const [key, entry] of expired) {
+      if (!pending.has(key)) pending.set(key, entry);
     }
     useSessionStore.getState().setPendingPermissions(this.serverId, pending);
   }

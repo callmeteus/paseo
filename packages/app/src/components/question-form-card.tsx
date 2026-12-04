@@ -23,6 +23,7 @@ import { MarkdownRenderer } from "@/components/markdown/renderer";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
+  initialQuestionSelections,
   isQuestionAnswered,
   parseQuestionFormQuestions,
   questionShowsTextInput,
@@ -32,11 +33,43 @@ import {
   type QuestionOption,
 } from "./question-form-card-core";
 
+function formIsLocked(isResponding: boolean, expired: boolean): boolean {
+  return isResponding || expired;
+}
+
+function QuestionFormNotices({
+  expired,
+  expiredText,
+  responseError,
+}: {
+  expired: boolean;
+  expiredText: string;
+  responseError: string | null;
+}) {
+  return (
+    <>
+      {expired ? (
+        <Alert
+          variant="warning"
+          description={expiredText}
+          size="sm"
+          testID="question-form-expired"
+        />
+      ) : null}
+      {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+    </>
+  );
+}
+
 interface QuestionFormCardProps {
   permission: PendingPermission;
   onRespond: (response: AgentPermissionResponse) => void;
   isResponding: boolean;
   responseError: string | null;
+  /** The MCP call that opened this card is no longer waiting. */
+  expired?: boolean;
+  /** Drops an expired card locally. It must not call the daemon again. */
+  onDismissExpired?: () => void;
 }
 
 const IS_WEB = isWeb;
@@ -652,6 +685,8 @@ export function QuestionFormCard({
   onRespond,
   isResponding,
   responseError,
+  expired = false,
+  onDismissExpired,
 }: QuestionFormCardProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
@@ -660,18 +695,9 @@ export function QuestionFormCard({
     [permission.request.input],
   );
 
-  const [selections, setSelections] = useState<Record<number, Set<number>>>(() => {
-    // An MCP elicitation checkbox arrives with a default; render the state the
-    // server already considers true, so submitting without touching it is not a
-    // silent "false".
-    const initial: Record<number, Set<number>> = {};
-    questions?.forEach((question, qIndex) => {
-      if (question.type === "boolean" && question.defaultChecked) {
-        initial[qIndex] = new Set([0]);
-      }
-    });
-    return initial;
-  });
+  const [selections, setSelections] = useState<Record<number, Set<number>>>(() =>
+    initialQuestionSelections(questions),
+  );
   const [otherTexts, setOtherTexts] = useState<Record<number, string>>({});
   const otherInputRef = useRef<EditingTextInputHandle | null>(null);
   const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | null>(null);
@@ -743,8 +769,10 @@ export function QuestionFormCard({
   const isLastQuestion =
     isForm || (questions ? resolvedActiveQuestionIndex === questions.length - 1 : true);
 
+  const controlsLocked = formIsLocked(isResponding, expired);
+
   const handleSubmit = useCallback(() => {
-    if (!questions || !allAnswered || isResponding) return;
+    if (!questions || !allAnswered || controlsLocked) return;
     setRespondingAction("submit");
     onRespond({
       behavior: "allow",
@@ -756,7 +784,7 @@ export function QuestionFormCard({
   }, [
     questions,
     allAnswered,
-    isResponding,
+    controlsLocked,
     selections,
     otherTexts,
     onRespond,
@@ -764,6 +792,10 @@ export function QuestionFormCard({
   ]);
 
   const handleDeny = useCallback(() => {
+    if (expired) {
+      onDismissExpired?.();
+      return;
+    }
     if (!questions || isResponding) return;
     setRespondingAction("dismiss");
     if (shouldSubmitEmptyOnDismiss(questions)) {
@@ -780,7 +812,16 @@ export function QuestionFormCard({
       behavior: "deny",
       message: "Dismissed by user",
     });
-  }, [questions, isResponding, onRespond, otherTexts, permission.request.input, selections]);
+  }, [
+    expired,
+    questions,
+    isResponding,
+    onDismissExpired,
+    onRespond,
+    otherTexts,
+    permission.request.input,
+    selections,
+  ]);
 
   const handleSelectQuestion = useCallback((index: number) => {
     setActiveQuestionIndex(index);
@@ -794,15 +835,16 @@ export function QuestionFormCard({
 
   const handlePrimaryAction = useCallback(() => {
     if (!isLastQuestion) {
-      if (!activeQuestionAnswered || isResponding) return;
+      if (!activeQuestionAnswered || controlsLocked) return;
       setActiveQuestionIndex((index) => Math.min(index + 1, (questions?.length ?? 1) - 1));
       return;
     }
     handleSubmit();
-  }, [activeQuestionAnswered, handleSubmit, isLastQuestion, isResponding, questions?.length]);
+  }, [activeQuestionAnswered, controlsLocked, handleSubmit, isLastQuestion, questions?.length]);
 
   const pendingAction = isResponding ? respondingAction : null;
-  const primaryDisabled = isResponding || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
+  const primaryDisabled =
+    controlsLocked || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
   const primaryActionLabel = isLastQuestion
     ? t("message.question.submit")
     : t("message.question.next");
@@ -861,7 +903,7 @@ export function QuestionFormCard({
               qIndex={qIndex}
               selected={selections[qIndex] ?? new Set<number>()}
               otherText={otherTexts[qIndex] ?? ""}
-              isResponding={isResponding}
+              isResponding={controlsLocked}
               inputRef={otherInputRef}
               groupProps={NO_GROUP_PROPS}
               answerPlaceholder={t("message.question.answerPlaceholder")}
@@ -877,7 +919,7 @@ export function QuestionFormCard({
             qIndex={resolvedActiveQuestionIndex}
             selected={selected}
             otherText={otherText}
-            isResponding={isResponding}
+            isResponding={controlsLocked}
             inputRef={otherInputRef}
             groupProps={optionsGroupAccessibility}
             answerPlaceholder={t("message.question.answerPlaceholder")}
@@ -889,7 +931,11 @@ export function QuestionFormCard({
         )}
       </View>
 
-      {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+      <QuestionFormNotices
+        expired={expired}
+        expiredText={t("message.question.expired")}
+        responseError={responseError}
+      />
 
       <QuestionFormActions
         isResponding={isResponding}

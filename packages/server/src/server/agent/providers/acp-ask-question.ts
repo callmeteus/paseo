@@ -69,6 +69,7 @@ function readCursorQuestion(value: unknown): {
       key: id,
       header: id,
       type: allowMultiple ? "array" : "string",
+      required: true,
       ...(options.length > 0 ? { values } : {}),
     },
   };

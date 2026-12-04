@@ -594,6 +594,7 @@ export const ru: TranslationResources = {
     },
     question: {
       responseFailed: "Не удалось отправить ответ. Попробуйте ещё раз.",
+      expired: "Истекло. Это подтверждение больше не ждёт ответа.",
       submit: "Отправить",
       next: "Далее",
       answerPlaceholder: "Введите ответ...",
