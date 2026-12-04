@@ -584,6 +584,7 @@ export const zhCN: TranslationResources = {
     },
     question: {
       responseFailed: "未能发送你的回复，请重试。",
+      expired: "已过期。此确认不再等待回答。",
       submit: "提交",
       next: "下一步",
       answerPlaceholder: "输入你的回答...",

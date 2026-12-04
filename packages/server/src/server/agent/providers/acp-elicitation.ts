@@ -18,8 +18,14 @@ export interface ACPCardQuestion {
   type?: "text" | "boolean" | "link" | "fact";
   url?: string;
   placeholder?: string;
+  /** Set only when the schema boolean default is exactly true. */
   defaultChecked?: boolean;
+  /** Index of the option that matches a string schema default. */
+  defaultOptionIndex?: number;
 }
+
+/** The MCP call that opened the card is no longer waiting for an answer. */
+export const MCP_ELICITATION_EXPIRED = "MCP elicitation expired";
 
 type SchemaType = "string" | "number" | "integer" | "boolean" | "array";
 
@@ -27,8 +33,11 @@ interface ElicitationField {
   key: string;
   header: string;
   type: SchemaType;
+  required: boolean;
   /** Enum label -> schema value, for fields the card shows as options. */
   values?: Record<string, string>;
+  /** Used when the card leaves the field unanswered. */
+  defaultValue?: string | number | boolean;
 }
 
 export interface ACPElicitationForm {
@@ -100,7 +109,7 @@ function fieldFromProperty(
         allowEmpty: true,
         ...(property.default === true ? { defaultChecked: true } : {}),
       },
-      field: { key, header, type },
+      field: { key, header, type, required, defaultValue: property.default === true },
     };
   }
 
@@ -117,6 +126,7 @@ function fieldFromProperty(
         key,
         header,
         type,
+        required,
         ...(options.length > 0
           ? { values: Object.fromEntries(options.map((option) => [option.label, option.value])) }
           : {}),
@@ -137,9 +147,23 @@ function fieldFromProperty(
         type: "fact",
         allowEmpty: true,
       },
-      field: { key, header, type },
+      field: {
+        key,
+        header,
+        type,
+        required,
+        defaultValue: property.default,
+      },
     };
   }
+  const defaultValue =
+    typeof property.default === "string" || typeof property.default === "number"
+      ? property.default
+      : undefined;
+  const defaultOptionIndex =
+    typeof defaultValue === "string"
+      ? options.findIndex((option) => option.value === defaultValue)
+      : -1;
   return {
     question: {
       ...base,
@@ -154,14 +178,17 @@ function fieldFromProperty(
       multiSelect: false,
       type: "text",
       ...(typeof property.placeholder === "string" ? { placeholder: property.placeholder } : {}),
+      ...(defaultOptionIndex >= 0 ? { defaultOptionIndex } : {}),
     },
     field: {
       key,
       header,
       type,
+      required,
       ...(options.length > 0
         ? { values: Object.fromEntries(options.map((option) => [option.label, option.value])) }
         : {}),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
     },
   };
 }
@@ -237,23 +264,44 @@ export function acpElicitationContent(
   for (const field of form.fields) {
     const answer = raw?.[field.header];
     if (field.type === "boolean") {
-      content[field.key] = answer === "true" || answer === true;
+      // An unchecked box is omitted by the card. That is false, including when
+      // the schema default is false or absent. Only an explicit true checks it.
+      if (answer === "true" || answer === true) content[field.key] = true;
+      else if (answer === "false" || answer === false) content[field.key] = false;
+      else content[field.key] = field.defaultValue === true;
       continue;
     }
-    if (typeof answer !== "string" || answer.length === 0) continue;
-    if (field.type === "number" || field.type === "integer") {
-      const number = Number(answer);
-      if (Number.isFinite(number)) content[field.key] = number;
+    if (typeof answer === "string" && answer.length > 0) {
+      if (field.type === "number" || field.type === "integer") {
+        const number = Number(answer);
+        if (Number.isFinite(number)) content[field.key] = number;
+        continue;
+      }
+      const values = field.values;
+      if (!values) {
+        content[field.key] = answer;
+        continue;
+      }
+      const labels = field.type === "array" ? answer.split(", ") : [answer];
+      const mapped = labels.map((label) => values[label] ?? label);
+      content[field.key] = field.type === "array" ? mapped : (mapped[0] ?? answer);
       continue;
     }
-    const values = field.values;
-    if (!values) {
-      content[field.key] = answer;
-      continue;
+    if (typeof field.defaultValue === "string" || typeof field.defaultValue === "number") {
+      content[field.key] = field.defaultValue;
     }
-    const labels = field.type === "array" ? answer.split(", ") : [answer];
-    const mapped = labels.map((label) => values[label] ?? label);
-    content[field.key] = field.type === "array" ? mapped : (mapped[0] ?? answer);
   }
   return content;
+}
+
+/** Names the required fields an accept would omit. Null when the content is complete. */
+export function missingRequiredElicitation(
+  form: ACPElicitationForm,
+  content: Record<string, string | number | boolean | string[]>,
+): string | null {
+  const missing = form.fields
+    .filter((field) => field.required && !Object.hasOwn(content, field.key))
+    .map((field) => field.header);
+  if (missing.length === 0) return null;
+  return `Missing required answer: ${missing.join(", ")}`;
 }

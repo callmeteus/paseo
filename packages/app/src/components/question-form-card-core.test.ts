@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   areQuestionsAnswered,
   buildQuestionFormAnswers,
+  initialQuestionSelections,
   normalizeQuestionFormInput,
   parseQuestionFormQuestions,
   questionShowsTextInput,
@@ -250,6 +251,36 @@ describe("question form card core", () => {
     expect(buildQuestionFormAnswers(questions, { 1: new Set([0]) }, {})).toEqual({
       Duration: "4 hours",
     });
+  });
+
+  test("leaves a checkbox unchecked when the schema default is missing or false", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          question: "Grant?",
+          header: "grant_tool",
+          multiSelect: false,
+          allowOther: false,
+          allowEmpty: true,
+          type: "boolean",
+        },
+        {
+          question: "Any?",
+          header: "grant_any",
+          multiSelect: false,
+          allowOther: false,
+          allowEmpty: true,
+          type: "boolean",
+          defaultChecked: false,
+        },
+      ],
+    });
+
+    expect(questions?.[0]?.defaultChecked).toBeUndefined();
+    expect(questions?.[1]?.defaultChecked).toBe(false);
+    const selected = initialQuestionSelections(questions);
+    expect(selected[0]).toBeUndefined();
+    expect(selected[1]).toBeUndefined();
   });
 
   test("keeps a checkbox default so the card starts in the server's state", () => {

@@ -20,8 +20,13 @@ export interface QuestionFormQuestion {
    */
   type: "text" | "boolean" | "link" | "fact";
   url?: string;
-  /** A checkbox the server already considers checked. */
+  /**
+   * A checkbox starts checked only when this is true. False and a missing
+   * default both start unchecked.
+   */
   defaultChecked?: boolean;
+  /** Option index that matches a schema default, so a required choice is preselected. */
+  defaultOptionIndex?: number;
 }
 
 export type QuestionSelections = Record<number, ReadonlySet<number>>;
@@ -133,10 +138,36 @@ function parseQuestion(item: unknown): QuestionFormQuestion | null {
     const url = readOptionalString(q, "url");
     return url ? { ...question, url } : question;
   }
-  if (type === "boolean" && q.defaultChecked === true) {
-    return { ...question, defaultChecked: true };
+  if (type === "boolean" && (q.defaultChecked === true || q.defaultChecked === false)) {
+    question.defaultChecked = q.defaultChecked;
+  }
+  if (
+    typeof q.defaultOptionIndex === "number" &&
+    Number.isInteger(q.defaultOptionIndex) &&
+    q.defaultOptionIndex >= 0 &&
+    q.defaultOptionIndex < options.length
+  ) {
+    question.defaultOptionIndex = q.defaultOptionIndex;
   }
   return question;
+}
+
+/** Checkbox only when `default: true`; a choice starts on its schema default. */
+export function initialQuestionSelections(
+  questions: QuestionFormQuestion[] | null,
+): Record<number, Set<number>> {
+  const initial: Record<number, Set<number>> = {};
+  questions?.forEach((question, qIndex) => {
+    if (question.type === "boolean") {
+      if (question.defaultChecked === true) initial[qIndex] = new Set([0]);
+      return;
+    }
+    const index = question.defaultOptionIndex;
+    if (typeof index === "number" && index >= 0 && index < question.options.length) {
+      initial[qIndex] = new Set([index]);
+    }
+  });
+  return initial;
 }
 
 export function questionShowsTextInput(question: QuestionFormQuestion): boolean {

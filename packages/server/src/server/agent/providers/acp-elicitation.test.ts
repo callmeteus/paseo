@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { acpElicitationContent, readACPElicitation } from "./acp-elicitation";
+import {
+  acpElicitationContent,
+  missingRequiredElicitation,
+  readACPElicitation,
+} from "./acp-elicitation";
 
 const GRANT_REQUEST = {
   mode: "form",
@@ -115,6 +119,40 @@ describe("readACPElicitation", () => {
         options: [],
       }),
     ]);
+    expect(form?.questions[0]).toMatchObject({ defaultOptionIndex: 0 });
+    expect(form?.questions[1]?.defaultChecked).toBeUndefined();
+    expect(form?.questions[2]?.defaultChecked).toBeUndefined();
+    expect(acpElicitationContent(form!, {})).toEqual({
+      duration: "8h",
+      grant_tool: false,
+      grant_any: false,
+    });
+  });
+
+  it("checks a boolean only when the schema default is true", () => {
+    const form = readACPElicitation({
+      mode: "form",
+      sessionId: "session-1",
+      message: "Confirm the grant",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          grant_tool: { type: "boolean", title: "Grant", default: true },
+          grant_any: { type: "boolean", title: "Any", default: false },
+          plain: { type: "boolean", title: "Plain" },
+        },
+      },
+    });
+    expect(form?.questions.map((question) => question.defaultChecked)).toEqual([
+      true,
+      undefined,
+      undefined,
+    ]);
+    expect(acpElicitationContent(form!, {})).toEqual({
+      grant_tool: true,
+      grant_any: false,
+      plain: false,
+    });
   });
 
   it("shows detail defaults as text, not as inputs", () => {
@@ -160,5 +198,8 @@ describe("acpElicitationContent", () => {
   it("keeps an unchecked box as false and ignores untouched optional fields", () => {
     const form = readACPElicitation(GRANT_REQUEST);
     expect(acpElicitationContent(form!, {})).toEqual({ confirm: false });
+    expect(missingRequiredElicitation(form!, acpElicitationContent(form!, {}))).toBe(
+      "Missing required answer: Duration",
+    );
   });
 });

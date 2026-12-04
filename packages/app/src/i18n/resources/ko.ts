@@ -590,6 +590,7 @@ export const ko: TranslationResources = {
     },
     question: {
       responseFailed: "응답을 보내지 못했습니다. 다시 시도해 주세요.",
+      expired: "만료되었습니다. 이 확인은 더 이상 답변을 기다리지 않습니다.",
       submit: "제출",
       next: "다음",
       answerPlaceholder: "답변을 입력하세요...",

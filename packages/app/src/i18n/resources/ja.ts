@@ -595,6 +595,7 @@ export const ja: TranslationResources = {
     },
     question: {
       responseFailed: "回答を送信できませんでした。もう一度お試しください。",
+      expired: "期限切れです。この確認はもう回答を待っていません。",
       submit: "送信",
       next: "次へ",
       answerPlaceholder: "回答を入力...",

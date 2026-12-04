@@ -51,6 +51,7 @@ import {
   createInitDeferred,
   rejectInitDeferred,
 } from "@/utils/agent-initialization";
+import { isElicitationExpiredMessage } from "@/components/elicitation-expired";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -690,19 +691,31 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
     const unsubPermissionResolved = onFeed("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
-      const { requestId, agentId } = message.payload;
+      const { requestId, agentId, resolution } = message.payload;
+      const resolutionMessage =
+        "message" in resolution && typeof resolution.message === "string" ? resolution.message : "";
+      const expired = isElicitationExpiredMessage(resolutionMessage);
 
       setPendingPermissions(serverId, (prev) => {
         const next = new Map(prev);
-        const derivedKey = `${agentId}:${requestId}`;
-        if (!next.delete(derivedKey)) {
-          for (const [key, pending] of next.entries()) {
+        let key = `${agentId}:${requestId}`;
+        if (!next.has(key)) {
+          key = "";
+          for (const [candidate, pending] of next.entries()) {
             if (pending.agentId === agentId && pending.request.id === requestId) {
-              next.delete(key);
+              key = candidate;
               break;
             }
           }
         }
+        if (!key || !next.has(key)) return prev;
+        if (expired) {
+          const pending = next.get(key);
+          if (!pending) return prev;
+          next.set(key, { ...pending, expired: true });
+          return next;
+        }
+        next.delete(key);
         return next;
       });
     });

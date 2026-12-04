@@ -80,6 +80,8 @@ import {
 } from "@agentclientprotocol/sdk";
 import {
   acpElicitationContent,
+  MCP_ELICITATION_EXPIRED,
+  missingRequiredElicitation,
   readACPElicitation,
   type ACPElicitationForm,
 } from "./acp-elicitation.js";
@@ -2249,6 +2251,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private readonly pendingElicitations = new Map<string, PendingElicitation>();
+  private readonly withdrawnElicitations = new Set<string>();
   private readonly mcpAppHtmlByTool = new Map<string, string>();
   private mcpAppRegistry: UpstreamMcpRegistry | null = null;
   private elicitationBridge: ElicitationBridge | null = null;
@@ -3392,15 +3395,19 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   async respondToPermission(requestId: string, response: AgentPermissionResponse): Promise<void> {
     const elicitation = this.pendingElicitations.get(requestId);
     if (elicitation) {
-      this.pendingElicitations.delete(requestId);
-      elicitation.resolve(
+      const accepted =
         response.behavior === "allow"
           ? {
-              action: "accept",
+              action: "accept" as const,
               content: acpElicitationContent(elicitation.form, response.updatedInput?.answers),
             }
-          : { action: "decline" },
-      );
+          : null;
+      if (accepted) {
+        const missing = missingRequiredElicitation(elicitation.form, accepted.content);
+        if (missing) throw new Error(missing);
+      }
+      this.pendingElicitations.delete(requestId);
+      elicitation.resolve(accepted ?? { action: "decline" });
       this.touchTurnIdleTimeout();
       this.pushEvent({
         type: "permission_resolved",
@@ -3410,6 +3417,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         turnId: elicitation.turnId ?? undefined,
       });
       return;
+    }
+
+    if (this.withdrawnElicitations.has(requestId) || requestId.startsWith("elicit-")) {
+      throw new Error(MCP_ELICITATION_EXPIRED);
     }
 
     const pending = this.pendingPermissions.get(requestId);
@@ -4963,10 +4974,18 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
     this.pendingPermissions.clear();
     if (options?.elicitations === false) return;
-    for (const pending of this.pendingElicitations.values()) {
+    for (const [requestId, pending] of this.pendingElicitations) {
+      this.pendingElicitations.delete(requestId);
+      this.withdrawnElicitations.add(requestId);
       pending.resolve({ action: "cancel" });
+      this.pushEvent({
+        type: "permission_resolved",
+        provider: this.provider,
+        requestId,
+        resolution: { behavior: "deny", message: MCP_ELICITATION_EXPIRED },
+        turnId: pending.turnId ?? undefined,
+      });
     }
-    this.pendingElicitations.clear();
   }
 
   private emitBootstrapThreadEvent(): void {

@@ -193,6 +193,199 @@ test("session/elicitation reaches the app as a question card and maps the answer
   }
 });
 
+const PRODUCTION_GRANT_SCHEMA = {
+  type: "object",
+  properties: {
+    duration: {
+      type: "string",
+      title: "Tempo",
+      oneOf: [
+        { const: "8h", title: "8 horas" },
+        { const: "24h", title: "24 horas" },
+      ],
+      default: "8h",
+    },
+    grant_tool: {
+      type: "boolean",
+      title: "Grant do SSH de produção por 8 horas",
+      description: "As próximas ações do SSH de produção não pedem confirmação por 8 horas",
+      default: false,
+    },
+    grant_any: {
+      type: "boolean",
+      title: "Auto-accept de qualquer comando por 8 horas",
+      description: "Infisical, E7 e o SSH de produção não pedem confirmação por 8 horas",
+      default: false,
+    },
+  },
+  required: ["duration"],
+};
+
+async function mcpElicitResult(answer: Record<string, unknown>, schema: unknown): Promise<unknown> {
+  const require = createRequire(import.meta.url);
+  const { Client } = require("@modelcontextprotocol/sdk/client/index.js") as {
+    Client: new (
+      info: { name: string; version: string },
+      options: { capabilities: { elicitation: { form: Record<string, never> } } },
+    ) => {
+      setRequestHandler: (schema: unknown, handler: () => Promise<Record<string, unknown>>) => void;
+      connect: (transport: unknown) => Promise<void>;
+      callTool: (request: { name: string; arguments: Record<string, never> }) => Promise<unknown>;
+      close: () => Promise<void>;
+    };
+  };
+  const { Server } = require("@modelcontextprotocol/sdk/server/index.js") as {
+    Server: new (
+      info: { name: string; version: string },
+      options: { capabilities: { tools: Record<string, never> } },
+    ) => {
+      setRequestHandler: (schema: unknown, handler: () => Promise<unknown>) => void;
+      elicitInput: (params: { message: string; requestedSchema: unknown }) => Promise<unknown>;
+      connect: (transport: unknown) => Promise<void>;
+      close: () => Promise<void>;
+    };
+  };
+  const { InMemoryTransport } = require("@modelcontextprotocol/sdk/inMemory.js") as {
+    InMemoryTransport: { createLinkedPair: () => [unknown, unknown] };
+  };
+  const schemas = require("@modelcontextprotocol/sdk/types.js") as {
+    ListToolsRequestSchema: unknown;
+    CallToolRequestSchema: unknown;
+    ElicitRequestSchema: unknown;
+  };
+  const server = new Server({ name: "demo", version: "0.0.0" }, { capabilities: { tools: {} } });
+  let seen: unknown;
+  server.setRequestHandler(schemas.ListToolsRequestSchema, async () => ({
+    tools: [{ name: "confirm", inputSchema: { type: "object", properties: {} } }],
+  }));
+  server.setRequestHandler(schemas.CallToolRequestSchema, async () => {
+    const elicited = await server.elicitInput({
+      message: "Executar comando SSH em produção?",
+      requestedSchema: schema,
+    });
+    seen = elicited;
+    return { content: [{ type: "text", text: "ok" }] };
+  });
+  const client = new Client(
+    { name: "paseo-test", version: "0.0.0" },
+    { capabilities: { elicitation: { form: {} } } },
+  );
+  client.setRequestHandler(schemas.ElicitRequestSchema, async () => answer);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+  try {
+    await client.callTool({ name: "confirm", arguments: {} });
+    return seen;
+  } finally {
+    await Promise.allSettled([client.close(), server.close()]);
+  }
+}
+
+test("an untouched grant form reaches the MCP with the duration default and unchecked boxes", async () => {
+  const session = createSession({ provider: "cursor" });
+  const events: AgentStreamEvent[] = [];
+  const unsubscribe = session.subscribe((event) => events.push(event));
+  try {
+    const pending = session.extMethod("session/elicitation", {
+      mode: "form",
+      sessionId: "session-1",
+      message: "Executar comando SSH em produção?",
+      requestedSchema: PRODUCTION_GRANT_SCHEMA,
+    });
+    const asked = events.find((event) => event.type === "permission_requested");
+    if (!asked || asked.type !== "permission_requested") throw new Error("No elicitation card");
+    expect(asked.request.input).toMatchObject({
+      questions: [
+        { header: "Tempo", defaultOptionIndex: 0 },
+        { header: "Grant do SSH de produção por 8 horas" },
+        { header: "Auto-accept de qualquer comando por 8 horas" },
+      ],
+    });
+    const questions = (asked.request.input as { questions?: Array<{ defaultChecked?: boolean }> })
+      .questions;
+    expect(questions?.[1]?.defaultChecked).toBeUndefined();
+    expect(questions?.[2]?.defaultChecked).toBeUndefined();
+
+    await session.respondToPermission(asked.request.id, {
+      behavior: "allow",
+      updatedInput: { answers: { Tempo: "8 horas" } },
+    });
+    const answer = await pending;
+    expect(answer).toEqual({
+      action: "accept",
+      content: { duration: "8h", grant_tool: false, grant_any: false },
+    });
+    await expect(mcpElicitResult(answer, PRODUCTION_GRANT_SCHEMA)).resolves.toEqual(answer);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("declining the grant form reaches the MCP as a decline", async () => {
+  const session = createSession({ provider: "cursor" });
+  const events: AgentStreamEvent[] = [];
+  const unsubscribe = session.subscribe((event) => events.push(event));
+  try {
+    const pending = session.extMethod("session/elicitation", {
+      mode: "form",
+      sessionId: "session-1",
+      message: "Executar comando SSH em produção?",
+      requestedSchema: PRODUCTION_GRANT_SCHEMA,
+    });
+    const asked = events.find((event) => event.type === "permission_requested");
+    if (!asked || asked.type !== "permission_requested") throw new Error("No elicitation card");
+    await session.respondToPermission(asked.request.id, { behavior: "deny" });
+    const answer = await pending;
+    expect(answer).toEqual({ action: "decline" });
+    await expect(mcpElicitResult(answer, PRODUCTION_GRANT_SCHEMA)).resolves.toEqual(answer);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("a failed turn expires the elicitation and a later answer says so", async () => {
+  const session = createSession({ provider: "cursor" });
+  const events: AgentStreamEvent[] = [];
+  const unsubscribe = session.subscribe((event) => events.push(event));
+  try {
+    const pending = session.extMethod("session/elicitation", {
+      mode: "form",
+      sessionId: "session-1",
+      message: "Executar comando SSH em produção?",
+      requestedSchema: PRODUCTION_GRANT_SCHEMA,
+    });
+    const asked = events.find((event) => event.type === "permission_requested");
+    if (!asked || asked.type !== "permission_requested") throw new Error("No elicitation card");
+    asInternals<{
+      finishTurn(event: {
+        type: "turn_failed";
+        provider: "cursor";
+        error: string;
+        turnId: string;
+      }): void;
+    }>(session).finishTurn({
+      type: "turn_failed",
+      provider: "cursor",
+      error: "The turn ended",
+      turnId: "turn-1",
+    });
+    await expect(pending).resolves.toEqual({ action: "cancel" });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "permission_resolved",
+        requestId: asked.request.id,
+        resolution: { behavior: "deny", message: "MCP elicitation expired" },
+      }),
+    );
+    expect(session.getPendingPermissions()).toEqual([]);
+    await expect(
+      session.respondToPermission(asked.request.id, { behavior: "allow" }),
+    ).rejects.toThrow("MCP elicitation expired");
+  } finally {
+    unsubscribe();
+  }
+});
+
 interface ACPSessionInternals {
   sessionId: string | null;
   connection: {

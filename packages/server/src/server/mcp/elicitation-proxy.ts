@@ -23,6 +23,8 @@ import type {
 } from "../agent/agent-sdk-types.js";
 import {
   acpElicitationContent,
+  MCP_ELICITATION_EXPIRED,
+  missingRequiredElicitation,
   readACPElicitation,
   type ACPElicitationForm,
 } from "../agent/providers/acp-elicitation.js";
@@ -115,7 +117,7 @@ export class ElicitationQuestions {
       type: "permission_resolved",
       provider: this.provider,
       requestId,
-      resolution: { behavior: "deny", message: `The MCP elicitation was ${reason}.` },
+      resolution: { behavior: "deny", message: MCP_ELICITATION_EXPIRED },
       ...(pending.turnId ? { turnId: pending.turnId } : {}),
     });
     this.emit({
@@ -142,15 +144,19 @@ export class ElicitationQuestions {
   respondToPermission(requestId: string, response: AgentPermissionResponse): boolean {
     const pending = this.pending.get(requestId);
     if (!pending) return false;
-    this.pending.delete(requestId);
-    pending.resolve(
+    const accepted =
       response.behavior === "allow"
         ? {
-            action: "accept",
+            action: "accept" as const,
             content: acpElicitationContent(pending.form, response.updatedInput?.answers),
           }
-        : { action: "decline" },
-    );
+        : null;
+    if (accepted) {
+      const missing = missingRequiredElicitation(pending.form, accepted.content);
+      if (missing) throw new Error(missing);
+    }
+    this.pending.delete(requestId);
+    pending.resolve(accepted ?? { action: "decline" });
     this.emit({
       type: "permission_resolved",
       provider: this.provider,
@@ -167,12 +173,13 @@ export class ElicitationQuestions {
       const pending = this.pending.get(id);
       if (!pending) continue;
       this.pending.delete(id);
+      this.withdrawn.add(id);
       pending.resolve({ action: "decline" });
       this.emit({
         type: "permission_resolved",
         provider: this.provider,
         requestId: id,
-        resolution: { behavior: "deny", message: "The elicitation was cancelled." },
+        resolution: { behavior: "deny", message: MCP_ELICITATION_EXPIRED },
         ...(pending.turnId ? { turnId: pending.turnId } : {}),
       });
     }

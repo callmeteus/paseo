@@ -60,6 +60,7 @@ import {
 } from "@/types/stream";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
+import { isElicitationExpiredMessage, permissionErrorText } from "@/components/elicitation-expired";
 import type { PendingPermission } from "@/types/shared";
 import type {
   AgentCapabilityFlags,
@@ -230,6 +231,7 @@ const UserMessageForkBridge = memo(function UserMessageForkBridge({
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
   client: DaemonClient | null;
+  serverId: string;
 }): ReactNode {
   if (input.pendingPermissions.length === 0) {
     return null;
@@ -237,7 +239,12 @@ function renderPendingPermissionsNode(input: {
   return (
     <View style={stylesheet.permissionsContainer}>
       {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          client={input.client}
+          serverId={input.serverId}
+        />
       ))}
     </View>
   );
@@ -1340,8 +1347,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderPendingPermissionsNode({
           pendingPermissions: pendingPermissionItems,
           client,
+          serverId: resolvedServerId,
         }),
-      [client, pendingPermissionItems],
+      [client, pendingPermissionItems, resolvedServerId],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1865,12 +1873,15 @@ function PermissionActionButton({
 function PermissionRequestCard({
   permission,
   client,
+  serverId,
 }: {
   permission: PendingPermission;
   client: DaemonClient | null;
+  serverId: string;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const setPendingPermissions = useSessionStore((state) => state.setPendingPermissions);
 
   const { request } = permission;
   const isPlanRequest = request.kind === "plan";
@@ -1945,6 +1956,17 @@ function PermissionRequestCard({
         15000,
       );
     },
+    onError: (error, variables) => {
+      if (variables.requestId !== permission.request.id) return;
+      if (!isElicitationExpiredMessage(permissionErrorText(error))) return;
+      setPendingPermissions(serverId, (current) => {
+        const next = new Map(current);
+        const pending = next.get(permission.key);
+        if (!pending || pending.expired) return current;
+        next.set(permission.key, { ...pending, expired: true });
+        return next;
+      });
+    },
   });
   const {
     reset: resetPermissionMutation,
@@ -1958,6 +1980,14 @@ function PermissionRequestCard({
     resetPermissionMutation();
     setRespondingActionId(null);
   }, [permission.request.id, resetPermissionMutation]);
+  const dismissExpired = useCallback(() => {
+    setPendingPermissions(serverId, (current) => {
+      if (!current.has(permission.key)) return current;
+      const next = new Map(current);
+      next.delete(permission.key);
+      return next;
+    });
+  }, [permission.key, serverId, setPendingPermissions]);
   const handleResponse = useCallback(
     (response: AgentPermissionResponse) => {
       respondToPermission({
@@ -2002,13 +2032,18 @@ function PermissionRequestCard({
       permissionMutation.isError &&
       permissionMutation.variables?.agentId === permission.agentId &&
       permissionMutation.variables?.requestId === permission.request.id;
-    const responseError = responseFailed ? t("message.question.responseFailed") : null;
+    const failureText = responseFailed ? permissionErrorText(permissionMutation.error) : "";
+    const expired = permission.expired === true || isElicitationExpiredMessage(failureText);
+    const responseError =
+      !responseFailed || expired ? null : failureText || t("message.question.responseFailed");
     return (
       <QuestionFormCard
         permission={permission}
         onRespond={handleResponse}
         isResponding={isResponding}
         responseError={responseError}
+        expired={expired}
+        onDismissExpired={dismissExpired}
       />
     );
   }

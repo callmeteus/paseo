@@ -242,3 +242,117 @@ describe("QuestionFormCard explicit navigation", () => {
     expect(card.onRespond).not.toHaveBeenCalled();
   });
 });
+
+function buildGrantPermission(expired: boolean): PendingPermission {
+  return {
+    key: "perm-grant",
+    agentId: "agent-1",
+    ...(expired ? { expired: true } : {}),
+    request: {
+      id: "elicit-1",
+      provider: "claude",
+      name: "question",
+      kind: "question",
+      title: "Executar comando SSH em produção",
+      description: "Host: vm.prod.intranet.dev.even.svs.arpa",
+      input: {
+        elicitation: true,
+        questions: [
+          {
+            header: "Tempo",
+            question: "Por quanto tempo as próximas ações pulam a confirmação.",
+            type: "text",
+            options: [{ label: "8 horas" }, { label: "24 horas" }],
+            multiSelect: false,
+            allowOther: false,
+            allowEmpty: false,
+            defaultOptionIndex: 0,
+          },
+          {
+            header: "Grant do SSH de produção por 8 horas",
+            question: "As próximas ações do SSH de produção não pedem confirmação por 8 horas",
+            type: "boolean",
+            options: [],
+            multiSelect: false,
+            allowOther: false,
+            allowEmpty: true,
+          },
+          {
+            header: "Auto-accept de qualquer comando por 8 horas",
+            question: "Infisical, E7 e o SSH de produção não pedem confirmação por 8 horas",
+            type: "boolean",
+            options: [],
+            multiSelect: false,
+            allowOther: false,
+            allowEmpty: true,
+            defaultChecked: false,
+          },
+        ],
+      },
+    },
+  };
+}
+
+describe("QuestionFormCard grant defaults", () => {
+  function mountGrantCard(expired = false) {
+    const onRespond = vi.fn<(response: AgentPermissionResponse) => void>();
+    const onDismissExpired = vi.fn();
+    const permission = buildGrantPermission(expired);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <QuestionFormCard
+          permission={permission}
+          onRespond={onRespond}
+          isResponding={false}
+          responseError={null}
+          expired={expired}
+          onDismissExpired={onDismissExpired}
+        />,
+      ),
+    );
+    mounted.push({ root, container });
+    return { view: within(container), onRespond, onDismissExpired };
+  }
+
+  it("starts wide grants unchecked and preselects the duration default", () => {
+    const card = mountGrantCard();
+    expect(
+      card.view
+        .getByRole("checkbox", { name: "Grant do SSH de produção por 8 horas" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
+      card.view
+        .getByRole("checkbox", { name: "Auto-accept de qualquer comando por 8 horas" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(card.view.getByRole("radio", { name: "8 horas" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+
+    act(() => card.view.getByRole("button", { name: "Submit" }).click());
+    const response = card.onRespond.mock.calls[0]?.[0];
+    if (!response || response.behavior !== "allow") throw new Error("card did not submit");
+    expect((response.updatedInput as { answers: Record<string, string> }).answers).toEqual({
+      Tempo: "8 horas",
+    });
+  });
+
+  it("shows an expired card without an active submit button", () => {
+    const card = mountGrantCard(true);
+    expect(card.view.getByTestId("question-form-expired").textContent).toContain("Expired");
+    const submit = card.view.getByRole("button", { name: "Submit" });
+    expect(submit.getAttribute("aria-disabled") === "true" || submit.hasAttribute("disabled")).toBe(
+      true,
+    );
+    act(() => submit.click());
+    expect(card.onRespond).not.toHaveBeenCalled();
+
+    act(() => card.view.getByTestId("question-form-dismiss").click());
+    expect(card.onRespond).not.toHaveBeenCalled();
+    expect(card.onDismissExpired).toHaveBeenCalledOnce();
+  });
+});

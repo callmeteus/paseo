@@ -585,6 +585,7 @@ export const ar: TranslationResources = {
     },
     question: {
       responseFailed: "تعذر إرسال ردك. حاول مرة أخرى.",
+      expired: "انتهت الصلاحية. لم يعد هذا التأكيد ينتظر إجابة.",
       submit: "يُقدِّم",
       next: "التالي",
       answerPlaceholder: "اكتب إجابتك...",
