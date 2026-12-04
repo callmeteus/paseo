@@ -52,7 +52,12 @@ interface TurnOptions {
   reconcile(): Promise<TurnSnapshot>;
   clearPermissions(): Promise<void>;
   reportReconciliationError(error: unknown): void;
+  /** Model the turn is waiting on, included in the first-response failure. */
+  modelLabel?: () => string;
 }
+
+/** OpenCode retries a dead provider forever. Stop the turn when nothing has arrived by then. */
+export const FIRST_RESPONSE_TIMEOUT_MS = 45_000;
 interface Turn {
   output?: ReturnType<typeof structuredOutput>;
   id: string;
@@ -73,6 +78,8 @@ export class SessionTurns {
   private refresh: Promise<void> | null = null;
   private dirty = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private firstResponseTimer: ReturnType<typeof setTimeout> | null = null;
+  private sawModelResponse = false;
   constructor(private readonly options: TurnOptions) {}
   get id() {
     return this.turn?.id;
@@ -91,12 +98,42 @@ export class SessionTurns {
       error: toDiagnosticErrorMessage(error),
     });
   }
+  /** The model sent text, reasoning, or a tool. The first-response deadline no longer applies. */
+  noteModelResponse(): void {
+    this.sawModelResponse = true;
+    this.clearFirstResponseTimer();
+  }
   private release(turn: Turn) {
     this.turn = null;
     this.revision += 1;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    this.clearFirstResponseTimer();
     turn.settle();
+  }
+  private clearFirstResponseTimer(): void {
+    if (!this.firstResponseTimer) return;
+    clearTimeout(this.firstResponseTimer);
+    this.firstResponseTimer = null;
+  }
+  private armFirstResponseTimeout(turn: Turn): void {
+    this.clearFirstResponseTimer();
+    this.sawModelResponse = false;
+    this.firstResponseTimer = setTimeout(() => {
+      this.firstResponseTimer = null;
+      if (this.turn !== turn || this.sawModelResponse) return;
+      const model = this.options.modelLabel?.() || "the selected model";
+      void this.options
+        .client()
+        .session.interrupt({ sessionID: this.options.id })
+        .catch((error: unknown) => this.options.reportReconciliationError(error));
+      this.fail(
+        new Error(
+          `No model response within ${FIRST_RESPONSE_TIMEOUT_MS / 1000}s on ${model}. OpenCode was still waiting, so the turn was stopped.`,
+        ),
+      );
+    }, FIRST_RESPONSE_TIMEOUT_MS);
+    this.firstResponseTimer.unref?.();
   }
   close() {
     if (this.turn) this.release(this.turn);
@@ -119,6 +156,7 @@ export class SessionTurns {
     this.execution = null;
     this.revision += 1;
     this.options.emit({ type: "turn_started", provider: "opencode", turnId: turn.id });
+    this.armFirstResponseTimeout(turn);
     this.scheduleRecovery();
     return turn;
   }

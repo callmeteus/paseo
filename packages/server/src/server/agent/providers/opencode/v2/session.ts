@@ -129,6 +129,7 @@ export class OpenCodeV2Session implements AgentSession {
       client: () => this.client,
       id: info.id,
       cwd: config.cwd,
+      modelLabel: () => this.config.model ?? "the selected model",
       signal: this.abort.signal,
       emit: (event) => this.emit(event),
       reconcile: async () => {
@@ -411,6 +412,7 @@ export class OpenCodeV2Session implements AgentSession {
   /** OpenCode tool names carry the MCP server as `<server>_<tool>`. */
   private trackToolCall(event: import("@opencode/client").OpenCodeEvent): void {
     if (event.type === "session.tool.input.started") {
+      this.turns.noteModelResponse();
       const name = event.data.name;
       const match = [...this.routedTokens.entries()]
         .filter(([, server]) => name === server || name.startsWith(`${server}_`))
@@ -819,6 +821,33 @@ export class OpenCodeV2Session implements AgentSession {
       );
     }, 25);
   }
+  private noteProviderRetry(
+    event: Extract<import("@opencode/client").OpenCodeEvent, { type: "session.status" }>,
+  ): void {
+    if (event.data.status.type !== "retry") return;
+    const status = event.data.status;
+    const message = status.message.trim();
+    this.logger.warn(
+      {
+        sessionId: this.id,
+        model: this.config.model,
+        attempt: status.attempt,
+        message: message || undefined,
+      },
+      "OpenCode is retrying the provider before the turn finishes",
+    );
+    this.emitTimeline({
+      type: "timeline",
+      provider: "opencode",
+      transient: true,
+      item: {
+        type: "error",
+        message: message
+          ? `Provider retry (attempt ${status.attempt}): ${message}`
+          : `Provider retry (attempt ${status.attempt})`,
+      },
+    });
+  }
   private observeOwnEvent(event: import("@opencode/client").OpenCodeEvent) {
     if (event.type === "form.created" && event.data.form.sessionID === this.id) {
       this.scheduleReconcile();
@@ -834,6 +863,7 @@ export class OpenCodeV2Session implements AgentSession {
       return;
     }
     if (event.type === "session.text.started" || event.type === "session.reasoning.started") {
+      this.turns.noteModelResponse();
       if (event.type === "session.text.started" && this.turns.hasStructuredOutput) return;
       this.timeline.startPart({
         ...event.data,
@@ -842,19 +872,7 @@ export class OpenCodeV2Session implements AgentSession {
       return;
     }
     if (event.type === "session.status" && event.data.status.type === "retry") {
-      const status = event.data.status;
-      const message = status.message.trim();
-      this.emitTimeline({
-        type: "timeline",
-        provider: "opencode",
-        transient: true,
-        item: {
-          type: "error",
-          message: message
-            ? `Provider retry (attempt ${status.attempt}): ${message}`
-            : `Provider retry (attempt ${status.attempt})`,
-        },
-      });
+      this.noteProviderRetry(event);
       return;
     }
     if (event.type === "session.text.delta" || event.type === "session.reasoning.delta") {
