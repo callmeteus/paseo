@@ -3500,6 +3500,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     return (
       this.activeForegroundTurnId === null &&
       this.pendingPermissions.size === 0 &&
+      this.pendingElicitations.size === 0 &&
       this.pendingUserMessage === null &&
       !Array.from(this.terminalEntries.values()).some((terminal) => terminal.running)
     );
@@ -4866,11 +4867,16 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.turnIdleTimeout = setTimeout(() => {
       this.turnIdleTimeout = null;
       if (this.activeForegroundTurnId !== turnId) return;
-      // A pending permission blocks the provider on purpose; keep waiting.
-      // A running tool that stopped producing updates is a hung turn, unless
-      // the tool is still in progress: builds and test suites can be silent for
-      // minutes and their completion is the next real activity boundary.
-      if (this.pendingPermissions.size > 0 || this.hasActiveToolCall()) {
+      // A pending permission or elicitation blocks the provider on purpose;
+      // keep waiting. A running tool that stopped producing updates is a hung
+      // turn, unless the tool is still in progress: builds and test suites can
+      // be silent for minutes and their completion is the next real activity
+      // boundary.
+      if (
+        this.pendingPermissions.size > 0 ||
+        this.pendingElicitations.size > 0 ||
+        this.hasActiveToolCall()
+      ) {
         this.armTurnIdleTimeout(turnId);
         return;
       }
@@ -4893,7 +4899,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     this.turnFirstActivityTimeout = setTimeout(() => {
       this.turnFirstActivityTimeout = null;
       if (this.activeForegroundTurnId !== turnId) return;
-      if (this.pendingPermissions.size > 0) {
+      if (this.pendingPermissions.size > 0 || this.pendingElicitations.size > 0) {
         this.armTurnFirstActivityTimeout(turnId);
         return;
       }

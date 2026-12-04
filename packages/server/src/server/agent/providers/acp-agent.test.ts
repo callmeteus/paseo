@@ -3867,6 +3867,81 @@ await server.connect(new StdioServerTransport());
     }
   });
 
+  test("a completed tool call does not dismiss an open MCP elicitation", async () => {
+    const session = createSession();
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    const answer = session.extMethod("session/elicitation", {
+      message: "Confirmar SSH de produção",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          grant: { type: "boolean", title: "Grant SSH" },
+        },
+      },
+    });
+    await Promise.resolve();
+    const requestId = session.getPendingPermissions()[0]?.id;
+    expect(requestId).toBeTruthy();
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "other-tool",
+        title: "Read file",
+        kind: "read",
+        status: "completed",
+      } as SessionUpdate,
+    });
+
+    expect(session.getPendingPermissions().map((pending) => pending.id)).toEqual([requestId]);
+    await session.respondToPermission(requestId!, {
+      behavior: "allow",
+      updatedInput: { answers: { "Grant SSH": "true" } },
+    });
+    await expect(answer).resolves.toMatchObject({
+      action: "accept",
+      content: { grant: true },
+    });
+  });
+
+  test("a failed turn tells the client the elicitation card is gone", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const answer = session.extMethod("session/elicitation", {
+      message: "Confirmar SSH de produção",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    await Promise.resolve();
+    const requestId = session.getPendingPermissions()[0]?.id;
+    expect(requestId).toBeTruthy();
+
+    asInternals<{
+      finishTurn(event: {
+        type: "turn_failed";
+        provider: string;
+        error: string;
+        turnId: string;
+      }): void;
+    }>(session).finishTurn({
+      type: "turn_failed",
+      provider: "cursor",
+      error: "stopped",
+      turnId: "turn-1",
+    });
+
+    expect(session.getPendingPermissions()).toEqual([]);
+    expect(events.filter((event) => event.type === "permission_resolved")).toEqual([
+      expect.objectContaining({
+        type: "permission_resolved",
+        requestId,
+        resolution: { behavior: "deny", message: "MCP elicitation expired" },
+      }),
+    ]);
+    await expect(answer).resolves.toMatchObject({ action: "cancel" });
+  });
+
   test("drops MCP servers from ACP requests when the provider does not support MCP", async () => {
     const session = new ACPAgentSession(
       {
@@ -4553,6 +4628,47 @@ O runner é k6.
         turnId,
         error: expect.stringContaining("stopped responding"),
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("keeps a quiet turn alive while an MCP elicitation card is open", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession();
+      const events: AgentStreamEvent[] = [];
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = {
+        prompt: () => new Promise<PromptResponse>(() => {}),
+        cancel: async () => {},
+      };
+      session.subscribe((event) => events.push(event));
+
+      await session.startTurn("confirm the deploy");
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "assistant-1",
+          content: { type: "text", text: "Waiting" },
+        } as SessionUpdate,
+      });
+      const answer = session.extMethod("session/elicitation", {
+        message: "Confirmar SSH de produção",
+        requestedSchema: { type: "object", properties: {} },
+      });
+      await Promise.resolve();
+      expect(session.getPendingPermissions()).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(events.find((event) => event.type === "turn_failed")).toBeUndefined();
+      expect(session.getPendingPermissions()).toHaveLength(1);
+
+      await session.respondToPermission(session.getPendingPermissions()[0]!.id, {
+        behavior: "allow",
+      });
+      await expect(answer).resolves.toMatchObject({ action: "accept" });
     } finally {
       vi.useRealTimers();
     }
@@ -7195,6 +7311,25 @@ describe("ACP idle runtime cleanup", () => {
         behavior: "allow",
       });
       await permission;
+      expect(await session.canStopRuntime()).toBe(true);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("an open elicitation vetoes idle cleanup until answered", async () => {
+    const session = createSession();
+    try {
+      const answer = session.extMethod("session/elicitation", {
+        message: "Confirmar SSH de produção",
+        requestedSchema: { type: "object", properties: {} },
+      });
+      await Promise.resolve();
+      expect(await session.canStopRuntime()).toBe(false);
+      await session.respondToPermission(session.getPendingPermissions()[0]!.id, {
+        behavior: "allow",
+      });
+      await answer;
       expect(await session.canStopRuntime()).toBe(true);
     } finally {
       await session.close();
