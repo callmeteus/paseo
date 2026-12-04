@@ -134,6 +134,58 @@ export function budgetToolSurface({ tools, maxTools }) {
   return { removed, hiddenServers, kept: remaining };
 }
 
+function decodePointerSegment(segment) {
+  return segment.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
+function localRefTarget(root, ref) {
+  if (!ref.startsWith("#")) return undefined;
+  const fragment = ref.slice(1);
+  if (fragment === "" || fragment === "/") return root;
+  if (!fragment.startsWith("/")) return undefined;
+  let current = root;
+  for (const segment of fragment.slice(1).split("/")) {
+    if (typeof current !== "object" || current === null) return undefined;
+    const key = decodePointerSegment(segment);
+    if (!Object.hasOwn(current, key)) return undefined;
+    current = current[key];
+  }
+  return current;
+}
+
+/**
+ * OpenCode Go rejects the whole request when one tool schema contains a local
+ * `$ref` whose target was split off the document. The session hook receives a
+ * per-request clone, so removing the ref keeps the tool on the request.
+ */
+export function repairUnresolvableSchemaRefs(schema) {
+  const seen = new WeakSet();
+  function walk(node) {
+    if (typeof node !== "object" || node === null) return;
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (typeof node.$ref === "string" && localRefTarget(schema, node.$ref) === undefined) {
+      delete node.$ref;
+    }
+    for (const value of Object.values(node)) walk(value);
+  }
+  walk(schema);
+}
+
+export function repairRequestToolSchemas(input) {
+  const tools = input?.tools;
+  if (typeof tools !== "object" || tools === null) return;
+  for (const tool of Object.values(tools)) {
+    if (typeof tool !== "object" || tool === null || Array.isArray(tool)) continue;
+    if (typeof tool.input !== "object" || tool.input === null) continue;
+    repairUnresolvableSchemaRefs(tool.input);
+  }
+}
+
 export default {
   id: "paseo",
   async setup(context) {
@@ -141,6 +193,7 @@ export default {
     // Session scoping and prompt rules do not depend on the tool bridge, so they
     // are installed even when no bridge is configured.
     const compaction = await context.session.hook("compaction", async (input) => {
+      repairRequestToolSchemas(input);
       if (!input?.sessionID || !Array.isArray(input.messages)) return;
       let canonical;
       try {
@@ -155,6 +208,7 @@ export default {
     // and a nested .cursor/rules stay out until a tool path falls in that
     // directory, so this hook attaches them on the request itself.
     const cursorRules = await context.session.hook("context", async (input) => {
+      repairRequestToolSchemas(input);
       if (!input?.sessionID || !Array.isArray(input.messages)) return;
       let directory;
       try {
@@ -171,6 +225,10 @@ export default {
       }
     });
     const disposeCursorRules = () => cursorRules.dispose();
+    const generate = await context.session.hook("generate", async (input) => {
+      repairRequestToolSchemas(input);
+    });
+    const disposeGenerate = () => generate.dispose();
 
     // A structured-only plugin has no tool surface to bridge.
     if (context.options.mode === "structured-only") {
@@ -178,6 +236,7 @@ export default {
         await disposeStructuredOutput();
         await disposeCompaction();
         await disposeCursorRules();
+        await disposeGenerate();
       };
     }
 
@@ -283,6 +342,7 @@ export default {
       await disposeStructuredOutput();
       await disposeCompaction();
       await disposeCursorRules();
+      await disposeGenerate();
     };
   },
 };

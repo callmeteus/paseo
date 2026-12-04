@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 
-import plugin, { budgetToolSurface, scopeCompactionMessages } from "./bridge-plugin.mjs";
+import plugin, {
+  budgetToolSurface,
+  repairRequestToolSchemas,
+  repairUnresolvableSchemaRefs,
+  scopeCompactionMessages,
+} from "./bridge-plugin.mjs";
 
 const phraseA = "frase só do chat A";
 const phraseB = "acesso Tailscale obrigatório";
@@ -230,5 +235,108 @@ describe("OpenCode tool budget", () => {
 
     expect(result.removed).toEqual(["hutch_query", "kabum_search"]);
     expect(Object.keys(tools)).toEqual(["paseo_structured_output"]);
+  });
+});
+
+describe("OpenCode tool schema refs", () => {
+  test("drops a local $ref whose $defs were split off the tool schema", () => {
+    const schema = {
+      type: "object",
+      properties: { params: { $ref: "#/$defs/AddRouteParams" } },
+      required: ["params"],
+      additionalProperties: false,
+      $schema: "http://json-schema.org/draft-07/schema#",
+    };
+
+    repairUnresolvableSchemaRefs(schema);
+
+    expect(schema.properties.params).toEqual({});
+    expect(JSON.stringify(schema)).not.toContain("$ref");
+  });
+
+  test("leaves a $ref that resolves inside the same schema", () => {
+    const schema = {
+      type: "object",
+      properties: { params: { $ref: "#/$defs/AddRouteParams" } },
+      $defs: {
+        AddRouteParams: { type: "object", properties: { destination: { type: "string" } } },
+      },
+    };
+
+    repairUnresolvableSchemaRefs(schema);
+
+    expect(schema.properties.params).toEqual({ $ref: "#/$defs/AddRouteParams" });
+  });
+
+  test("walks a cyclic schema once", () => {
+    const schema: { type: string; properties?: Record<string, unknown> } = { type: "object" };
+    schema.properties = { self: schema, params: { $ref: "#/$defs/Missing" } };
+
+    repairUnresolvableSchemaRefs(schema);
+
+    expect(schema.properties.params).toEqual({});
+    expect(schema.properties.self).toBe(schema);
+  });
+
+  test("the model-request hooks repair tool inputs and leave a resolvable schema alone", async () => {
+    const tools = {
+      "agent-collab_hetzner-cloud_add_route": {
+        description: "Add a route to a private network.",
+        input: {
+          type: "object",
+          properties: { params: { $ref: "#/$defs/AddRouteParams", description: "route" } },
+          required: ["params"],
+        },
+      },
+      read: {
+        description: "read",
+        input: {
+          type: "object",
+          properties: { path: { $ref: "#/$defs/Path" } },
+          $defs: { Path: { type: "string" } },
+        },
+      },
+    };
+    const hooks = new Map<
+      string,
+      (input: { sessionID: string; messages: unknown[]; tools: typeof tools }) => Promise<void>
+    >();
+    await plugin.setup({
+      options: {},
+      tool: { transform: async () => ({ dispose: async () => undefined }) },
+      session: {
+        hook: async (
+          name: string,
+          fn: (input: {
+            sessionID: string;
+            messages: unknown[];
+            tools: typeof tools;
+          }) => Promise<void>,
+        ) => {
+          hooks.set(name, fn);
+          return { dispose: async () => undefined };
+        },
+        context: async () => [],
+        get: async () => {
+          throw new Error("unbound");
+        },
+      },
+    });
+
+    for (const name of ["context", "compaction", "generate"]) {
+      const input = { sessionID: "ses", messages: [], tools: structuredClone(tools) };
+      await hooks.get(name)?.(input);
+      expect(input.tools["agent-collab_hetzner-cloud_add_route"].input.properties.params).toEqual({
+        description: "route",
+      });
+      expect(input.tools.read.input.properties.path).toEqual({ $ref: "#/$defs/Path" });
+    }
+  });
+
+  test("repairRequestToolSchemas ignores a request with no tool map", () => {
+    expect(() => repairRequestToolSchemas(undefined)).not.toThrow();
+    expect(() =>
+      repairRequestToolSchemas({ tools: { read: { description: "read" } } }),
+    ).not.toThrow();
   });
 });
