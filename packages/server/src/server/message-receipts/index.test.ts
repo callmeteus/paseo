@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { MessageReceipts } from "./index.js";
+import { SYSTEM_ERROR_PREFIX } from "@getpaseo/protocol/provider-error";
+import { failedTurnReceiptShouldRedrive, MessageReceipts } from "./index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -74,6 +75,82 @@ test("a pending receipt already in the timeline is completed without a second de
   // The completed receipt keeps later retries idempotent.
   await expect(new MessageReceipts(directory, () => false).send(input)).resolves.toBeUndefined();
   expect(deliveries).toBe(1);
+});
+
+test("a completed receipt redrives the prompt that ended in a system error", async () => {
+  const { requests, directory } = await fixture();
+  let deliveries = 0;
+  const input = {
+    agentId: "agent",
+    messageId: "arrival",
+    request: { text: "hello" },
+    send: async (beforeDispatch: () => Promise<void>) => {
+      await beforeDispatch();
+      deliveries++;
+    },
+  };
+  await requests.send(input);
+  expect(deliveries).toBe(1);
+
+  const redrive = new MessageReceipts(
+    directory,
+    () => true,
+    () => true,
+  );
+  await redrive.send(input);
+  expect(deliveries).toBe(2);
+  await redrive.send(input);
+  expect(deliveries).toBe(3);
+});
+
+test("a completed receipt stays idempotent when the failed turn is not being retried", async () => {
+  const { requests, directory } = await fixture();
+  let deliveries = 0;
+  const input = {
+    agentId: "agent",
+    messageId: "arrival",
+    request: { text: "hello" },
+    send: async (beforeDispatch: () => Promise<void>) => {
+      await beforeDispatch();
+      deliveries++;
+    },
+  };
+  await requests.send(input);
+  await new MessageReceipts(
+    directory,
+    () => true,
+    () => false,
+  ).send(input);
+  expect(deliveries).toBe(1);
+});
+
+test("failedTurnReceiptShouldRedrive only matches the latest prompt that ended in a system error", () => {
+  const error = `${SYSTEM_ERROR_PREFIX} acp stopped responding after 600000ms without activity`;
+  const rows = [
+    { item: { type: "user_message", clientMessageId: "prompt-1", text: "sobe a PR" } },
+    { item: { type: "assistant_message", text: "A PR 40 entrou na master." } },
+    { item: { type: "assistant_message", text: error } },
+  ];
+  expect(failedTurnReceiptShouldRedrive(rows, "prompt-1")).toBe(true);
+  expect(
+    failedTurnReceiptShouldRedrive(
+      [
+        ...rows,
+        { item: { type: "user_message", clientMessageId: "prompt-2", text: "de novo" } },
+        { item: { type: "assistant_message", text: "feito" } },
+      ],
+      "prompt-1",
+    ),
+  ).toBe(false);
+  expect(
+    failedTurnReceiptShouldRedrive(
+      [
+        { item: { type: "user_message", clientMessageId: "prompt-1", text: "sobe a PR" } },
+        { item: { type: "assistant_message", text: "feito" } },
+      ],
+      "prompt-1",
+    ),
+  ).toBe(false);
 });
 
 test("a send that fails before beforeDispatch can be retried with the same message", async () => {

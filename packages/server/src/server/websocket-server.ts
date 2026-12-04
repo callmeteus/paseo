@@ -22,7 +22,7 @@ import {
 } from "./session/workspace-base-branch/service.js";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
-import { MessageReceipts } from "./message-receipts/index.js";
+import { failedTurnReceiptShouldRedrive, MessageReceipts } from "./message-receipts/index.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -844,6 +844,14 @@ export class VoiceAssistantWebSocketServer {
           );
         } catch {
           // Agent gone or timeline unavailable: keep the ambiguous delivery unresolved.
+          return false;
+        }
+      },
+      async (agentId, messageId) => {
+        try {
+          const rows = await agentManager.getSearchableTimelineRows(agentId);
+          return failedTurnReceiptShouldRedrive(rows, messageId);
+        } catch {
           return false;
         }
       },
