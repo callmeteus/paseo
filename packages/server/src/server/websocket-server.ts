@@ -2195,6 +2195,8 @@ export class VoiceAssistantWebSocketServer {
         hubMcpPreflight: true,
         // COMPAT(hubMcpElicitation): added in v0.18.0, remove gate after 2027-12-20.
         hubMcpElicitation: true,
+        // COMPAT(hubDeniedTools): added in v0.18.0, remove gate after 2027-12-05.
+        hubDeniedTools: true,
         backgroundWorkspaces: true,
         // COMPAT(virtualWorkspaces): added in v0.13.1, remove gate after 2027-11-09.
         virtualWorkspaces: true,

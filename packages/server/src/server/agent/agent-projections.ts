@@ -488,6 +488,9 @@ function buildSerializableConfig(config: AgentSessionConfig): SerializableAgentC
       preapproved: config.toolPolicy.preapproved.map((grant) => ({ ...grant })),
     };
   }
+  if (config.deniedTools && config.deniedTools.length > 0) {
+    serializable.deniedTools = [...config.deniedTools];
+  }
   if (config.systemPrompt) {
     serializable.systemPrompt = config.systemPrompt;
   }

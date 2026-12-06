@@ -761,6 +761,16 @@ test("new provider extending acp uses GenericACPAgentClient", () => {
   ]);
 });
 
+test("Claude and OpenCode can deny tools and the other providers cannot", () => {
+  const registry = buildProviderRegistry(logger);
+  expect(registry.claude.supportsDeniedTools).toBe(true);
+  expect(registry.opencode.supportsDeniedTools).toBe(true);
+  expect(registry.codex.supportsDeniedTools).toBe(false);
+  expect(registry.pi.supportsDeniedTools).toBe(false);
+  expect(registry.copilot.supportsDeniedTools).toBe(false);
+  expect(registry.omp.supportsDeniedTools).toBe(false);
+});
+
 test("Hub E2E ACP provider applies exact grants for its injected MCP server", () => {
   const registry = buildProviderRegistry(logger, {
     providerOverrides: {

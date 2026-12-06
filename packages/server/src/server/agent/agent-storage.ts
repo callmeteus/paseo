@@ -36,6 +36,8 @@ const SERIALIZABLE_CONFIG_SCHEMA = z
       .strict()
       .nullable()
       .optional(),
+    // COMPAT(hubDeniedTools): added in v0.18.0, remove gate after 2027-12-05.
+    deniedTools: z.array(z.string().min(1)).max(200).nullable().optional(),
     systemPrompt: z.string().nullable().optional(),
     mcpServers: z.record(z.string(), z.any()).nullable().optional(),
   })
@@ -158,6 +160,7 @@ export type SerializableAgentConfig = Pick<
   | "thinkingOptionId"
   | "providerOptions"
   | "toolPolicy"
+  | "deniedTools"
   | "systemPrompt"
   | "mcpServers"
 >;

@@ -1,6 +1,8 @@
 import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 
+import { openCodeDeniedPermissions } from "../../denied-tools.js";
+
 const PermissionActionSchema = z.enum(["ask", "allow", "deny"]);
 const PermissionRuleSchema = z.union([
   PermissionActionSchema,
@@ -53,28 +55,41 @@ export interface OpenCodePermissionRule {
 export function buildOpenCodePermissionRules(
   options: OpenCodeProviderOptions | undefined,
   toolPolicy: ToolPolicy | undefined,
+  deniedTools?: readonly string[],
+  mcpServers?: readonly string[],
 ): OpenCodePermissionRule[] | undefined {
-  const grants =
-    toolPolicy?.preapproved.map((grant) => ({
+  const denied = openCodeDeniedPermissions({
+    deniedTools: deniedTools ?? [],
+    mcpServers: mcpServers ?? [],
+    sanitize: false,
+  });
+  const deniedNames = new Set(denied.map((rule) => rule.permission));
+  const grants = (toolPolicy?.preapproved ?? [])
+    .map((grant) => ({
       permission: `${grant.server}_${grant.tool}`,
       pattern: "*",
       action: "allow" as const,
-    })) ?? [];
+    }))
+    .filter((grant) => !deniedNames.has(grant.permission));
   const permission = options?.permission;
+  let authored: OpenCodePermissionRule[] = [];
   if (typeof permission === "string") {
-    return [...grants, { permission: "*", pattern: "*", action: permission }];
+    authored = [{ permission: "*", pattern: "*", action: permission }];
+  } else if (permission && typeof permission === "object" && !Array.isArray(permission)) {
+    authored = Object.entries(permission).flatMap(([name, rule]) => {
+      if (typeof rule === "string") {
+        return [{ permission: name, pattern: "*", action: rule }];
+      }
+      if (!rule || typeof rule !== "object" || Array.isArray(rule)) return [];
+      return Object.entries(rule).flatMap(([pattern, action]) =>
+        typeof action === "string" ? [{ permission: name, pattern, action }] : [],
+      );
+    });
   }
-  if (!permission || typeof permission !== "object" || Array.isArray(permission)) {
-    return grants.length > 0 ? grants : undefined;
-  }
-  const authored = Object.entries(permission).flatMap(([name, rule]) => {
-    if (typeof rule === "string") {
-      return [{ permission: name, pattern: "*", action: rule }];
-    }
-    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return [];
-    return Object.entries(rule).flatMap(([pattern, action]) =>
-      typeof action === "string" ? [{ permission: name, pattern, action }] : [],
-    );
-  });
-  return [...grants, ...authored];
+  const rules = [
+    ...grants,
+    ...authored.filter((rule) => !deniedNames.has(rule.permission)),
+    ...denied,
+  ];
+  return rules.length > 0 ? rules : undefined;
 }

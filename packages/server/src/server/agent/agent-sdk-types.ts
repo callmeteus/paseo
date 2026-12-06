@@ -683,6 +683,11 @@ export interface AgentSessionConfig {
   title?: string | null;
   providerOptions?: ProviderOptions;
   toolPolicy?: ToolPolicy;
+  /**
+   * Tool names this session must not offer.
+   * COMPAT(hubDeniedTools): added in v0.18.0, remove the feature gate after 2027-12-05.
+   */
+  deniedTools?: string[];
   mcpServers?: Record<string, McpServerConfig>;
   /**
    * Internal agents are hidden from listings and don't trigger notifications.

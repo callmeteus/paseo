@@ -25,6 +25,7 @@ export interface HubExecutionAgentCreateInput {
   thinkingOptionId?: string;
   providerOptions?: ProviderOptions;
   toolPolicy?: ToolPolicy;
+  deniedTools?: readonly string[];
   env?: Record<string, string>;
   mcpServers?: Record<string, McpServerConfig>;
   worktree?: CreateAgentWorktreeTarget;
@@ -193,12 +194,15 @@ export class DaemonExecutions implements HubExecutionAgents {
         mode: input.modeId,
         thinking: input.thinkingOptionId,
         env: input.env,
-        ...(input.mcpServers || input.providerOptions || input.toolPolicy
+        ...(input.mcpServers || input.providerOptions || input.toolPolicy || input.deniedTools
           ? {
               config: {
                 ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
                 ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
                 ...(input.toolPolicy ? { toolPolicy: input.toolPolicy } : {}),
+                ...(input.deniedTools === undefined || input.deniedTools.length === 0
+                  ? {}
+                  : { deniedTools: [...input.deniedTools] }),
               },
             }
           : {}),

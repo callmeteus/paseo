@@ -42,6 +42,7 @@ import type { OpenCodeBridge } from "../bridge.js";
 import { resolveOpenCodeHomeDir } from "../paths.js";
 import { V2Runtime, type V2Connection } from "./runtime.js";
 import type { OpenCodeServiceSelection } from "./service-selection.js";
+import { openCodeDeniedPermissions } from "../../../denied-tools.js";
 import { modelRef, modesFromV2, modelsFromV2 } from "./mapping.js";
 
 interface V2AgentOptions {
@@ -115,14 +116,28 @@ export class OpenCodeV2AgentClient implements AgentClient {
       requiresDedicatedV2Server(config, launch) ? { env: launch?.env, dedicated: true } : {},
     );
     try {
+      const permissions = options?.sideQuestion
+        ? [{ action: "*", resource: "*", effect: "deny" as const }]
+        : permissionRules(config);
+      if (!options?.sideQuestion) {
+        const denied = openCodeDeniedPermissions({
+          deniedTools: config.deniedTools ?? [],
+          mcpServers: Object.keys(config.mcpServers ?? {}),
+          sanitize: true,
+        });
+        if (denied.length > 0) {
+          this.options.logger.info(
+            { denied: denied.map((rule) => rule.permission) },
+            "OpenCode session denied tools",
+          );
+        }
+      }
       const info = await connection.client.session.create({
         location: { directory: config.cwd },
         title: config.title,
         agent: config.modeId ?? "build",
         model: config.model ? modelRef(config.model, config.thinkingOptionId) : undefined,
-        permissions: options?.sideQuestion
-          ? [{ action: "*", resource: "*", effect: "deny" }]
-          : permissionRules(config),
+        permissions,
       });
       return await this.attach(connection, info, config, launch, options?.persistSession !== false);
     } catch (error) {
