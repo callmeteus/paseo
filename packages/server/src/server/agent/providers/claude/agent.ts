@@ -10,6 +10,7 @@ import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
+import { claudeDisallowedTools } from "../../denied-tools.js";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -4132,12 +4133,11 @@ class ClaudeAgentSession implements AgentSession {
     if (this.claudeSessionId && !this.pendingFreshSessionId) {
       base.resume = this.claudeSessionId;
     }
-    if (this.runtimeSettings?.disallowedTools?.length) {
-      base.disallowedTools = [
-        ...(base.disallowedTools ?? []),
-        ...this.runtimeSettings.disallowedTools,
-      ];
-    }
+    const disallowedTools = claudeDisallowedTools(base.disallowedTools, [
+      this.runtimeSettings?.disallowedTools,
+      this.config.deniedTools,
+    ]);
+    if (disallowedTools) base.disallowedTools = disallowedTools;
     if (this.sideQuestion) {
       base.allowedTools = [];
     }

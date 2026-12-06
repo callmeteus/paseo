@@ -201,7 +201,10 @@ export interface AgentManagerProviderState {
   providerDefinitions: Partial<
     Record<
       AgentProvider,
-      Pick<ProviderDefinition, "enabled" | "derivedFromProviderId" | "applyToolPolicy">
+      Pick<
+        ProviderDefinition,
+        "enabled" | "derivedFromProviderId" | "applyToolPolicy" | "supportsDeniedTools"
+      >
     >
   >;
   clients: Partial<Record<AgentProvider, AgentClient>>;
@@ -449,6 +452,7 @@ export class ProviderSnapshotManager {
         enabled: definition.enabled,
         derivedFromProviderId: definition.derivedFromProviderId,
         applyToolPolicy: definition.applyToolPolicy,
+        supportsDeniedTools: definition.supportsDeniedTools,
       };
       if (definition.enabled) {
         clients[provider] = this.ensureClient(provider, definition, providerClients);

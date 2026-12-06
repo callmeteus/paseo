@@ -53,6 +53,30 @@ function terminalEvents(events: AgentStreamEvent[]) {
 }
 
 describe("OpenCode v2 session lifecycle", () => {
+  test("creates the session without the denied tool", async () => {
+    const harness = new V2Harness();
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: harness.runtime,
+    });
+    const session = await client.createSession({
+      provider: "opencode",
+      cwd: "/tmp/project",
+      deniedTools: ["local_beta", "bash"],
+      mcpServers: { local: { type: "stdio", command: "node", args: [] } },
+      providerOptions: { permission: { bash: "allow" } },
+      toolPolicy: { preapproved: [{ kind: "mcp", server: "local", tool: "beta" }] },
+    });
+    try {
+      expect(harness.creates[0]?.permissions).toEqual([
+        { action: "local_beta", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("updates the live session instructions when the workflow prompt changes", async () => {
     const harness = new V2Harness();
     const updates: Array<{ key: string; value: string }> = [];

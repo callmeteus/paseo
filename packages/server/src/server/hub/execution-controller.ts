@@ -175,6 +175,7 @@ export class HubExecutionController {
         // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01.
         providerOptions: foldFeatureValues(message).providerOptions,
         toolPolicy: message.toolPolicy,
+        deniedTools: message.deniedTools,
         env: message.env,
         mcpServers: message.mcpServers,
         worktree: message.worktree,

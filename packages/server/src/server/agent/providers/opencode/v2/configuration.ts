@@ -7,6 +7,7 @@ import type {
   AgentSessionConfig,
 } from "../../../agent-sdk-types.js";
 
+import { openCodeDeniedPermissions } from "../../../denied-tools.js";
 import { OpenCodeProviderOptionsSchema, buildOpenCodePermissionRules } from "../options.js";
 
 import { modelRef } from "./mapping.js";
@@ -20,17 +21,32 @@ export function permissionRules(config: AgentSessionConfig): PermissionRuleset {
       OpenCodeProviderOptionsSchema.parse(config.providerOptions ?? {}),
       undefined,
     ) ?? [];
-  const grants: PermissionRuleset = (config.toolPolicy?.preapproved ?? []).map((grant) => ({
-    action: `${grant.server.replace(/[^a-zA-Z0-9_-]/g, "_")}_${grant.tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
-    resource: "*",
-    effect: "allow",
-  }));
+  const denied = openCodeDeniedPermissions({
+    deniedTools: config.deniedTools ?? [],
+    mcpServers: Object.keys(config.mcpServers ?? {}),
+    sanitize: true,
+  });
+  const deniedNames = new Set(denied.map((rule) => rule.permission));
+  const grants: PermissionRuleset = (config.toolPolicy?.preapproved ?? [])
+    .map((grant) => ({
+      action: `${grant.server.replace(/[^a-zA-Z0-9_-]/g, "_")}_${grant.tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+      resource: "*",
+      effect: "allow" as const,
+    }))
+    .filter((grant) => !deniedNames.has(grant.action));
   return [
     ...grants,
-    ...rules.map((rule) => ({
-      action: nativePermissionAction(rule.permission),
-      resource: rule.pattern,
-      effect: rule.action,
+    ...rules
+      .map((rule) => ({
+        action: nativePermissionAction(rule.permission),
+        resource: rule.pattern,
+        effect: rule.action,
+      }))
+      .filter((rule) => !deniedNames.has(rule.action)),
+    ...denied.map((rule) => ({
+      action: rule.permission,
+      resource: "*",
+      effect: "deny" as const,
     })),
   ];
 }

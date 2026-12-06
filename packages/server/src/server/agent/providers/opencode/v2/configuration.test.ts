@@ -17,6 +17,23 @@ describe("OpenCode v2 permission rules", () => {
       { action: "subagent", resource: "*", effect: "ask" },
     ]);
   });
+
+  test("denies a tool by its session name and drops an allow for the same action", () => {
+    expect(
+      permissionRules({
+        provider: "opencode",
+        cwd: "/tmp/project",
+        deniedTools: ["local_beta", "bash"],
+        mcpServers: { local: { type: "stdio", command: "node", args: [] } },
+        providerOptions: { permission: { bash: "allow", question: "deny" } },
+        toolPolicy: { preapproved: [{ kind: "mcp", server: "local", tool: "beta" }] },
+      }),
+    ).toEqual([
+      { action: "question", resource: "*", effect: "deny" },
+      { action: "local_beta", resource: "*", effect: "deny" },
+      { action: "shell", resource: "*", effect: "deny" },
+    ]);
+  });
 });
 
 describe("OpenCode v2 helper isolation", () => {

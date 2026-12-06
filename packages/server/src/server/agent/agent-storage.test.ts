@@ -298,6 +298,21 @@ describe("AgentStorage", () => {
     expect(persisted.config?.providerOptions).toEqual({ allowedTools: ["Read"] });
   });
 
+  test("parseStoredAgentRecord keeps denied tools", () => {
+    const record = parseStoredAgentRecord({
+      id: "denied-tools",
+      provider: "opencode",
+      cwd: "/tmp/project",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      labels: {},
+      lastStatus: "closed",
+      config: { deniedTools: ["local_beta"] },
+    });
+    expect(record.config?.deniedTools).toEqual(["local_beta"]);
+    expect(buildSessionConfig(record)?.deniedTools).toEqual(["local_beta"]);
+  });
+
   test("parseStoredAgentRecord preserves ported transcript when healing oversize prompts", () => {
     const keyword = "pindamonhangaba";
     const portedBlock = `${PORTED_CONTEXT_MARKER} opencode. Continue it as if you had been the assistant.\n\nUser: remember ${keyword}`;

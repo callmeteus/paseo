@@ -124,6 +124,7 @@ import {
   type OpenCodeSubagentPresentationState,
 } from "./opencode/subagent-presentation.js";
 import type { ManagedProcessRegistry } from "../../managed-processes/managed-processes.js";
+import { openCodeDeniedPermissions } from "../denied-tools.js";
 import {
   buildOpenCodePermissionRules,
   OpenCodeProviderOptionsSchema,
@@ -1414,6 +1415,19 @@ function createSdkOpenCodeClient(options: { baseUrl: string; directory: string }
   return createOpencodeClient(options satisfies OpencodeClientConfig & { directory: string });
 }
 
+function logOpenCodeDeniedTools(
+  logger: Logger,
+  config: { deniedTools?: readonly string[]; mcpServers?: Record<string, unknown> },
+): void {
+  const denied = openCodeDeniedPermissions({
+    deniedTools: config.deniedTools ?? [],
+    mcpServers: Object.keys(config.mcpServers ?? {}),
+    sanitize: false,
+  });
+  if (denied.length === 0) return;
+  logger.info({ denied: denied.map((rule) => rule.permission) }, "OpenCode session denied tools");
+}
+
 export class OpenCodeAgentClient implements AgentClient {
   readonly provider = "opencode" as const;
   readonly capabilities: AgentCapabilityFlags;
@@ -1475,7 +1489,13 @@ export class OpenCodeAgentClient implements AgentClient {
     // rather than sent with each prompt, which drops them.
     const permission = options?.sideQuestion
       ? [{ permission: "*", pattern: "*", action: "deny" as const }]
-      : buildOpenCodePermissionRules(openCodeConfig.providerOptions, openCodeConfig.toolPolicy);
+      : buildOpenCodePermissionRules(
+          openCodeConfig.providerOptions,
+          openCodeConfig.toolPolicy,
+          openCodeConfig.deniedTools,
+          Object.keys(openCodeConfig.mcpServers ?? {}),
+        );
+    logOpenCodeDeniedTools(this.logger, openCodeConfig);
 
     try {
       // Creating the first session for a directory is part of OpenCode coming up, so it
@@ -1589,7 +1609,12 @@ export class OpenCodeAgentClient implements AgentClient {
     config: OpenCodeAgentConfig,
     sessionId: string,
   ): Promise<void> {
-    const permission = buildOpenCodePermissionRules(config.providerOptions, config.toolPolicy);
+    const permission = buildOpenCodePermissionRules(
+      config.providerOptions,
+      config.toolPolicy,
+      config.deniedTools,
+      Object.keys(config.mcpServers ?? {}),
+    );
     if (!permission) return;
     const response = readOpenCodeRecord(
       await client.session.update({ sessionID: sessionId, directory: config.cwd, permission }),

@@ -196,6 +196,13 @@ describe("toStoredAgentRecord", () => {
     expect(record.lastUserMessageAt).toBeNull();
   });
 
+  it("keeps denied tools on the stored config", () => {
+    const agent = createManagedAgent({
+      config: { deniedTools: ["local_beta"] },
+    });
+    expect(toStoredAgentRecord(agent).config?.deniedTools).toEqual(["local_beta"]);
+  });
+
   it("omits config when no serializable fields exist", () => {
     const agent = createManagedAgent({
       config: {

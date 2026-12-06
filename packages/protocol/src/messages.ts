@@ -705,6 +705,8 @@ const AgentSessionConfigSchema = z.object({
   title: z.string().trim().min(1).max(MAX_EXPLICIT_AGENT_TITLE_CHARS).optional().nullable(),
   providerOptions: ProviderOptionsSchema.optional(),
   toolPolicy: ToolPolicySchema.optional(),
+  // COMPAT(hubDeniedTools): added in v0.18.0, remove gate after 2027-12-05.
+  deniedTools: z.array(z.string().min(1)).max(200).optional(),
   systemPrompt: z.string().optional(),
   mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
 });
@@ -4197,6 +4199,8 @@ export const HubExecutionAgentCreateRequestSchema = z.object({
   featureValues: z.record(z.string(), z.unknown()).optional(),
   providerOptions: ProviderOptionsSchema.optional(),
   toolPolicy: ToolPolicySchema.optional(),
+  // COMPAT(hubDeniedTools): added in v0.18.0, remove gate after 2027-12-05.
+  deniedTools: z.array(z.string().min(1)).max(200).optional(),
   env: z.record(z.string(), z.string()).optional(),
   mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
   worktree: CreateAgentWorktreeTargetSchema.optional(),
@@ -4789,6 +4793,8 @@ export const ServerInfoStatusPayloadSchema = z
         hubMcpPreflight: z.boolean().optional(),
         // COMPAT(hubMcpElicitation): added in v0.18.0, remove gate after 2027-12-20.
         hubMcpElicitation: z.boolean().optional(),
+        // COMPAT(hubDeniedTools): added in v0.18.0, remove gate after 2027-12-05.
+        hubDeniedTools: z.boolean().optional(),
         // COMPAT(internalAgents): added in v0.9.0; remove gate after 2027-03-17.
         internalAgents: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
