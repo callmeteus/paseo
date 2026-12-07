@@ -3,12 +3,10 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Sparkles } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useShallow } from "zustand/shallow";
-import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { useSessionStore } from "@/stores/session-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import type { Theme } from "@/styles/theme";
+import { useMaestroWorkers, type MaestroWorker } from "./hooks";
 
 const ThemedArrow = withUnistyles(ArrowUpRight);
 const ThemedSparkles = withUnistyles(Sparkles);
@@ -22,6 +20,21 @@ interface WorkerRow {
   model: string | null;
   detail: string | null;
   attention: boolean;
+}
+
+function toWorkerRow(worker: MaestroWorker, t: (key: string) => string): WorkerRow {
+  return {
+    id: worker.id,
+    title: worker.title?.trim() || t("agentList.untitled"),
+    status: worker.status,
+    provider: worker.provider,
+    model: worker.model,
+    detail:
+      worker.lastError ||
+      (worker.turnOpen ? t("composer.maestroControl.thinking") : null) ||
+      worker.attentionReason,
+    attention: worker.attention,
+  };
 }
 
 function MaestroWorkerBlock({
@@ -73,31 +86,12 @@ export function MaestroWorkerBlocks({
   parentAgentId: string;
 }) {
   const { t } = useTranslation();
-  const workers = useSessionStore(
-    useShallow((state): WorkerRow[] => {
-      const agents = state.sessions[serverId]?.agents;
-      if (!agents) return [];
-      const rows: WorkerRow[] = [];
-      for (const agent of agents.values()) {
-        if (agent.archivedAt) continue;
-        if (getParentAgentIdFromLabels(agent.labels) !== parentAgentId) continue;
-        const detail =
-          agent.lastError?.trim() ||
-          (agent.turn.phase === "open" ? t("composer.maestroControl.thinking") : null) ||
-          (agent.attentionReason ? agent.attentionReason : null);
-        rows.push({
-          id: agent.id,
-          title: agent.title?.trim() || t("agentList.untitled"),
-          status: agent.status,
-          provider: agent.provider,
-          model: agent.model,
-          detail,
-          attention: agent.requiresAttention === true,
-        });
-      }
-      return rows.sort((a, b) => a.title.localeCompare(b.title));
-    }),
-  );
+  const sources = useMaestroWorkers(serverId, parentAgentId);
+  const workers = useMemo(() => {
+    const rows = sources.map((worker) => toWorkerRow(worker, t));
+    rows.sort((left, right) => left.title.localeCompare(right.title));
+    return rows;
+  }, [sources, t]);
 
   const onOpen = useCallback(
     (id: string) => {
