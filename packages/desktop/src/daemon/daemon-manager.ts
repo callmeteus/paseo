@@ -40,6 +40,7 @@ import {
   closeLocalTransportSession,
 } from "./local-transport.js";
 import { createNodeEntrypointInvocation, resolveDaemonRunnerEntrypoint } from "./runtime-paths.js";
+import { isDesktopDaemonPasswordConfigured, writeDesktopDaemonPassword } from "./password.js";
 import {
   ExternalCliCommandError,
   runExternalCliJsonCommand,
@@ -625,6 +626,17 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
       runningUnderARM64Translation: isRunningUnderARM64Translation(),
     }),
     desktop_daemon_status: () => resolveDesktopDaemonStatus(),
+    desktop_daemon_password_status: () => ({
+      configured: isDesktopDaemonPasswordConfigured(getPaseoHome()),
+    }),
+    set_desktop_daemon_password: (args) => {
+      const password = args?.password;
+      if (typeof password !== "string") {
+        throw new Error("Password cannot be empty.");
+      }
+      writeDesktopDaemonPassword(getPaseoHome(), password);
+      return { configured: true };
+    },
     desktop_local_credential: async (args) => {
       const instance = await readDaemonInstance(getPaseoHome());
       if (!instance?.desktopManaged || typeof args?.listen !== "string") return null;

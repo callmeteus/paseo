@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isBearerTokenValidAsync } from "@getpaseo/server/auth";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -171,6 +172,40 @@ describe("daemon-manager commands", () => {
 
     expect(status).toMatchObject({ serverId: "", status: "errored", pid: null });
     expect(status.error).toBeTruthy();
+  });
+
+  it("writes a daemon password hash without replacing the rest of the config", async () => {
+    mkdirSync(mocks.paseoHome);
+    writeFileSync(
+      path.join(mocks.paseoHome, "config.json"),
+      `${JSON.stringify({
+        version: 1,
+        daemon: { listen: "127.0.0.1:17000", relay: { enabled: false } },
+        app: { baseUrl: "https://app.paseo.sh" },
+      })}\n`,
+    );
+    const handlers = createDaemonCommandHandlers();
+
+    expect(handlers.desktop_daemon_password_status()).toEqual({ configured: false });
+    expect(handlers.set_desktop_daemon_password({ password: "shared-secret" })).toEqual({
+      configured: true,
+    });
+
+    const config = JSON.parse(readFileSync(path.join(mocks.paseoHome, "config.json"), "utf8"));
+    expect(config.daemon.listen).toBe("127.0.0.1:17000");
+    expect(config.daemon.relay.enabled).toBe(false);
+    expect(config.daemon.auth.password).not.toBe("shared-secret");
+    expect(config.daemon.auth.password).toMatch(/^\$2[aby]\$12\$/);
+    await expect(
+      isBearerTokenValidAsync({
+        password: config.daemon.auth.password,
+        token: "shared-secret",
+      }),
+    ).resolves.toBe(true);
+    expect(handlers.desktop_daemon_password_status()).toEqual({ configured: true });
+    expect(() => handlers.set_desktop_daemon_password({ password: "" })).toThrow(
+      "Password cannot be empty.",
+    );
   });
 
   it("returns a local credential only for its live managed daemon listen", async () => {

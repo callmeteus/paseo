@@ -59,6 +59,8 @@ requires a worker restart.
 Desktop dev (`npm run dev:desktop`) also binds its Electron-managed daemon to
 `0.0.0.0` and prints the tailnet URL. The same security note applies: without a
 daemon password, every device that can reach the tailnet address can control agents.
+The desktop host overview sets that password. Saving writes the hash and restarts
+the daemon so it loads; agents keep running.
 
 ## Nix desktop package
 

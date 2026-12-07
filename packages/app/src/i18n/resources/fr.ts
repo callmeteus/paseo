@@ -1931,6 +1931,24 @@ export const fr: TranslationResources = {
         copied: "Statut copié dans le presse-papiers.",
         fetchFailed: "Impossible de récupérer le statut du daemon : {{message}}",
       },
+      password: {
+        title: "Mot de passe du daemon",
+        hint: "Un autre appareil a besoin de ce mot de passe pour contrôler le daemon.",
+        set: "Définir",
+        change: "Modifier",
+        sheetTitle: "Mot de passe du daemon",
+        newLabel: "Nouveau mot de passe",
+        confirmLabel: "Confirmer le mot de passe",
+        empty: "Saisissez un mot de passe.",
+        mismatch: "Les mots de passe ne correspondent pas.",
+        save: "Enregistrer et redémarrer",
+        saving: "Enregistrement...",
+        restartHint:
+          "L'enregistrement redémarre le daemon pour que le mot de passe prenne effet. Les agents continuent.",
+        failed: "Impossible d'enregistrer le mot de passe du daemon.",
+        restartFailed:
+          "Le mot de passe a été enregistré. Redémarrez le daemon pour qu'il s'applique.",
+      },
       advancedSettings: "Paramètres avancés",
       openAdvancedSettings: "Ouvrir les paramètres avancés du daemon",
       versionMismatch:

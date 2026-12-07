@@ -11,6 +11,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-moda
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { isVersionMismatch } from "@/desktop/updates/desktop-updates";
+import { DaemonPasswordCard } from "@/desktop/components/daemon-password-card";
 import {
   getCliDaemonStatus,
   shouldUseDesktopDaemon,
@@ -313,7 +314,7 @@ function DaemonInfoCard(props: DaemonInfoCardProps) {
   );
 }
 
-export function LocalDaemonSection() {
+export function LocalDaemonSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const { theme } = useUnistyles();
   const showSection = shouldUseDesktopDaemon();
@@ -465,6 +466,8 @@ export function LocalDaemonSection() {
           ) : null}
         </>
       )}
+
+      <DaemonPasswordCard serverId={serverId} />
 
       <DaemonLogsModal
         visible={isLogsModalOpen}

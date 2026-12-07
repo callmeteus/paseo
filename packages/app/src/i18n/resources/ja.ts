@@ -1910,6 +1910,23 @@ export const ja: TranslationResources = {
         copied: "ステータスをクリップボードにコピーしました。",
         fetchFailed: "デーモンのステータスの取得に失敗しました: {{message}}",
       },
+      password: {
+        title: "デーモンのパスワード",
+        hint: "他の端末がこのデーモンを操作するには、このパスワードが必要です。",
+        set: "設定",
+        change: "変更",
+        sheetTitle: "デーモンのパスワード",
+        newLabel: "新しいパスワード",
+        confirmLabel: "パスワードの確認",
+        empty: "パスワードを入力してください。",
+        mismatch: "パスワードが一致しません。",
+        save: "保存して再起動",
+        saving: "保存しています...",
+        restartHint:
+          "保存するとデーモンが再起動し、パスワードが有効になります。エージェントはそのまま動きます。",
+        failed: "デーモンのパスワードを保存できませんでした。",
+        restartFailed: "パスワードは保存されました。使うにはデーモンを再起動してください。",
+      },
       advancedSettings: "詳細設定",
       openAdvancedSettings: "高度なデーモン設定を開く",
       versionMismatch:

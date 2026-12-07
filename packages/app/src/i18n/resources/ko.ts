@@ -1898,6 +1898,23 @@ export const ko: TranslationResources = {
         copied: "상태가 클립보드에 복사되었습니다.",
         fetchFailed: "데몬 상태를 가져오지 못했습니다: {{message}}",
       },
+      password: {
+        title: "데몬 비밀번호",
+        hint: "다른 기기가 이 데몬을 제어하려면 이 비밀번호가 필요합니다.",
+        set: "설정",
+        change: "변경",
+        sheetTitle: "데몬 비밀번호",
+        newLabel: "새 비밀번호",
+        confirmLabel: "비밀번호 확인",
+        empty: "비밀번호를 입력하세요.",
+        mismatch: "비밀번호가 일치하지 않습니다.",
+        save: "저장 후 다시 시작",
+        saving: "저장하는 중...",
+        restartHint:
+          "저장하면 비밀번호가 적용되도록 데몬이 다시 시작됩니다. 에이전트는 계속 실행됩니다.",
+        failed: "데몬 비밀번호를 저장하지 못했습니다.",
+        restartFailed: "비밀번호는 저장되었습니다. 사용하려면 데몬을 다시 시작하세요.",
+      },
       advancedSettings: "고급 설정",
       openAdvancedSettings: "고급 데몬 설정 열기",
       versionMismatch:

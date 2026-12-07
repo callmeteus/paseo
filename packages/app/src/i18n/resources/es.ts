@@ -1933,6 +1933,23 @@ export const es: TranslationResources = {
         copied: "Estado copiado al portapapeles.",
         fetchFailed: "No se pudo recuperar el estado del demonio:{{message}}",
       },
+      password: {
+        title: "Contraseña del daemon",
+        hint: "Otro dispositivo necesita esta contraseña para controlar el daemon.",
+        set: "Definir",
+        change: "Cambiar",
+        sheetTitle: "Contraseña del daemon",
+        newLabel: "Nueva contraseña",
+        confirmLabel: "Confirmar contraseña",
+        empty: "Escribe una contraseña.",
+        mismatch: "Las contraseñas no coinciden.",
+        save: "Guardar y reiniciar",
+        saving: "Guardando...",
+        restartHint:
+          "Guardar reinicia el daemon para que la contraseña entre en vigor. Los agentes siguen en marcha.",
+        failed: "No se pudo guardar la contraseña del daemon.",
+        restartFailed: "La contraseña se guardó. Reinicia el daemon para empezar a usarla.",
+      },
       advancedSettings: "Configuraciones avanzadas",
       openAdvancedSettings: "Abrir configuración avanzada del demonio",
       versionMismatch:

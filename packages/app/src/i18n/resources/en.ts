@@ -1920,6 +1920,23 @@ export const en = {
         copied: "Status copied to clipboard.",
         fetchFailed: "Failed to fetch daemon status: {{message}}",
       },
+      password: {
+        title: "Daemon password",
+        hint: "Another device needs this password to control the daemon.",
+        set: "Set",
+        change: "Change",
+        sheetTitle: "Daemon password",
+        newLabel: "New password",
+        confirmLabel: "Confirm password",
+        empty: "Enter a password.",
+        mismatch: "Passwords do not match.",
+        save: "Save and restart",
+        saving: "Saving...",
+        restartHint:
+          "Saving restarts the daemon so the password takes effect. Agents keep running.",
+        failed: "Could not save the daemon password.",
+        restartFailed: "The password was saved. Restart the daemon to start using it.",
+      },
       advancedSettings: "Advanced settings",
       openAdvancedSettings: "Open advanced daemon settings",
       versionMismatch:
