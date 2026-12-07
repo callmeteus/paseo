@@ -111,6 +111,7 @@ test("homolog install leaves a running Hub checkout untouched", async () => {
 test("homolog pulls a built Hub checkout and rebuilds when origin moved", async () => {
   const commands: HubInstallCommand[] = [];
   let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const tip = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
   const files = new Set(["/tmp/paseo-home/hub-app/.git", "/tmp/paseo-home/hub-app/dist/index.js"]);
   let started = false;
   let healthy = false;
@@ -125,8 +126,9 @@ test("homolog pulls a built Hub checkout and rebuilds when origin moved", async 
         if (args === "status --porcelain") return "";
         if (args === "rev-parse HEAD") return sha;
         if (args === "rev-parse --abbrev-ref HEAD") return "develop";
+        if (args.startsWith("ls-remote")) return `${tip}\trefs/heads/develop\n`;
         if (args.startsWith("merge")) {
-          sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+          sha = tip;
           return "";
         }
         return "";

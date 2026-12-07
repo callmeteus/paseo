@@ -1,3 +1,4 @@
+import { utimesSync } from "node:fs";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -103,5 +104,55 @@ describe("installHomologAppUpdate", () => {
     expect(gitCommands[0]).toContain("clone --branch develop");
     expect(installed).toMatch(/Paseo-0\.17\.0-beta\.1-amd64\.deb$/);
     expect(result.installed).toBe(true);
+  });
+
+  it("installs the deb the build just wrote, not an older installer left beside it", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-stale-deb-"));
+    directories.add(home);
+    const releaseDir = path.join(home, "homolog-src", "packages", "desktop", "release");
+    await mkdir(releaseDir, { recursive: true });
+    await writeFile(path.join(releaseDir, "Paseo-9.9.9-amd64.deb"), "old");
+    let installed: string | null = null;
+
+    const result = await installHomologAppUpdate({
+      paseoHome: home,
+      fileExists: () => false,
+      git: {
+        async run() {
+          return "";
+        },
+      },
+      npmInstall: async () => undefined,
+      buildDesktop: async (cwd) => {
+        const built = path.join(cwd, "packages", "desktop", "release");
+        await mkdir(built, { recursive: true });
+        await writeFile(path.join(built, "Paseo-0.17.0-beta.1-amd64.deb"), "new");
+      },
+      findDeb: (cwd) => findLinuxDeb(cwd),
+      reinstall: async (debPath) => {
+        installed = debPath;
+      },
+    });
+
+    expect(installed).toMatch(/Paseo-0\.17\.0-beta\.1-amd64\.deb$/);
+    expect(result.installed).toBe(true);
+  });
+});
+
+describe("findLinuxDeb", () => {
+  it("picks the newest file when an older installer sorts later by name", async () => {
+    const checkout = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-debs-"));
+    directories.add(checkout);
+    const releaseDir = path.join(checkout, "packages", "desktop", "release");
+    await mkdir(releaseDir, { recursive: true });
+    const older = path.join(releaseDir, "Paseo-9.9.9-amd64.deb");
+    const newer = path.join(releaseDir, "Paseo-0.17.0-beta.1-amd64.deb");
+    await writeFile(older, "old");
+    await writeFile(newer, "new");
+    const now = Date.now() / 1000;
+    utimesSync(older, now - 60, now - 60);
+    utimesSync(newer, now, now);
+
+    expect(findLinuxDeb(checkout)).toBe(newer);
   });
 });

@@ -131,22 +131,39 @@ export async function fastForwardHomologCheckout(
   await assertCleanTree(runner, input.cwd);
   await runner.run({
     command: "git",
-    args: ["fetch", "origin", input.branch],
-    cwd: input.cwd,
-  });
-  await runner.run({
-    command: "git",
     args: ["checkout", input.branch],
     cwd: input.cwd,
   });
-  await runner.run({
-    command: "git",
-    args: ["merge", "--ff-only", `origin/${input.branch}`],
-    cwd: input.cwd,
-  });
-  const sha = await localHeadSha(runner, input.cwd);
-  if (!sha) {
-    throw new Error(`Homolog checkout at ${input.cwd} has no HEAD after fast-forward.`);
+  // The update check offers this commit. Fetch that object instead of merging
+  // origin/<branch>, which can still name an older fetch.
+  const remoteSha = parseLsRemoteSha(
+    await runner.run({
+      command: "git",
+      args: ["ls-remote", "origin", `refs/heads/${input.branch}`],
+      cwd: input.cwd,
+    }),
+  );
+  if (!remoteSha) {
+    throw new Error(`Could not read origin/${input.branch} for ${input.cwd}.`);
   }
-  return sha;
+  const before = await localHeadSha(runner, input.cwd);
+  if (!before || !sameCommit(before, remoteSha)) {
+    await runner.run({
+      command: "git",
+      args: ["fetch", "origin", remoteSha],
+      cwd: input.cwd,
+    });
+    await runner.run({
+      command: "git",
+      args: ["merge", "--ff-only", "FETCH_HEAD"],
+      cwd: input.cwd,
+    });
+  }
+  const after = await localHeadSha(runner, input.cwd);
+  if (!after || !sameCommit(after, remoteSha)) {
+    throw new Error(
+      `Homolog checkout at ${input.cwd} is ${after ?? "missing"}, origin/${input.branch} is ${remoteSha}.`,
+    );
+  }
+  return after;
 }

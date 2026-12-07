@@ -58,9 +58,10 @@ prerelease and is not a stable channel.
 Homolog compiles this fork's `develop` branch on the host. Set
 `PASEO_UPDATE_CHANNEL=homolog` or `updates.channel: "homolog"` in
 `$PASEO_HOME/config.json`, or pick Homolog in desktop Settings. The desktop
-then fast-forwards `$PASEO_HOME/homolog-src` from `callmeteus/paseo` `develop`,
-runs `npm run build:desktop`, and reinstalls the Linux `.deb` with `pkexec`,
-because the desktop process has no terminal for `sudo`. Packaged builds
+then checks out the tip of `callmeteus/paseo` `develop` in
+`$PASEO_HOME/homolog-src` — the same commit the update check shows — runs
+`npm run build:desktop`, and reinstalls the `.deb` that build just wrote with
+`pkexec`, because the desktop process has no terminal for `sudo`. Packaged builds
 write `commit-stamp.json` next to the app resources so the UI can show
 `vX.Y.Z · abc1234 · 30 Nov 2026` without a `.git` directory. Stable and Beta
 keep `APP_UPDATES_DISABLED` so they never pull getpaseo releases.

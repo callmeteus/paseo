@@ -85,12 +85,56 @@ describe("fastForwardHomologCheckout", () => {
     await writeFile(path.join(origin, "README"), "two\n");
     git(origin, ["add", "README"]);
     git(origin, ["commit", "-m", "two"]);
-    const second = git(origin, ["rev-parse", "HEAD"]);
+    await writeFile(path.join(origin, "README"), "three\n");
+    git(origin, ["add", "README"]);
+    git(origin, ["commit", "-m", "three"]);
+    await writeFile(path.join(origin, "README"), "four\n");
+    git(origin, ["add", "README"]);
+    git(origin, ["commit", "-m", "four"]);
+    const tip = git(origin, ["rev-parse", "HEAD"]);
 
     expect(await fastForwardHomologCheckout(runner, { cwd: checkout, branch: "develop" })).toBe(
-      second,
+      tip,
     );
     expect(await localCommitDate(runner, checkout)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("fetches the commit ls-remote advertises when the checkout is behind", async () => {
+    const old = "a".repeat(40);
+    const tip = "c".repeat(40);
+    let head = old;
+    const commands: string[][] = [];
+    const scripted: HomologGitRunner = {
+      async run(command) {
+        commands.push([...command.args]);
+        const args = command.args.join(" ");
+        if (args === "status --porcelain") return "";
+        if (args === "checkout develop") return "";
+        if (args === "ls-remote origin refs/heads/develop") {
+          return `${tip}\trefs/heads/develop\n`;
+        }
+        if (args === "rev-parse HEAD") return `${head}\n`;
+        if (args === `fetch origin ${tip}`) return "";
+        if (args === "merge --ff-only FETCH_HEAD") {
+          head = tip;
+          return "";
+        }
+        throw new Error(`unexpected git ${args}`);
+      },
+    };
+
+    await expect(
+      fastForwardHomologCheckout(scripted, { cwd: "/src", branch: "develop" }),
+    ).resolves.toBe(tip);
+    expect(commands).toEqual([
+      ["status", "--porcelain"],
+      ["checkout", "develop"],
+      ["ls-remote", "origin", "refs/heads/develop"],
+      ["rev-parse", "HEAD"],
+      ["fetch", "origin", tip],
+      ["merge", "--ff-only", "FETCH_HEAD"],
+      ["rev-parse", "HEAD"],
+    ]);
   });
 
   it("refuses to fast-forward when the tree is dirty", async () => {

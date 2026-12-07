@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   HOMOLOG_BRANCH,
@@ -79,6 +79,7 @@ export async function installHomologAppUpdate(
     await fastForwardHomologCheckout(deps.git, { cwd: checkout, branch: HOMOLOG_BRANCH });
   }
   await deps.npmInstall(checkout);
+  await rm(path.join(checkout, "packages", "desktop", "release"), { recursive: true, force: true });
   await deps.buildDesktop(checkout);
   const debPath = deps.findDeb(checkout);
   if (!debPath) {
@@ -99,9 +100,14 @@ export async function installHomologAppUpdate(
 export function findLinuxDeb(checkout: string): string | null {
   const releaseDir = path.join(checkout, "packages", "desktop", "release");
   if (!existsSync(releaseDir)) return null;
-  const matches = readdirSync(releaseDir)
-    .filter((name) => /^Paseo-.*-amd64\.deb$/.test(name))
-    .sort();
-  const latest = matches.at(-1);
-  return latest ? path.join(releaseDir, latest) : null;
+  let newest: { filePath: string; mtimeMs: number } | null = null;
+  for (const name of readdirSync(releaseDir)) {
+    if (!/^Paseo-.*-amd64\.deb$/.test(name)) continue;
+    const filePath = path.join(releaseDir, name);
+    const mtimeMs = statSync(filePath).mtimeMs;
+    if (!newest || mtimeMs > newest.mtimeMs) {
+      newest = { filePath, mtimeMs };
+    }
+  }
+  return newest?.filePath ?? null;
 }
