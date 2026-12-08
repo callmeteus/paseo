@@ -1,8 +1,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { ActivityIndicator } from "react-native";
 import { Sparkles } from "lucide-react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,14 +11,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
-import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
+import type { AgentControlIconProps } from "@/agent-controls/icons";
+import {
+  AgentControlTriggerFace,
+  useAgentControlTriggerStyle,
+} from "@/composer/agent-controls/control";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
-import { toolbarContentSlot } from "@/components/ui/control-geometry";
 
-const ThemedSparkles = withUnistyles(Sparkles);
-const iconMapping = (theme: { colors: { foregroundMuted: string } }) => ({
-  color: theme.colors.foregroundMuted,
-});
+function PendingGlyph({ color }: AgentControlIconProps) {
+  return <ActivityIndicator size="small" color={color} />;
+}
 
 /**
  * Enters Maestro mode and chooses whether it works in one workspace or in all of
@@ -30,18 +31,27 @@ export function MaestroModeControl({
   serverId,
   isMaestro,
   scope,
+  surface = "toolbar",
 }: {
   agentId: string;
   serverId: string;
   isMaestro: boolean;
   scope: "workspace" | "all";
+  surface?: "toolbar" | "sheet";
 }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { glyphs } = useComposerControlLayout();
+  const { presentation } = useComposerControlLayout();
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const [pending, setPending] = useState(false);
   const [open, setOpen] = useState(false);
+  const disabled = !client || pending;
+  const triggerStyle = useAgentControlTriggerStyle({
+    surface,
+    showToolbarLabel: true,
+    open,
+    disabled,
+  });
 
   const select = useCallback(
     (mode: "maestro" | "agent", nextScope?: "workspace" | "all") => {
@@ -62,9 +72,10 @@ export function MaestroModeControl({
   const selectAll = useCallback(() => select("maestro", "all"), [select]);
   const exitMaestro = useCallback(() => select("agent"), [select]);
 
-  let label = t("composer.maestroControl.title");
+  const title = t("composer.maestroControl.title");
+  let value = title;
   if (isMaestro) {
-    label =
+    value =
       scope === "all" ? t("composer.maestroControl.all") : t("composer.maestroControl.workspace");
   }
 
@@ -72,25 +83,23 @@ export function MaestroModeControl({
     <DropdownMenu open={open} onOpenChange={setOpen} compactMode="sheet">
       <DropdownMenuTrigger
         testID="composer-maestro-mode-control"
-        disabled={!client || pending}
+        disabled={disabled}
         accessibilityLabel={t("composer.maestroControl.label")}
         accessibilityRole="button"
-        style={styles.button}
+        style={triggerStyle}
       >
-        <View style={styles.row}>
-          <ComposerToolbarGlyph role="label">
-            <ThemedSparkles
-              size={glyphs.label.size}
-              strokeWidth={glyphs.label.strokeWidth}
-              uniProps={iconMapping}
-            />
-          </ComposerToolbarGlyph>
-          <Text style={styles.label} numberOfLines={1}>
-            {label}
-          </Text>
-        </View>
+        <AgentControlTriggerFace
+          icon={pending ? PendingGlyph : Sparkles}
+          surface={surface}
+          label={surface === "sheet" ? title : value}
+          value={value}
+          showToolbarLabel
+          showSheetValue={surface === "sheet" && value !== title}
+          inlineCaret={surface === "toolbar" && presentation.showCarets}
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        side="top"
         align="end"
         offset={8}
         width={280}
@@ -121,27 +130,3 @@ export function MaestroModeControl({
     </DropdownMenu>
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  button: {
-    ...toolbarContentSlot(),
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-    borderRadius: theme.borderRadius.full,
-    backgroundColor: "transparent",
-    flexShrink: 0,
-  },
-  pressed: {
-    backgroundColor: theme.colors.surface2,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  label: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-  },
-}));

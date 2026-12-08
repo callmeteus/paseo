@@ -710,9 +710,15 @@ function ControlledAgentControls({
   );
   let chatModeLabel: string | null = null;
   if (agentId && serverId) {
-    chatModeLabel = isOpenUIChat
-      ? t("composer.chatModeToggle.chat")
-      : t("composer.chatModeToggle.agent");
+    if (isMaestroChat) chatModeLabel = t("composer.maestroControl.title");
+    else if (isOpenUIChat) chatModeLabel = t("composer.chatModeToggle.chat");
+    else chatModeLabel = t("composer.chatModeToggle.agent");
+  }
+  let maestroLabel: string | null = null;
+  if (supportsMaestro && agentId && serverId) {
+    if (!isMaestroChat) maestroLabel = t("composer.maestroControl.title");
+    else if (maestroScope === "all") maestroLabel = t("composer.maestroControl.all");
+    else maestroLabel = t("composer.maestroControl.workspace");
   }
   const controlPresence = useMemo(
     () => ({
@@ -723,6 +729,7 @@ function ControlledAgentControls({
       pluginItemsWidth,
       fontScale,
       chatModeLabel,
+      maestroLabel,
     }),
     [
       canSelectModel,
@@ -730,6 +737,7 @@ function ControlledAgentControls({
       chatModeLabel,
       featureControls,
       fontScale,
+      maestroLabel,
       modeControl,
       pluginItemsWidth,
     ],
@@ -1290,6 +1298,7 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
               serverId={chatModeServerId}
               isMaestro={chatModeIsMaestro}
               scope={chatModeMaestroScope}
+              surface="sheet"
             />
           ) : null}
         </>

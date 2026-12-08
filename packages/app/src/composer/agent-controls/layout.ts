@@ -31,6 +31,8 @@ export interface ComposerControlPresence {
   pluginItemsWidth: number;
   /** The trailing Chat/Agente label; null when no live agent owns the control. */
   chatModeLabel?: string | null;
+  /** The Maestro scope label beside Chat/Agente; null when the host has no Maestro. */
+  maestroLabel?: string | null;
   fontScale: number;
 }
 
@@ -97,6 +99,17 @@ function labelledChrome(geometry: ComposerToolbarGeometry): number {
   return geometry.labelPadding * 2 + geometry.glyphs.label.size + geometry.iconLabelGap;
 }
 
+/** A trailing mode picker's width. Full density adds the caret the trigger paints. */
+function trailingPickerWidth(
+  label: string,
+  fontScale: number,
+  geometry: ComposerToolbarGeometry,
+  withCaret: boolean,
+): number {
+  const caret = withCaret ? geometry.iconLabelGap + geometry.caretSize : 0;
+  return labelledChrome(geometry) + caret + estimateLabelWidth(label, fontScale);
+}
+
 function resolveFeatureControlWidth(
   feature: ComposerFeatureControlPresence,
   fontScale: number,
@@ -125,7 +138,10 @@ function resolveCondensedFloor(
     widths.push(geometry.controlSize);
   }
   if (controls.chatModeLabel) {
-    widths.push(chrome + estimateLabelWidth(controls.chatModeLabel, fontScale));
+    widths.push(trailingPickerWidth(controls.chatModeLabel, fontScale, geometry, false));
+  }
+  if (controls.maestroLabel) {
+    widths.push(trailingPickerWidth(controls.maestroLabel, fontScale, geometry, false));
   }
   return sumControlWidths(widths, geometry);
 }
@@ -146,7 +162,10 @@ function resolveFullFloor(
   }
   if (controls.pluginItemsWidth > 0) widths.push(controls.pluginItemsWidth);
   if (controls.chatModeLabel) {
-    widths.push(chrome + estimateLabelWidth(controls.chatModeLabel, fontScale));
+    widths.push(trailingPickerWidth(controls.chatModeLabel, fontScale, geometry, true));
+  }
+  if (controls.maestroLabel) {
+    widths.push(trailingPickerWidth(controls.maestroLabel, fontScale, geometry, true));
   }
   return sumControlWidths(widths, geometry);
 }
@@ -167,7 +186,10 @@ function resolveTightFloor(
     widths.push(geometry.controlSize);
   }
   if (controls.chatModeLabel) {
-    widths.push(labelledChrome(geometry) + estimateLabelWidth(controls.chatModeLabel, fontScale));
+    widths.push(trailingPickerWidth(controls.chatModeLabel, fontScale, geometry, false));
+  }
+  if (controls.maestroLabel) {
+    widths.push(trailingPickerWidth(controls.maestroLabel, fontScale, geometry, false));
   }
   return sumControlWidths(widths, geometry);
 }

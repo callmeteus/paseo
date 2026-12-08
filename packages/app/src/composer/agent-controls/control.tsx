@@ -1,11 +1,18 @@
 import { forwardRef, useCallback, type ComponentProps } from "react";
 import { Text, View, type PressableStateCallbackType } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { ChevronDown } from "lucide-react-native";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { toolbarContentSlot, toolbarSlot } from "@/components/ui/control-geometry";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
 import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
 import type { AgentControlIcon } from "@/agent-controls/icons";
+import { ICON_SIZE } from "@/styles/theme";
+
+const ThemedChevronDown = withUnistyles(ChevronDown);
+const chevronColorMapping = (theme: { colors: { foregroundMuted: string } }) => ({
+  color: theme.colors.foregroundMuted,
+});
 
 type AgentControlTriggerProps = Omit<
   ComponentProps<typeof ComboboxTrigger>,
@@ -23,10 +30,98 @@ type AgentControlTriggerProps = Omit<
   accessibilityLabel: string;
 };
 
+export interface AgentControlTriggerFaceProps {
+  icon: AgentControlIcon;
+  iconColor?: string;
+  surface: "toolbar" | "sheet";
+  label: string;
+  value?: string;
+  showToolbarLabel?: boolean;
+  /** Sheet rows name the field and put the current choice on the right. */
+  showSheetValue?: boolean;
+  /** A caret painted with the label. Combobox triggers use their own chevron instead. */
+  inlineCaret?: boolean;
+}
+
+/** The icon and label shared by every composer toolbar and sheet control. */
+export function AgentControlTriggerFace({
+  icon: Icon,
+  iconColor,
+  surface,
+  label,
+  value,
+  showToolbarLabel = true,
+  showSheetValue = true,
+  inlineCaret = false,
+}: AgentControlTriggerFaceProps) {
+  const { glyphs } = useComposerControlLayout();
+  const glyphRole = showToolbarLabel ? "label" : "icon";
+  const glyph = glyphs[glyphRole];
+  const isSheet = surface === "sheet";
+  const toolbarIconColor =
+    glyph.tone === "foreground" ? styles.iconColorForeground.color : styles.iconColor.color;
+  const resolvedIconColor = iconColor ?? (isSheet ? styles.iconColor.color : toolbarIconColor);
+  const showValue = isSheet ? showSheetValue : showToolbarLabel;
+
+  return (
+    <>
+      {isSheet ? (
+        <View style={styles.sheetGlyph}>
+          <Icon size={16} color={resolvedIconColor} />
+        </View>
+      ) : (
+        <ComposerToolbarGlyph role={glyphRole}>
+          <Icon size={glyph.size} strokeWidth={glyph.strokeWidth} color={resolvedIconColor} />
+        </ComposerToolbarGlyph>
+      )}
+      {isSheet ? (
+        <Text style={styles.sheetLabel} numberOfLines={1}>
+          {label}
+        </Text>
+      ) : null}
+      {showValue ? (
+        <Text style={isSheet ? styles.sheetValue : styles.toolbarValue} numberOfLines={1}>
+          {value ?? label}
+        </Text>
+      ) : null}
+      {inlineCaret ? (
+        <View style={styles.chevron}>
+          <ThemedChevronDown size={ICON_SIZE.sm} uniProps={chevronColorMapping} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+/** Pressable chrome for a composer control. Menu triggers use the same box as the combobox ones. */
+export function useAgentControlTriggerStyle({
+  surface,
+  showToolbarLabel = true,
+  open = false,
+  disabled = false,
+}: {
+  surface: "toolbar" | "sheet";
+  showToolbarLabel?: boolean;
+  open?: boolean;
+  disabled?: boolean;
+}) {
+  const isSheet = surface === "sheet";
+  return useCallback(
+    ({ pressed, hovered = false }: PressableStateCallbackType & { hovered?: boolean }) => [
+      isSheet ? styles.sheetRow : styles.toolbarControl,
+      !isSheet && !showToolbarLabel && styles.toolbarIconOnly,
+      hovered && (isSheet ? styles.sheetRowInteractive : styles.hovered),
+      (pressed || open) && (isSheet ? styles.sheetRowInteractive : styles.pressed),
+      disabled && styles.disabled,
+    ],
+    [disabled, isSheet, open, showToolbarLabel],
+  );
+}
+
 export const AgentControlTrigger = forwardRef<View, AgentControlTriggerProps>(
   function AgentControlTrigger(
     {
-      icon: Icon,
+      icon,
       iconColor,
       surface,
       label,
@@ -42,24 +137,12 @@ export const AgentControlTrigger = forwardRef<View, AgentControlTriggerProps>(
     },
     ref,
   ) {
-    const { glyphs } = useComposerControlLayout();
-    const glyphRole = showToolbarLabel ? "label" : "icon";
-    const glyph = glyphs[glyphRole];
-    const isSheet = surface === "sheet";
-    const toolbarIconColor =
-      glyph.tone === "foreground" ? styles.iconColorForeground.color : styles.iconColor.color;
-    const resolvedIconColor = iconColor ?? (isSheet ? styles.iconColor.color : toolbarIconColor);
-    const showValue = isSheet || showToolbarLabel;
-    const triggerStyle = useCallback(
-      ({ pressed, hovered }: PressableStateCallbackType) => [
-        isSheet ? styles.sheetRow : styles.toolbarControl,
-        !isSheet && !showToolbarLabel && styles.toolbarIconOnly,
-        hovered && (isSheet ? styles.sheetRowInteractive : styles.hovered),
-        (pressed || open) && (isSheet ? styles.sheetRowInteractive : styles.pressed),
-        disabled && styles.disabled,
-      ],
-      [disabled, isSheet, open, showToolbarLabel],
-    );
+    const triggerStyle = useAgentControlTriggerStyle({
+      surface,
+      showToolbarLabel,
+      open,
+      disabled: Boolean(disabled),
+    });
 
     return (
       <ComboboxTrigger
@@ -73,27 +156,16 @@ export const AgentControlTrigger = forwardRef<View, AgentControlTriggerProps>(
         accessibilityLabel={accessibilityLabel}
         testID={testID}
         chevron={showCaret ? undefined : null}
-        block={isSheet}
+        block={surface === "sheet"}
       >
-        {isSheet ? (
-          <View style={styles.sheetGlyph}>
-            <Icon size={16} color={resolvedIconColor} />
-          </View>
-        ) : (
-          <ComposerToolbarGlyph role={glyphRole}>
-            <Icon size={glyph.size} strokeWidth={glyph.strokeWidth} color={resolvedIconColor} />
-          </ComposerToolbarGlyph>
-        )}
-        {isSheet ? (
-          <Text style={styles.sheetLabel} numberOfLines={1}>
-            {label}
-          </Text>
-        ) : null}
-        {showValue ? (
-          <Text style={isSheet ? styles.sheetValue : styles.toolbarValue} numberOfLines={1}>
-            {value ?? label}
-          </Text>
-        ) : null}
+        <AgentControlTriggerFace
+          icon={icon}
+          iconColor={iconColor}
+          surface={surface}
+          label={label}
+          value={value}
+          showToolbarLabel={showToolbarLabel}
+        />
       </ComboboxTrigger>
     );
   },
@@ -173,5 +245,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   iconColorForeground: {
     color: theme.colors.foreground,
+  },
+  chevron: {
+    flexShrink: 0,
+    transform: [{ translateY: 1 }],
   },
 }));
