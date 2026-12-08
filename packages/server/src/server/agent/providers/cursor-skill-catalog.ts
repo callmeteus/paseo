@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 /**
  * Directories the Cursor ACP agent reads when it builds slash commands.
@@ -188,6 +188,11 @@ export function planSkillCatalogWatches(input: {
  * does not restart the agent on every keystroke. Creates and deletes of the
  * skill directory (or of `SKILL.md`) do reload.
  *
+ * Hidden entries never reload. Every `cursor-agent` start rewrites
+ * `skills-cursor/.sync-manifest.json` through a temp file and a rename; treating
+ * that as a catalog change reloads every idle chat, each reload starts another
+ * `cursor-agent`, and the daemon spawns processes in a loop.
+ *
  * @param input - Changed path, event type, and the catalog roots.
  * @returns Whether the open Cursor catalog should be read again.
  */
@@ -197,8 +202,15 @@ export function shouldReloadCursorSkillCatalog(input: {
   roots: readonly string[];
 }): boolean {
   const changed = resolve(input.changedPath);
-  const inside = input.roots.some((root) => isSameOrInside(root, changed));
-  if (!inside) return false;
+  const root = input.roots.find((candidate) => isSameOrInside(candidate, changed));
+  if (root === undefined) return false;
+  if (
+    relative(resolve(root), changed)
+      .split(sep)
+      .some((segment) => segment.startsWith("."))
+  ) {
+    return false;
+  }
   if (basename(changed) === CURSOR_SKILL_FILE_NAME) return true;
   return input.changeType !== "update";
 }

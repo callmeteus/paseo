@@ -148,6 +148,32 @@ describe("skill catalog reload rules", () => {
     ).toBe(true);
   });
 
+  test("ignores the sync manifest cursor-agent rewrites on every start", () => {
+    const builtin = join(parent, ".cursor", "skills-cursor");
+    for (const changedPath of [
+      join(builtin, ".sync-manifest.json"),
+      join(builtin, ".sync-manifest.json.1597891.d1a428ffde6b.tmp"),
+    ]) {
+      for (const changeType of ["create", "update", "delete"] as const) {
+        expect(shouldReloadCursorSkillCatalog({ changedPath, changeType, roots: [builtin] })).toBe(
+          false,
+        );
+      }
+    }
+    expect(
+      skillCatalogReloadScopes({
+        changes: [
+          { path: join(builtin, ".sync-manifest.json.1597891.d1a428ffde6b.tmp"), type: "create" },
+          { path: join(builtin, ".sync-manifest.json.1597891.d1a428ffde6b.tmp"), type: "delete" },
+          { path: join(builtin, ".sync-manifest.json"), type: "create" },
+        ],
+        userRoots: [builtin],
+        projects: [],
+        exists: gitExists([builtin]),
+      }),
+    ).toEqual([]);
+  });
+
   test("treats a parent appearing with the skill root already on disk as a reload", () => {
     const skills = join(parent, ".cursor", "skills");
     const scopes = skillCatalogReloadScopes({
