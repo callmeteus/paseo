@@ -31,6 +31,13 @@ const USAGE_LIMIT_PATTERN =
 // Cursor words an expired OAuth session.
 const AUTH_PATTERN =
   /(unauthori[sz]ed|\bauth(?:enticat|oriz)?\w*|oauth|api[ _-]?key|credential|login|sign[ -]?in|forbidden|(?:^|[^\d])(?:401|403)(?:[^\d]|$))/i;
+/**
+ * The ACP first-activity watchdog: the provider sent nothing after the prompt.
+ * The daemon appends the provider's advertised login methods as a hint, and
+ * Cursor always advertises one, so the hint alone does not mean a login failed.
+ * A slow start (an overloaded host, a long context compaction) reads the same.
+ */
+const NO_FIRST_ACTIVITY_PATTERN = /\bdid not start responding within \d+ms\b/i;
 const MODEL_PATTERN =
   /(model.*(?:not found|not available|unavailable|invalid)|invalid model|unknown model)/i;
 /**
@@ -89,6 +96,7 @@ export function isBillingNoticeText(text: string): boolean {
 
 export function classifyProviderError(message: string): ProviderErrorKind {
   if (CRASH_PATTERN.test(message)) return "crash";
+  if (NO_FIRST_ACTIVITY_PATTERN.test(message)) return "unknown";
   if (AUTH_PATTERN.test(message)) return "auth";
   if (MODEL_PATTERN.test(message)) return "model_unavailable";
   // An empty balance is not a rolling usage window: it needs credits, not a model switch.

@@ -91,6 +91,14 @@ describe("provider error classification", () => {
   it("classifies Cursor's authenticate wording as auth", () => {
     expect(classifyProviderError("Failed to authenticate: OAuth session expired")).toBe("auth");
   });
+
+  it("does not call a silent provider a login failure because of the auth hint", () => {
+    expect(
+      classifyProviderError(
+        "acp did not start responding within 45000ms. The provider may need authentication: Authenticate using existing Cursor login credentials. Run 'agent login' first if not logged in..",
+      ),
+    ).toBe("unknown");
+  });
 });
 
 describe("unprefixed provider failures", () => {
