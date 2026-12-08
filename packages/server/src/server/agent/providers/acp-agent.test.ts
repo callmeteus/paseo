@@ -4520,6 +4520,33 @@ title: Commit session-hooks changes on develop
     }
   });
 
+  test("Cursor gets room to compact a long chat before its first update", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession({ provider: "claude-acp", providerId: "cursor" });
+      const events: AgentStreamEvent[] = [];
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = {
+        prompt: () => new Promise<PromptResponse>(() => {}),
+        cancel: async () => {},
+      };
+      session.subscribe((event) => events.push(event));
+
+      const { turnId } = await session.startTurn("continue");
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(events.find((event) => event.type === "turn_failed")).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 45_000);
+      expect(events.find((event) => event.type === "turn_failed")).toMatchObject({
+        type: "turn_failed",
+        turnId,
+        error: expect.stringContaining("did not start responding within 300000ms"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("maps Cursor Create Plan to a plan timeline card from the saved file", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-create-plan-"));
     const planPath = path.join(dir, "LM payment load test-297bb657.plan.md");

@@ -587,6 +587,17 @@ function resolveTurnIdleLimitMs(provider: string, options: AgentRunOptions | und
 // otherwise broken. Fail early with an actionable message instead of leaving
 // the chat loading until the longer idle watchdog fires.
 const ACP_TURN_FIRST_ACTIVITY_TIMEOUT_MS = 45_000;
+// Cursor compacts a long chat before it answers, and its ACP adapter forwards
+// none of the summary progress, so the first update can take minutes. Failing
+// at 45s cancels the prompt, which throws the compaction away, and every retry
+// starts it over and fails the same way.
+const ACP_CURSOR_TURN_FIRST_ACTIVITY_TIMEOUT_MS = 5 * 60_000;
+
+function resolveTurnFirstActivityLimitMs(provider: string): number {
+  return provider === "cursor"
+    ? ACP_CURSOR_TURN_FIRST_ACTIVITY_TIMEOUT_MS
+    : ACP_TURN_FIRST_ACTIVITY_TIMEOUT_MS;
+}
 
 // Kilo's ACP server runs `git config --get remote.origin.url` through a shell
 // that inherits stdin on every LLM request. On Windows the inherited git
@@ -4914,6 +4925,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   private armTurnFirstActivityTimeout(turnId: string): void {
     this.clearTurnFirstActivityTimeout();
+    const limitMs = resolveTurnFirstActivityLimitMs(this.providerId);
     this.turnFirstActivityTimeout = setTimeout(() => {
       this.turnFirstActivityTimeout = null;
       if (this.activeForegroundTurnId !== turnId) return;
@@ -4926,7 +4938,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
             .map((method) => method.description ?? method.name)
             .join("; ")}.`
         : "";
-      const message = `${this.config.provider} did not start responding within ${ACP_TURN_FIRST_ACTIVITY_TIMEOUT_MS}ms.${authHint}`;
+      const message = `${this.config.provider} did not start responding within ${limitMs}ms.${authHint}`;
       if (this.connection && this.sessionId) {
         void this.connection.cancel({ sessionId: this.sessionId }).catch(() => undefined);
       }
@@ -4937,7 +4949,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         diagnostic: this.collectDiagnostic(message),
         turnId,
       });
-    }, ACP_TURN_FIRST_ACTIVITY_TIMEOUT_MS);
+    }, limitMs);
   }
 
   private clearTurnFirstActivityTimeout(): void {
