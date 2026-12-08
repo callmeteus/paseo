@@ -36,6 +36,7 @@ import { createAgentMessageDelivery } from "./agent-messages/index.js";
 import { AgentTurnBusyError, sendPreparedPromptToAgent, startAgentRun } from "./agent-prompt.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
 import { GOAL_COMPLETE_MARKER, GOAL_SLASH_COMMAND } from "./agent-goal.js";
+import { MAESTRO_CHAT_LABEL } from "@getpaseo/protocol/maestro";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 import type {
@@ -15542,6 +15543,109 @@ test("daemon-level goal auto-continues after a completed turn and stops on the c
   } finally {
     await manager.flush().catch(() => undefined);
     await workdirStorage.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("an active goal still auto-continues when the chat is busy at the end of the turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-goal-busy-"));
+  let session: GoalWatchSession | null = null;
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      session = new GoalWatchSession(config);
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    let block = false;
+    const hasInFlightRun = manager.hasInFlightRun.bind(manager);
+    manager.hasInFlightRun = (agentId: string) =>
+      (block && agentId === agent.id) || hasInFlightRun(agentId);
+    const completed = waitForAgentStream(manager, agent.id, (event) => {
+      if (event.type === "turn_completed") block = true;
+      return event.type === "turn_completed";
+    });
+    await startAgentRun(manager, agent.id, "/goal probe the network", logger);
+    await completed;
+
+    // Past the first continuation delay the chat still looks busy, so the
+    // watcher must keep the goal armed instead of dropping it.
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
+    expect(session!.prompts).toHaveLength(1);
+    block = false;
+
+    await vi.waitFor(
+      () => {
+        expect(session!.prompts).toHaveLength(2);
+        expect(String(session!.prompts[1])).toContain("No new user message is pending");
+      },
+      { timeout: 10_000, interval: 100 },
+    );
+  } finally {
+    await manager.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a maestro digest labels the placeholder ledger and lists live workers", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-maestro-digest-"));
+  const home = join(workdir, "paseo-home");
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    paseoHome: home,
+    logger,
+  });
+
+  try {
+    const parent = await manager.createAgent(
+      { provider: "codex", cwd: workdir, title: "Maestro" },
+      undefined,
+      { workspaceId: undefined, labels: { [MAESTRO_CHAT_LABEL]: "1" } },
+    );
+    const child = await manager.createAgent(
+      { provider: "codex", cwd: workdir, title: "w1.1 scout" },
+      undefined,
+      {
+        workspaceId: undefined,
+        labels: { [PARENT_AGENT_ID_LABEL]: parent.id },
+      },
+    );
+    const ledger = join(home, "maestro", "chats", parent.id);
+    mkdirSync(ledger, { recursive: true });
+    writeFileSync(
+      join(ledger, "run.json"),
+      JSON.stringify(
+        {
+          chatId: parent.id,
+          createdAt: "2026-12-07T20:45:59.067Z",
+          phase: "intake",
+          workers: [],
+        },
+        null,
+        2,
+      ),
+    );
+
+    const plan = await manager.planMaestroTurn(parent.id, "status");
+    expect(plan?.submittedPromptText).toBe("status");
+    expect(plan?.prompt).toContain("daemon placeholder written when the chat started");
+    expect(plan?.prompt).toContain(child.id);
+    expect(plan?.prompt).toContain("w1.1 scout");
+
+    writeFileSync(
+      join(ledger, "run.json"),
+      JSON.stringify({ phase: "delegate", workers: [{ id: "w1.1" }] }),
+    );
+    const updated = await manager.planMaestroTurn(parent.id, "status");
+    expect(updated?.prompt).not.toContain("daemon placeholder");
+    expect(updated?.prompt).toContain("live worker chats:");
+  } finally {
+    await manager.flush().catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }
 });

@@ -163,7 +163,11 @@ export class MaestroSkillService {
    * The system prompt is the upstream SKILL.md plus the Paseo-specific contract.
    * Falls back to a short inline contract when the download has never succeeded.
    */
-  async systemPrompt(input: { scope: "workspace" | "all"; cwd: string }): Promise<string> {
+  async systemPrompt(input: {
+    scope: "workspace" | "all";
+    cwd: string;
+    ledgerDirectory?: string;
+  }): Promise<string> {
     let skill = "";
     try {
       skill = await readFile(path.join(this.skillDirectory, "SKILL.md"), "utf8");
@@ -184,7 +188,9 @@ export class MaestroSkillService {
       "Prefira modelos com contexto maior para manter mais informação, exceto quando o usuário escolher outro modelo.",
       MAESTRO_CONTEXT_RECOMMENDATION,
       scopeLine,
-      "Mantenha o ledger deste chat em todas as viradas: ele é a sua memória após compactação.",
+      input.ledgerDirectory
+        ? `Ledger deste chat: ${input.ledgerDirectory}. Escreva run.json, workers.jsonl e os demais arquivos desse diretório em toda virada. Esse diretório substitui o ledger da skill.`
+        : "Mantenha o ledger deste chat em todas as viradas: ele é a sua memória após compactação.",
     ].join("\n");
   }
 

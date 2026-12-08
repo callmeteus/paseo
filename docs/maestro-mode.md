@@ -15,7 +15,7 @@ The mode lives on chat labels, like the OpenUI label:
 - `paseo.maestro = "1"` marks a Maestro chat.
 - `paseo.maestro.scope = "workspace" | "all"` controls whether workers may be created in the current workspace only or in any workspace.
 
-Each Maestro chat has a ledger at `$PASEO_HOME/maestro/chats/<agent-id>/`. The daemon creates `run.json` on entry. Maestro writes the rest of the ledger (`workers.jsonl`, decisions, review files) from its own tools. On every user turn the daemon reads `run.json` and the last 20 `workers.jsonl` lines and attaches a short digest to the provider prompt. That is what keeps the run trackable after context compaction.
+Each Maestro chat has a ledger at `$PASEO_HOME/maestro/chats/<agent-id>/`. The host section of the system prompt names that directory, and it replaces the ledger path in the upstream skill. The daemon creates `run.json` on entry. Maestro writes the rest of the ledger (`workers.jsonl`, decisions, review files) there. On every user turn the daemon reads `run.json` and the last 20 `workers.jsonl` lines and attaches a short digest to the provider prompt, including the live worker chats. An untouched placeholder `run.json` is labeled as the file created when the chat started. That digest is what keeps the run trackable after context compaction.
 
 ## UI
 

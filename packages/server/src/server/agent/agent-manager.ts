@@ -6,7 +6,7 @@ import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { deleteSideChat } from "./side-chat-store.js";
 import { HUB_AUTOMATION_CHAT_INSTRUCTION } from "./tools/hub-automation-tools.js";
-import { startAgentRun } from "./agent-prompt.js";
+import { AgentTurnBusyError, startAgentRun } from "./agent-prompt.js";
 import { cursorRulesAddition } from "./providers/opencode/v2/cursor-rules.mjs";
 import { resolveCrashRecovery } from "./agent-crash-recovery.js";
 import { persistAcpCreatePlan } from "./providers/acp-create-plan.js";
@@ -1128,6 +1128,33 @@ interface SteerEventBarrier {
 const BUSY_STATUSES: Set<AgentLifecycleStatus> = new Set(["initializing", "running"]);
 const AgentIdSchema = z.guid();
 
+const MAESTRO_LEDGER_PLACEHOLDER_KEYS = new Set(["chatId", "createdAt", "phase", "workers"]);
+
+function isGoalContinuationBusy(error: unknown): boolean {
+  return (
+    error instanceof AgentTurnBusyError ||
+    (error instanceof Error && error.message.includes("already has an active run"))
+  );
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The run.json the daemon writes when a Maestro chat starts, before Maestro updates it. */
+function isDaemonMaestroLedgerPlaceholder(run: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(run);
+    if (!isJsonRecord(parsed)) return false;
+    if (parsed.phase !== "intake" || !Array.isArray(parsed.workers) || parsed.workers.length > 0) {
+      return false;
+    }
+    return Object.keys(parsed).every((key) => MAESTRO_LEDGER_PLACEHOLDER_KEYS.has(key));
+  } catch {
+    return false;
+  }
+}
+
 function isAgentBusy(status: AgentLifecycleStatus): boolean {
   return BUSY_STATUSES.has(status);
 }
@@ -1377,6 +1404,11 @@ export class AgentManager {
   private readonly goalContinuationTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly goalAutoContinueCounts = new Map<string, number>();
   private readonly goalContinuationInFlight = new Set<string>();
+  /**
+   * Bumped when a continuation is cancelled. A timer that already fired must not
+   * start or re-arm after the user interrupts, pauses, or clears the goal.
+   */
+  private readonly goalContinuationEpoch = new Map<string, number>();
   /** Bounded daemon retries for provider crashes, keyed by agent id and error. */
   private readonly crashRecoveryAttempts = new Map<string, number>();
   private readonly crashRecoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -2444,7 +2476,11 @@ export class AgentManager {
       const scope = options.labels?.[MAESTRO_SCOPE_LABEL] === "all" ? "all" : "workspace";
       launchConfig = this.appendSystemPromptText(
         launchConfig,
-        await this.maestroSkill.systemPrompt({ scope, cwd: storedConfig.cwd }),
+        await this.maestroSkill.systemPrompt({
+          scope,
+          cwd: storedConfig.cwd,
+          ledgerDirectory: this.maestroLedgerDirectory(resolvedAgentId) ?? undefined,
+        }),
       );
       await this.ensureMaestroLedger(resolvedAgentId);
     }
@@ -3520,7 +3556,11 @@ export class AgentManager {
     scope: MaestroScope,
   ): Promise<string> {
     if (!this.maestroSkill) throw new Error("Maestro skill is unavailable on this daemon");
-    const prompt = await this.maestroSkill.systemPrompt({ scope, cwd: live.cwd });
+    const prompt = await this.maestroSkill.systemPrompt({
+      scope,
+      cwd: live.cwd,
+      ledgerDirectory: this.maestroLedgerDirectory(agentId) ?? undefined,
+    });
     await this.ensureMaestroLedger(agentId);
     return prompt;
   }
@@ -3576,18 +3616,38 @@ export class AgentManager {
       }
     };
     const [run, workers] = await Promise.all([read("run.json"), read("workers.jsonl")]);
+    const text = this.maestroLedgerDigest(agentId, run, workers).slice(0, 4000);
+    return {
+      prompt: `${prompt}\n\n[MAESTRO_LEDGER]\n${text}\n[/MAESTRO_LEDGER]`,
+      submittedPromptText: prompt,
+    };
+  }
+
+  private maestroLedgerDigest(agentId: string, run: string, workers: string): string {
     const workerLines = workers
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0)
       .slice(-20);
     const digest = [`run.json: ${run.trim() || "(empty)"}`];
+    if (isDaemonMaestroLedgerPlaceholder(run)) {
+      digest.push("run.json is the daemon placeholder written when the chat started.");
+    }
     if (workerLines.length > 0) digest.push(`workers.jsonl (latest):\n${workerLines.join("\n")}`);
-    const text = digest.join("\n").slice(0, 4000);
-    return {
-      prompt: `${prompt}\n\n[MAESTRO_LEDGER]\n${text}\n[/MAESTRO_LEDGER]`,
-      submittedPromptText: prompt,
-    };
+    const liveWorkers = this.describeLiveMaestroWorkers(agentId);
+    if (liveWorkers.length > 0) digest.push(`live worker chats:\n${liveWorkers.join("\n")}`);
+    return digest.join("\n");
+  }
+
+  private describeLiveMaestroWorkers(parentAgentId: string): string[] {
+    const lines: string[] = [];
+    for (const child of this.agents.values()) {
+      if (getParentAgentIdFromLabels(child.labels) !== parentAgentId) continue;
+      const title = child.config.title?.trim() || child.id;
+      lines.push(`- ${child.id} ${child.lifecycle} ${title}`);
+    }
+    lines.sort();
+    return lines;
   }
 
   private async applyLiveWorkflowMode(
@@ -4535,13 +4595,23 @@ export class AgentManager {
   private async afterCompletedForegroundTurn(agent: ActiveManagedAgent): Promise<void> {
     const goal = agent.goal;
     if (!goal || goal.status !== "active") return;
-    const lastText = await this.getLastAssistantMessage(agent.id);
+    let lastText: string | null = null;
+    try {
+      lastText = await this.getLastAssistantMessage(agent.id);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, agentId: agent.id },
+        "agent.manager.goal.continuation_read_failed",
+      );
+    }
     const failure = lastText ? readProviderErrorText(lastText) : null;
     if (failure) {
       this.pauseAgentGoal(agent.id, `Provider could not run: ${failure}`);
       return;
     }
-    this.scheduleGoalContinuation(agent);
+    const current = this.agents.get(agent.id);
+    if (!current) return;
+    this.scheduleGoalContinuation(current);
   }
 
   private scheduleGoalContinuation(agent: ActiveManagedAgent): void {
@@ -4551,7 +4621,6 @@ export class AgentManager {
     if (this.goalContinuationTimers.has(agentId) || this.goalContinuationInFlight.has(agentId)) {
       return;
     }
-    if (this.hasInFlightRun(agentId) || agent.pendingReplacement) return;
     const previousCount = this.goalAutoContinueCounts.get(agentId) ?? 0;
     if (previousCount >= AgentManager.MAX_GOAL_AUTO_CONTINUATIONS) {
       this.goalAutoContinueCounts.delete(agentId);
@@ -4567,8 +4636,19 @@ export class AgentManager {
       this.markGoalAttention(agent, "goal-paused");
       return;
     }
+    // A run that has not settled yet, or a turn that is still open, used to
+    // return here and leave the goal idle until the next user message.
+    this.armGoalContinuationTimer(agentId, goal);
+  }
+
+  private armGoalContinuationTimer(agentId: string, goal: AgentGoal): void {
+    if (this.goalContinuationTimers.has(agentId) || this.goalContinuationInFlight.has(agentId)) {
+      return;
+    }
+    const epoch = this.goalContinuationEpoch.get(agentId) ?? 0;
     const timer = setTimeout(() => {
       this.goalContinuationTimers.delete(agentId);
+      if ((this.goalContinuationEpoch.get(agentId) ?? 0) !== epoch) return;
       void this.fireGoalContinuation(agentId, goal);
     }, AgentManager.GOAL_CONTINUATION_DELAY_MS);
     timer.unref?.();
@@ -4581,31 +4661,70 @@ export class AgentManager {
       clearTimeout(timer);
       this.goalContinuationTimers.delete(agentId);
     }
+    this.goalContinuationEpoch.set(agentId, (this.goalContinuationEpoch.get(agentId) ?? 0) + 1);
+  }
+
+  private goalContinuationWasCancelled(agentId: string, epoch: number): boolean {
+    return (this.goalContinuationEpoch.get(agentId) ?? 0) !== epoch;
+  }
+
+  private deferGoalContinuation(agentId: string, goal: AgentGoal, epoch: number): void {
+    if (this.goalContinuationWasCancelled(agentId, epoch)) return;
+    this.armGoalContinuationTimer(agentId, goal);
   }
 
   private async fireGoalContinuation(agentId: string, scheduledGoal: AgentGoal): Promise<void> {
+    const epoch = this.goalContinuationEpoch.get(agentId) ?? 0;
     const agent = this.agents.get(agentId);
     if (!agent) return;
     // The goal may have been set, paused, or cleared between scheduling and firing.
     const goal = agent.goal ?? scheduledGoal;
     if (goal.status !== "active") return;
-    if (agent.lifecycle !== "idle") return;
-    if (this.goalContinuationInFlight.has(agentId)) return;
-    if (this.hasInFlightRun(agentId) || agent.pendingReplacement) return;
-    const lastAssistantText = await this.getLastAssistantMessage(agentId);
-    if (lastAssistantText && isGoalCompleteText(lastAssistantText)) {
-      this.clearAgentGoal(agent);
-      this.goalAutoContinueCounts.delete(agentId);
-      await this.appendTimelineItem(agentId, {
-        type: "notification",
-        level: "info",
-        message: formatGoalComplete(goal),
-      });
-      this.markGoalAttention(agent, "goal-complete");
+    if (this.goalContinuationWasCancelled(agentId, epoch)) return;
+    if (this.shouldDeferGoalContinuation(agent)) {
+      this.deferGoalContinuation(agentId, goal, epoch);
       return;
     }
+    let lastAssistantText: string | null = null;
+    try {
+      lastAssistantText = await this.getLastAssistantMessage(agentId);
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "agent.manager.goal.continuation_read_failed");
+    }
+    if (this.goalContinuationWasCancelled(agentId, epoch)) return;
+    const current = this.agents.get(agentId);
+    if (!current || current.goal?.status !== "active") return;
+    if (this.shouldDeferGoalContinuation(current)) {
+      this.deferGoalContinuation(agentId, current.goal, epoch);
+      return;
+    }
+    if (await this.finishGoalIfMarked(current, goal, lastAssistantText)) return;
+    const retryWhenIdle = await this.runGoalContinuation(agentId, goal);
+    if (retryWhenIdle) this.deferGoalContinuation(agentId, goal, epoch);
+  }
+
+  private async finishGoalIfMarked(
+    agent: ActiveManagedAgent,
+    goal: AgentGoal,
+    lastAssistantText: string | null,
+  ): Promise<boolean> {
+    if (!lastAssistantText || !isGoalCompleteText(lastAssistantText)) return false;
+    this.clearAgentGoal(agent);
+    this.goalAutoContinueCounts.delete(agent.id);
+    await this.appendTimelineItem(agent.id, {
+      type: "notification",
+      level: "info",
+      message: formatGoalComplete(goal),
+    });
+    this.markGoalAttention(agent, "goal-complete");
+    return true;
+  }
+
+  /** Starts the continuation turn. Returns true when a busy agent should be retried. */
+  private async runGoalContinuation(agentId: string, goal: AgentGoal): Promise<boolean> {
     this.goalContinuationInFlight.add(agentId);
     this.goalAutoContinueCounts.set(agentId, (this.goalAutoContinueCounts.get(agentId) ?? 0) + 1);
+    let retryWhenIdle = false;
     try {
       await startAgentRun(this, agentId, buildGoalAutoContinuationPrompt(goal), this.logger);
     } catch (error) {
@@ -4616,9 +4735,26 @@ export class AgentManager {
         },
         "agent.manager.goal.continuation_failed",
       );
+      // A busy agent rejected the turn before it started. That attempt did not
+      // run, so it must not spend the continuation cap, and the goal stays armed.
+      if (isGoalContinuationBusy(error)) {
+        const spent = this.goalAutoContinueCounts.get(agentId) ?? 1;
+        this.goalAutoContinueCounts.set(agentId, Math.max(0, spent - 1));
+        retryWhenIdle = true;
+      }
     } finally {
       this.goalContinuationInFlight.delete(agentId);
     }
+    return retryWhenIdle;
+  }
+
+  private shouldDeferGoalContinuation(agent: ActiveManagedAgent): boolean {
+    return (
+      agent.lifecycle !== "idle" ||
+      agent.pendingReplacement ||
+      this.goalContinuationInFlight.has(agent.id) ||
+      this.hasInFlightRun(agent.id)
+    );
   }
 
   private buildGoalOutOfBandHandler(

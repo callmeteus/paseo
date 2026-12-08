@@ -64,6 +64,15 @@ describe("MaestroSkillService", () => {
     expect(prompt).toContain("You orchestrate.");
     expect(prompt).toContain("todos os workspaces");
     expect(prompt).toContain("create_agent");
+    expect(prompt).toContain("Mantenha o ledger deste chat");
+
+    const named = await service.systemPrompt({
+      scope: "workspace",
+      cwd: "/workspace",
+      ledgerDirectory: "/tmp/paseo/maestro/chats/agent-1",
+    });
+    expect(named).toContain("/tmp/paseo/maestro/chats/agent-1");
+    expect(named).toContain("substitui o ledger da skill");
   });
 
   it("keeps the local copy when GitHub fails", async () => {
