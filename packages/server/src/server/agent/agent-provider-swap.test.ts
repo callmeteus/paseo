@@ -180,12 +180,30 @@ describe("swapAgentProvider", () => {
     const result = await swapAgentProvider({
       storage,
       agentId: "agent-1",
-      targetProvider: "claude",
+      targetProvider: "codex",
       targetModel: null,
       previousItems: longHistory,
     });
     const prompt = (await storage.get(result.newAgentId))?.config?.systemPrompt ?? "";
     expect(prompt.length).toBeLessThanOrEqual(48_000);
+    expect(prompt).toContain("ported from opencode");
+  });
+
+  it("caps the ported system prompt for Claude at its own, larger limit", async () => {
+    await seed();
+    const longHistory = Array.from({ length: 400 }, (_, index) => ({
+      type: "user_message" as const,
+      text: `message ${index} `.repeat(30),
+    }));
+    const result = await swapAgentProvider({
+      storage,
+      agentId: "agent-1",
+      targetProvider: "claude",
+      targetModel: null,
+      previousItems: longHistory,
+    });
+    const prompt = (await storage.get(result.newAgentId))?.config?.systemPrompt ?? "";
+    expect(prompt.length).toBeLessThanOrEqual(120_000);
     expect(prompt).toContain("ported from opencode");
   });
 
@@ -276,6 +294,79 @@ describe("swapAgentProvider", () => {
 });
 
 describe("buildPortingTranscript", () => {
+  it("drops Cursor rules, the Maestro ledger, goal boilerplate and provider failure lines", () => {
+    const transcript = buildPortingTranscript([
+      {
+        type: "user_message",
+        text: `<cursor-rules>\n${"rule ".repeat(3000)}\n</cursor-rules>\n\nO que falta pro Nomad?`,
+      },
+      { type: "assistant_message", text: "Falta o plugin do alvo." },
+      {
+        type: "user_message",
+        text: "<paseo-goal>\nThe user set a persistent goal.\nGoal: subir o autoscaler\nBoilerplate\n</paseo-goal>\n\nfoca no scale\n\n[MAESTRO_LEDGER]\nrun.json: {}\n[/MAESTRO_LEDGER]",
+      },
+      { type: "assistant_message", text: "\n\nAdd a payment method to continue" },
+    ]);
+
+    expect(transcript).toContain("User: O que falta pro Nomad?");
+    expect(transcript).toContain("Assistant: Falta o plugin do alvo.");
+    expect(transcript).toContain("Goal: subir o autoscaler");
+    expect(transcript).toContain("foca no scale");
+    expect(transcript).not.toContain("rule rule");
+    expect(transcript).not.toContain("MAESTRO_LEDGER");
+    expect(transcript).not.toContain("Boilerplate");
+    expect(transcript).not.toContain("payment method");
+  });
+
+  it("keeps a long conversation whole for Claude but trims it for OpenCode", async () => {
+    const items = Array.from({ length: 60 }, (_, index) => [
+      { type: "user_message" as const, text: `pergunta ${index}` },
+      { type: "assistant_message" as const, text: `resposta ${index} ${"x".repeat(800)}` },
+    ]).flat();
+    const dir = mkdtempSync(path.join(os.tmpdir(), "paseo-swap-limit-"));
+    try {
+      const storage = new AgentStorage(dir, createTestLogger());
+      const base = {
+        id: "src",
+        provider: "cursor",
+        cwd: "/tmp/limit",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        lastActivityAt: "2026-01-01T00:00:00.000Z",
+        lastStatus: "idle" as const,
+        config: { model: "m" },
+      };
+      await storage.upsert(base);
+      const toClaude = await swapAgentProvider({
+        storage,
+        agentId: "src",
+        targetProvider: "claude",
+        targetModel: "claude-sonnet-5-5",
+        previousItems: items,
+        archivePrevious: false,
+      });
+      await storage.upsert({ ...base, id: "src2" });
+      const toOpenCode = await swapAgentProvider({
+        storage,
+        agentId: "src2",
+        targetProvider: "opencode",
+        targetModel: "m",
+        previousItems: items,
+        archivePrevious: false,
+      });
+      const claudePrompt = (await storage.get(toClaude.newAgentId))?.config?.systemPrompt ?? "";
+      const openCodePrompt = (await storage.get(toOpenCode.newAgentId))?.config?.systemPrompt ?? "";
+
+      expect(claudePrompt).toContain("pergunta 0");
+      expect(claudePrompt).toContain("pergunta 59");
+      expect(claudePrompt).not.toContain("earlier turns omitted");
+      expect(openCodePrompt).toContain("earlier turns omitted");
+      expect(openCodePrompt.length).toBeLessThanOrEqual(48_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("renders user and assistant messages with a blank line between turns", () => {
     expect(
       buildPortingTranscript([

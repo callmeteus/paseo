@@ -2,6 +2,24 @@
 export const MAX_COMPOSED_SYSTEM_PROMPT_CHARS = 48_000;
 
 /**
+ * The 48k cap exists because OpenCode answers 413 to larger instructions. Claude appends the
+ * text to its own system prompt and has no such limit, so it gets more room; a ported
+ * transcript and a long skill no longer compete for the same 48k there.
+ */
+const PROVIDER_SYSTEM_PROMPT_LIMITS: Readonly<Record<string, number>> = {
+  claude: 120_000,
+};
+
+export function systemPromptLimitForProvider(provider: string | null | undefined): number {
+  return (provider && PROVIDER_SYSTEM_PROMPT_LIMITS[provider]) || MAX_COMPOSED_SYSTEM_PROMPT_CHARS;
+}
+
+/** Half of the prompt budget goes to the ported transcript; the rest is the base prompt. */
+export function portedTranscriptLimitForProvider(provider: string | null | undefined): number {
+  return Math.floor(systemPromptLimitForProvider(provider) / 2);
+}
+
+/**
  * Prefix of the block Paseo appends when porting or importing a chat into another provider.
  * Kept in one place so load-time healing and port logic stay aligned.
  */
@@ -72,12 +90,43 @@ export function healOversizedStoredSystemPrompt(
 export function composeSystemPromptParts(
   ...parts: Array<string | null | undefined>
 ): string | undefined {
-  const prompt = parts
-    .map((part) => part?.trim())
-    .filter((part): part is string => typeof part === "string" && part.length > 0)
-    .join("\n\n");
+  return composeSystemPromptPartsWithLimit(MAX_COMPOSED_SYSTEM_PROMPT_CHARS, parts);
+}
 
-  return prompt.length > 0 ? clampSystemPrompt(prompt) : undefined;
+export function composeSystemPromptPartsForProvider(
+  provider: string | null | undefined,
+  ...parts: Array<string | null | undefined>
+): string | undefined {
+  return composeSystemPromptPartsWithLimit(systemPromptLimitForProvider(provider), parts);
+}
+
+function composeSystemPromptPartsWithLimit(
+  max: number,
+  parts: ReadonlyArray<string | null | undefined>,
+): string | undefined {
+  const present = parts
+    .map((part) => part?.trim())
+    .filter((part): part is string => typeof part === "string" && part.length > 0);
+  const prompt = present.join("\n\n");
+  if (prompt.length === 0) return undefined;
+  if (prompt.length <= max) return prompt;
+
+  // A ported chat's transcript lives inside one of the parts. Trimming the joined string
+  // cuts the middle, which is where that block sits once daemon or plugin text follows it,
+  // so the ported agent would start without its conversation. Trim around the block.
+  const portedIndex = present.findIndex((part) => part.includes(PORTED_CONTEXT_MARKER));
+  if (portedIndex < 0) return clampSystemPrompt(prompt, max);
+  const portedPart = present[portedIndex] ?? "";
+  const markerAt = portedPart.lastIndexOf(PORTED_CONTEXT_MARKER);
+  const portedBlock = portedPart.slice(markerAt).trim();
+  const rest = [
+    ...present.slice(0, portedIndex),
+    portedPart.slice(0, markerAt).trim(),
+    ...present.slice(portedIndex + 1),
+  ]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  return preserveSuffixSystemPrompt(rest, portedBlock, max);
 }
 
 export function composeAgentSystemPrompt(config: {

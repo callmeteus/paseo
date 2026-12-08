@@ -11,10 +11,7 @@ import { toStoredAgentRecord } from "./agent-projections.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import type { AgentSessionConfig } from "./agent-sdk-types.js";
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
-import {
-  healOversizedStoredSystemPrompt,
-  MAX_COMPOSED_SYSTEM_PROMPT_CHARS,
-} from "./system-prompt.js";
+import { healOversizedStoredSystemPrompt, systemPromptLimitForProvider } from "./system-prompt.js";
 import { controlsFromFeatures } from "@getpaseo/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
 
@@ -190,10 +187,11 @@ export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   // Ported prompts used to grow without bound and broke provider startup
   // (OpenCode answers 413). Heal old records as they load.
   const prompt = record.config?.systemPrompt;
-  if (prompt && prompt.length > MAX_COMPOSED_SYSTEM_PROMPT_CHARS) {
+  const limit = systemPromptLimitForProvider(record.provider);
+  if (prompt && prompt.length > limit) {
     return {
       ...record,
-      config: { ...record.config, systemPrompt: healOversizedStoredSystemPrompt(prompt) },
+      config: { ...record.config, systemPrompt: healOversizedStoredSystemPrompt(prompt, limit) },
     };
   }
   return record;

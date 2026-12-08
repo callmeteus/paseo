@@ -25,6 +25,14 @@ describe("clampSystemPrompt", () => {
 });
 
 describe("composeSystemPromptParts", () => {
+  it("keeps the ported transcript when daemon text pushes the prompt over the cap", () => {
+    const transcript = `${PORTED_CONTEXT_MARKER} cursor. Continue it.\n\nUser: first\n\nAssistant: ${"x".repeat(24_000)}\n\nUser: LAST-TURN`;
+    const stored = `${"s".repeat(23_900)}\n\n${transcript}`;
+    const composed = composeSystemPromptParts(stored, "d".repeat(5_000));
+    expect(composed?.length).toBeLessThanOrEqual(MAX_COMPOSED_SYSTEM_PROMPT_CHARS);
+    expect(composed).toContain(transcript);
+  });
+
   it("joins non-empty parts and drops blank ones", () => {
     expect(composeSystemPromptParts("a", null, "  ", "b")).toBe("a\n\nb");
   });

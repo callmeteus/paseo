@@ -4,10 +4,14 @@ import type { Logger } from "pino";
 
 import type { AgentTimelineItem, AgentProvider } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
+import { readProviderErrorText } from "@getpaseo/protocol/provider-error";
+
 import {
   clampSystemPrompt,
   PORTED_CONTEXT_MARKER,
+  portedTranscriptLimitForProvider,
   preserveSuffixSystemPrompt,
+  systemPromptLimitForProvider,
 } from "./system-prompt.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 
@@ -117,15 +121,42 @@ function buildTranscriptEntries(items: readonly AgentTimelineItem[]): string[] {
     }
     flushTools();
     if (item.type === "user_message") {
-      const text = item.text.trim();
+      const text = stripInjectedUserContext(item.text);
       if (text) entries.push(`User: ${text}`);
     } else if (item.type === "assistant_message") {
       const text = item.text.trim();
-      if (text) entries.push(`Assistant: ${text}`);
+      // A provider's failure line ("Add a payment method to continue") is not something the
+      // assistant said; carrying it over made the new model answer as if it had failed.
+      if (text && readProviderErrorText(text) === null) entries.push(`Assistant: ${text}`);
     }
   }
   flushTools();
   return entries;
+}
+
+const CURSOR_RULES_BLOCK = /<cursor-rules>[\s\S]*?<\/cursor-rules>\s*/g;
+const MAESTRO_LEDGER_BLOCK = /\s*\[MAESTRO_LEDGER\][\s\S]*?\[\/MAESTRO_LEDGER\]\s*/g;
+const GOAL_BLOCK = /<paseo-goal>\n([\s\S]*?)\n<\/paseo-goal>\s*/g;
+
+function goalObjectiveLine(body: string): string {
+  const line = body
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith("Goal:"));
+  return line ? `${line}\n` : "";
+}
+
+/**
+ * Daemon and provider wrappers the user never typed: Cursor project rules (one was 13k),
+ * the Maestro ledger snapshot, and the goal boilerplate repeated on every turn. They filled
+ * the transcript budget and pushed the real conversation out. The goal keeps its objective.
+ */
+function stripInjectedUserContext(text: string): string {
+  return text
+    .replace(CURSOR_RULES_BLOCK, "")
+    .replace(MAESTRO_LEDGER_BLOCK, "")
+    .replace(GOAL_BLOCK, (_block, body: string) => goalObjectiveLine(body))
+    .trim();
 }
 
 function clampEntry(entry: string): string {
@@ -142,14 +173,17 @@ function clampEntry(entry: string): string {
  * recent turns. Trimming happens on whole entries: slicing by character offset used to cut
  * the first line mid-word (`xecute (completed)`) and drop the message that named the task.
  */
-export function buildPortingTranscript(items: readonly AgentTimelineItem[]): string {
+export function buildPortingTranscript(
+  items: readonly AgentTimelineItem[],
+  maxChars: number = MAX_PORTED_TRANSCRIPT_CHARS,
+): string {
   const entries = buildTranscriptEntries(items).map(clampEntry);
   if (entries.length === 0) {
     return "";
   }
 
   const full = entries.join("\n\n").trim();
-  if (full.length <= MAX_PORTED_TRANSCRIPT_CHARS) {
+  if (full.length <= maxChars) {
     return full;
   }
 
@@ -166,7 +200,7 @@ export function buildPortingTranscript(items: readonly AgentTimelineItem[]): str
   for (let index = rest.length - 1; index >= 0; index -= 1) {
     const entry = rest[index] ?? "";
     const cost = entry.length + 2;
-    if (used + cost > MAX_PORTED_TRANSCRIPT_CHARS) {
+    if (used + cost > maxChars) {
       break;
     }
     kept.unshift(entry);
@@ -191,16 +225,21 @@ function stripPreviousPortedContext(prompt: string | null | undefined): string {
 function buildPortedSystemPrompt(
   existingPrompt: string | null | undefined,
   provider: string,
+  targetProvider: string,
   items: readonly AgentTimelineItem[] | undefined,
 ): string | undefined {
-  const transcript = items && items.length > 0 ? buildPortingTranscript(items) : "";
+  const limit = systemPromptLimitForProvider(targetProvider);
+  const transcript =
+    items && items.length > 0
+      ? buildPortingTranscript(items, portedTranscriptLimitForProvider(targetProvider))
+      : "";
   const base = stripPreviousPortedContext(existingPrompt);
   if (!transcript) {
     const prompt = base;
-    return prompt.length > 0 ? clampSystemPrompt(prompt) : undefined;
+    return prompt.length > 0 ? clampSystemPrompt(prompt, limit) : undefined;
   }
   const portedContext = `${PORTED_CONTEXT_MARKER} ${provider}. Continue it as if you had been the assistant.\n\n${transcript}`;
-  return preserveSuffixSystemPrompt(base, portedContext);
+  return preserveSuffixSystemPrompt(base, portedContext, limit);
 }
 
 function latestTimestamp(
@@ -260,6 +299,7 @@ export async function swapAgentProvider(input: SwapProviderInput): Promise<SwapP
   const systemPrompt = buildPortedSystemPrompt(
     existing.config?.systemPrompt,
     existing.provider,
+    targetProvider,
     input.previousItems,
   );
   // Mode, thinking, features and provider options name things inside the source

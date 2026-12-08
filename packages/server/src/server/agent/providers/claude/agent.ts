@@ -189,7 +189,7 @@ import {
   CLI_MODEL_REFRESH_TIMEOUT_MS,
   cliHelpListsModelsCommand,
 } from "../../cli-model-refresh.js";
-import { composeSystemPromptParts } from "../../system-prompt.js";
+import { composeSystemPromptPartsForProvider } from "../../system-prompt.js";
 import { mergeClaudeHooks } from "./hooks.js";
 import { buildClaudeSessionHookProxy } from "../../../session-hooks/claude-proxy.js";
 
@@ -4054,7 +4054,8 @@ class ClaudeAgentSession implements AgentSession {
 
   private buildAppendedSystemPrompt(): string {
     return (
-      composeSystemPromptParts(
+      composeSystemPromptPartsForProvider(
+        "claude",
         this.config.systemPrompt,
         this.config.daemonAppendSystemPrompt,
         ...(this.config.pluginAppendSystemPrompt ?? []),
