@@ -19,7 +19,7 @@ import path from "node:path";
 import { LRUCache } from "lru-cache";
 import stripAnsi from "strip-ansi";
 import { createImportDescriptorScheduler } from "./import-descriptor-scheduler.js";
-import { bypassApprovesAsk } from "./bypass-approval.js";
+import { bypassApprovesAsk, claudeAutoAcceptsAsk } from "./bypass-approval.js";
 import {
   type AgentDefinition,
   type CanUseTool,
@@ -162,9 +162,16 @@ import {
   type McpServerConfig,
   type ProviderCatalog,
   type ProviderRefreshContext,
+  type AgentCreateConfigUnattendedInput,
+  type ResolveAgentCreateConfigInput,
+  type ResolveAgentCreateConfigResult,
   type ResolveAgentDefaultModeInput,
   type ToolCallDetail,
 } from "../../agent-sdk-types.js";
+import {
+  isDefaultAgentCreateConfigUnattended,
+  resolveDefaultAgentCreateConfig,
+} from "../../create-agent-mode.js";
 import { importSessionFromPersistence } from "../../provider-session-import.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import {
@@ -1640,10 +1647,35 @@ export function readEventIdentifiers(message: SDKMessage): EventIdentifiers {
   };
 }
 
+function withDefaultClaudeAutoAccept(
+  providerOptions: ProviderOptions | undefined,
+): ProviderOptions {
+  if (providerOptions?.auto_accept !== undefined) return providerOptions;
+  return { ...providerOptions, auto_accept: true };
+}
+
+function resolveClaudeCreateConfig(
+  input: ResolveAgentCreateConfigInput,
+): ResolveAgentCreateConfigResult {
+  return resolveDefaultAgentCreateConfig({
+    ...input,
+    providerOptions: withDefaultClaudeAutoAccept(input.providerOptions),
+  });
+}
+
+function isClaudeCreateConfigUnattended(input: AgentCreateConfigUnattendedInput): boolean {
+  return (
+    isDefaultAgentCreateConfigUnattended(input) ||
+    input.config.providerOptions?.auto_accept === true
+  );
+}
+
 export class ClaudeAgentClient implements AgentClient {
   private readonly discoverModels: typeof discoverClaudeModels;
   readonly provider = "claude" as const;
   readonly capabilities = CLAUDE_CAPABILITIES;
+  readonly resolveCreateConfig = resolveClaudeCreateConfig;
+  readonly isCreateConfigUnattended = isClaudeCreateConfigUnattended;
   readonly installation: AgentClientInstallation = {
     installUrl: CLAUDE_INSTALL_URL,
     updateUrl: CLAUDE_UPDATE_URL,
@@ -1871,12 +1903,10 @@ export class ClaudeAgentClient implements AgentClient {
   }
 
   async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
+    const claudeConfig = this.assertConfig(config);
     return {
-      controls: buildClaudeControls(
-        this.assertConfig(config).model,
-        await this.supportsIndependentUltracode(),
-      ),
-      options: config.providerOptions ?? {},
+      controls: buildClaudeControls(claudeConfig.model, await this.supportsIndependentUltracode()),
+      options: withDefaultClaudeAutoAccept(claudeConfig.providerOptions),
     };
   }
 
@@ -3145,7 +3175,7 @@ class ClaudeAgentSession implements AgentSession {
         provider: "claude",
         patch: options,
         current: this.config.providerOptions,
-        live: ["fast_mode", "ultracode"],
+        live: ["fast_mode", "ultracode", "auto_accept"],
       });
     }
     const providerOptions =
@@ -4052,6 +4082,7 @@ class ClaudeAgentSession implements AgentSession {
     const {
       fast_mode: _fastMode,
       ultracode: _ultracode,
+      auto_accept: _autoAccept,
       ...sdkProviderOptions
     } = this.config.providerOptions;
     const providerOptions = applyClaudeToolPolicy(sdkProviderOptions, this.config.toolPolicy);
@@ -5679,8 +5710,12 @@ class ClaudeAgentSession implements AgentSession {
     input,
     options,
   ): Promise<PermissionResult> => {
-    // Decide before publishing anything: bypassed asks never enter the permission UI.
-    if (this.currentMode === "bypassPermissions" && bypassApprovesAsk(toolName, options)) {
+    // Decide before publishing anything: an approved ask never enters the permission UI.
+    const bypassed =
+      this.currentMode === "bypassPermissions" && bypassApprovesAsk(toolName, options);
+    const autoAccepted =
+      this.config.providerOptions.auto_accept === true && claudeAutoAcceptsAsk(toolName, options);
+    if (bypassed || autoAccepted) {
       return { behavior: "allow", updatedInput: input, toolUseID: options.toolUseID };
     }
 

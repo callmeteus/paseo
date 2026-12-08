@@ -26,6 +26,16 @@ const CONFIGURED_ASK_CODES: ReadonlySet<string> = new Set([
 
 const QUESTION_TOOLS: ReadonlySet<string> = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
+// Auto-accept answers the tool prompts Claude still forwards. A question or a plan
+// has no single allow, and a tool that needs the user stays on the card.
+export function claudeAutoAcceptsAsk(toolName: string, options: PermissionOptions): boolean {
+  if (QUESTION_TOOLS.has(toolName)) return false;
+  if ("requiresUserInteraction" in options && options.requiresUserInteraction === true) {
+    return false;
+  }
+  return true;
+}
+
 export function bypassApprovesAsk(toolName: string, options: PermissionOptions): boolean {
   if (QUESTION_TOOLS.has(toolName) || options.matchedAskRule) {
     return false;

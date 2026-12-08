@@ -48,6 +48,12 @@ export const ClaudeProviderOptionsSchema = z
     /** Composer controls applied through Claude flag settings. */
     fast_mode: z.boolean().optional(),
     ultracode: z.boolean().optional(),
+    /**
+     * Paseo answers Claude's tool permission prompts. Questions and plan approval
+     * still wait for the user. Absent on a running session means off; creation
+     * fills in true.
+     */
+    auto_accept: z.boolean().optional(),
     allowedTools: z.array(z.string()).optional(),
     disallowedTools: z.array(z.string()).optional(),
     additionalDirectories: z.array(z.string()).optional(),

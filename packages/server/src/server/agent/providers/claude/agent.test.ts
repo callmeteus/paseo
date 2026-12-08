@@ -1191,10 +1191,11 @@ describe("ClaudeAgentSession features", () => {
       }),
     ).resolves.toEqual({
       controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
         expect.objectContaining({ key: "fast_mode", type: "toggle" }),
         expect.objectContaining({ key: "ultracode", type: "toggle" }),
       ],
-      options: {},
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1205,10 +1206,11 @@ describe("ClaudeAgentSession features", () => {
       }),
     ).resolves.toEqual({
       controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
         expect.objectContaining({ key: "fast_mode", type: "toggle" }),
         expect.objectContaining({ key: "ultracode", type: "toggle" }),
       ],
-      options: {},
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1219,10 +1221,11 @@ describe("ClaudeAgentSession features", () => {
       }),
     ).resolves.toEqual({
       controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
         expect.objectContaining({ key: "fast_mode", type: "toggle" }),
         expect.objectContaining({ key: "ultracode", type: "toggle" }),
       ],
-      options: {},
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1233,10 +1236,11 @@ describe("ClaudeAgentSession features", () => {
       }),
     ).resolves.toEqual({
       controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
         expect.objectContaining({ key: "fast_mode", type: "toggle" }),
         expect.objectContaining({ key: "ultracode", type: "toggle" }),
       ],
-      options: {},
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1246,8 +1250,11 @@ describe("ClaudeAgentSession features", () => {
         model: "openrouter/anthropic/claude-opus-4-8",
       }),
     ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
+      controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
+        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+      ],
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1257,8 +1264,11 @@ describe("ClaudeAgentSession features", () => {
         model: "claude-sonnet-5",
       }),
     ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
+      controls: [
+        expect.objectContaining({ key: "auto_accept", type: "toggle" }),
+        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+      ],
+      options: { auto_accept: true },
     });
 
     await expect(
@@ -1267,7 +1277,10 @@ describe("ClaudeAgentSession features", () => {
         cwd: process.cwd(),
         model: "claude-sonnet-4-6",
       }),
-    ).resolves.toEqual({ controls: [], options: {} });
+    ).resolves.toEqual({
+      controls: [expect.objectContaining({ key: "auto_accept", type: "toggle" })],
+      options: { auto_accept: true },
+    });
   });
 
   test("opens with Fast off on a model that has none, so unrelated options still apply", async () => {

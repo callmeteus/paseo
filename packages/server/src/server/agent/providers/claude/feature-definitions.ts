@@ -4,6 +4,16 @@ import {
   claudeManifestModelSupportsUltracode,
 } from "./model-manifest.js";
 
+const CLAUDE_AUTO_ACCEPT_CONTROL: AgentOptionToggleControl = {
+  type: "toggle",
+  key: "auto_accept",
+  label: "Auto Accept",
+  description: "Automatically approves Claude Code tool permission prompts.",
+  tooltip: "Auto accept permission prompts",
+  icon: "shield-check",
+  desktopTrigger: "label",
+};
+
 export const CLAUDE_FAST_MODE_CONTROL: AgentOptionToggleControl = {
   type: "toggle",
   key: "fast_mode",
@@ -30,6 +40,7 @@ export function buildClaudeControls(
   independentUltracode: boolean,
 ): AgentOptionControl[] {
   return [
+    { ...CLAUDE_AUTO_ACCEPT_CONTROL },
     ...(claudeModelSupportsFastMode(modelId) ? [{ ...CLAUDE_FAST_MODE_CONTROL }] : []),
     ...(independentUltracode && claudeManifestModelSupportsUltracode(modelId)
       ? [{ ...CLAUDE_ULTRACODE_CONTROL }]
