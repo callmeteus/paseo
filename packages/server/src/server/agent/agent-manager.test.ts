@@ -17719,6 +17719,68 @@ test("recreating a ported agent from stored config keeps its ported conversation
   }
 });
 
+test("a ported chat shows what the user typed, not the rules and ledger Cursor stored", async () => {
+  const portedAgentId = randomUUID();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-ported-injected-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { claude: new TestAgentClient("claude") },
+    registry: storage,
+    logger,
+  });
+  const rules = "<cursor-rules>\nFollow these Cursor project rules.\n</cursor-rules>";
+  const ledger = '[MAESTRO_LEDGER]\nrun.json: {\n  "phase": "intake"\n}\n[/MAESTRO_LEDGER]';
+  await storage.upsert({
+    id: portedAgentId,
+    provider: "claude",
+    cwd: workdir,
+    createdAt: "2026-01-01T09:00:00.000Z",
+    updatedAt: "2026-01-01T09:00:00.000Z",
+    labels: {},
+    lastStatus: "closed",
+    config: { model: "sonnet" },
+    migratedFrom: {
+      provider: "cursor",
+      agentId: randomUUID(),
+      portedAt: "2026-01-01T10:06:00.000Z",
+    },
+    portedTimeline: [
+      {
+        seq: 1,
+        timestamp: "2026-01-01T10:00:00.000Z",
+        item: {
+          type: "user_message",
+          text: `${rules}\n\nFOCA NO SCALE\n\n${ledger}`,
+          messageId: "m1",
+        },
+      },
+      {
+        seq: 2,
+        timestamp: "2026-01-01T10:06:00.000Z",
+        item: {
+          type: "porting",
+          status: "completed",
+          fromProvider: "cursor",
+          toProvider: "claude",
+        },
+      },
+    ] as StoredAgentRecord["portedTimeline"],
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+
+  try {
+    await manager.createAgentFromRecord(portedAgentId);
+    const userTexts = (rows: readonly AgentTimelineRow[]) =>
+      rows.flatMap((row) => (row.item.type === "user_message" ? [row.item.text] : []));
+    expect(userTexts(manager.fetchTimeline(portedAgentId, { limit: 0 }).rows)).toEqual([
+      "FOCA NO SCALE",
+    ]);
+    expect(userTexts(await manager.getTimelineRows(portedAgentId))).toEqual(["FOCA NO SCALE"]);
+  } finally {
+    await manager.closeAgent(portedAgentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("a ported chat with no stored transcript recovers its history from the source agent", async () => {
   class HistoryReplaySession extends TestAgentSession {
     override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {

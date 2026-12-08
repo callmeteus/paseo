@@ -188,12 +188,8 @@ import {
   type AskUserQuestionInput,
   type AskUserQuestionResult,
 } from "./ask-user-question.js";
-import {
-  composeWorkflowPrompt,
-  workflowChangeNotice,
-  isWorkflowModeId,
-  stripWorkflowInstruction,
-} from "./workflow-modes.js";
+import { composeWorkflowPrompt, workflowChangeNotice, isWorkflowModeId } from "./workflow-modes.js";
+import { stripInjectedPromptContext } from "./injected-prompt-context.js";
 import {
   ProviderSubagentStore,
   type ProviderSubagentDescriptor,
@@ -889,21 +885,21 @@ function attachManagedTurnIdentity(
 
 function limitAgentStreamEventContent(event: AgentStreamEvent): AgentStreamEvent {
   if (event.type !== "timeline") return event;
-  const item =
-    event.item.type === "user_message"
-      ? { ...event.item, text: stripWorkflowInstruction(event.item.text) }
-      : event.item;
-  return { ...event, item: limitAgentTimelineItemContent(item) };
+  return {
+    ...event,
+    item: limitAgentTimelineItemContent(stripInjectedFromTimelineItem(event.item)),
+  };
 }
 
-function stripWorkflowFromTimelineItem(item: AgentTimelineItem): AgentTimelineItem {
+/** Rows stored before the strip existed, or seeded from a port, still carry the wrappers. */
+function stripInjectedFromTimelineItem(item: AgentTimelineItem): AgentTimelineItem {
   return item.type === "user_message"
-    ? { ...item, text: stripWorkflowInstruction(item.text) }
+    ? { ...item, text: stripInjectedPromptContext(item.text) }
     : item;
 }
 
-function stripWorkflowFromTimelineRow(row: AgentTimelineRow): AgentTimelineRow {
-  return { ...row, item: stripWorkflowFromTimelineItem(row.item) };
+function stripInjectedFromTimelineRow<Row extends AgentTimelineRow>(row: Row): Row {
+  return { ...row, item: stripInjectedFromTimelineItem(row.item) };
 }
 
 interface WriteLabelsResult {
@@ -2082,7 +2078,7 @@ export class AgentManager {
 
   getTimeline(id: string): AgentTimelineItem[] {
     this.requireAgent(id);
-    return this.timelineStore.getItems(id).map(stripWorkflowFromTimelineItem);
+    return this.timelineStore.getItems(id).map(stripInjectedFromTimelineItem);
   }
 
   /**
@@ -2099,9 +2095,9 @@ export class AgentManager {
       const committed = await this.durableTimelineStore.getCommittedRows(id);
       return projectTimelineRows({ rows: committed, mode: "projected" })
         .map((entry) => Object.assign({ seq: entry.seqEnd }, entry))
-        .map(stripWorkflowFromTimelineRow);
+        .map(stripInjectedFromTimelineRow);
     }
-    return this.timelineStore.getRows(id).map(stripWorkflowFromTimelineRow);
+    return this.timelineStore.getRows(id).map(stripInjectedFromTimelineRow);
   }
 
   async getTimelineRows(id: string): Promise<AgentTimelineRow[]> {
@@ -2114,9 +2110,9 @@ export class AgentManager {
         mode: "projected",
       })
         .map((entry) => Object.assign({ seq: entry.seqEnd }, entry))
-        .map(stripWorkflowFromTimelineRow);
+        .map(stripInjectedFromTimelineRow);
     }
-    return this.timelineStore.getRows(id).map(stripWorkflowFromTimelineRow);
+    return this.timelineStore.getRows(id).map(stripInjectedFromTimelineRow);
   }
 
   /**
@@ -2200,7 +2196,8 @@ export class AgentManager {
 
   fetchTimeline(id: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
     this.requireAgent(id);
-    return this.timelineStore.fetch(id, options);
+    const result = this.timelineStore.fetch(id, options);
+    return { ...result, rows: result.rows.map(stripInjectedFromTimelineRow) };
   }
 
   /**
@@ -2220,7 +2217,8 @@ export class AgentManager {
         timestamp: new Date().toISOString(),
       });
     }
-    return this.timelineStore.fetch(id, options);
+    const result = this.timelineStore.fetch(id, options);
+    return { ...result, rows: result.rows.map(stripInjectedFromTimelineRow) };
   }
 
   listProviderSubagents(parentAgentId: string): ProviderSubagentDescriptor[] {
@@ -7217,7 +7215,8 @@ export class AgentManager {
         "Porting a chat with no readable transcript; the ported agent starts empty",
       );
     }
-    return previousRows;
+    // Cursor history rebuilds a closed chat with the rules and ledger inside the user turns.
+    return previousRows.map(stripInjectedFromTimelineRow);
   }
 
   async swapProvider(
