@@ -7183,6 +7183,11 @@ export class Session {
       if (pending.agentId !== agentId) continue;
       this.hubElicitations.delete(requestId);
       clearTimeout(pending.timer);
+      // The card must stop offering a button: the call it belonged to is gone.
+      this.emit({
+        type: "hub.mcp.elicitation.abandon",
+        payload: { requestId, reason },
+      });
       pending.resolve({ action: "decline" });
     }
     this.sessionLogger.debug({ agentId, reason }, "Hub elicitations declined");

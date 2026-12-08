@@ -4197,6 +4197,23 @@ export const HubMcpElicitationRequestSchema = z.object({
 
 export type HubMcpElicitationRequest = z.infer<typeof HubMcpElicitationRequestSchema>;
 
+/**
+ * The daemon dropped the MCP call a confirmation was waiting for.
+ *
+ * A card whose call is gone offers a button that cannot do anything, and the
+ * person has no way to tell. The Hub closes it instead of waiting for its own
+ * deadline.
+ */
+export const HubMcpElicitationAbandonSchema = z.object({
+  type: z.literal("hub.mcp.elicitation.abandon"),
+  payload: z.object({
+    requestId: z.string(),
+    reason: z.string().optional(),
+  }),
+});
+
+export type HubMcpElicitationAbandon = z.infer<typeof HubMcpElicitationAbandonSchema>;
+
 export const HubExecutionAgentCreateRequestSchema = z.object({
   type: z.literal("hub.execution.agent.create.request"),
   requestId: z.string(),
@@ -8838,6 +8855,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HubExecutionAgentUpdateSchema,
   HubExecutionAgentStreamSchema,
   HubMcpElicitationRequestSchema,
+  HubMcpElicitationAbandonSchema,
   BrowserAutomationExecuteRequestSchema,
   PluginCatalogGetResponseSchema,
   PluginListResponseSchema,

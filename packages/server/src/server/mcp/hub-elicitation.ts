@@ -82,6 +82,21 @@ class HubElicitationRegistry {
     if (this.byAgent.has(agentId)) this.lastTool.set(agentId, name);
   }
 
+  /**
+   * Stops waiting for this agent's open confirmation.
+   *
+   * A tool call the client dropped leaves a card whose button cannot do
+   * anything; the transport tells the Hub to close it instead of leaving a
+   * person clicking a request that no longer exists.
+   *
+   * @param agentId - Agent the confirmation belongs to
+   * @param reason - Why the daemon stopped waiting
+   * @returns Nothing.
+   */
+  cancelAgent(agentId: string, reason: string): void {
+    this.byAgent.get(agentId)?.transport.cancel(reason);
+  }
+
   has(agentId: string): boolean {
     return this.byAgent.has(agentId);
   }
@@ -121,6 +136,17 @@ export function forwardHubElicitation(
   input: { server: string; message: string; requestedSchema: unknown },
 ): Promise<HubElicitationAnswer> | null {
   return hubElicitationRouter.ask(agentId, input);
+}
+
+/**
+ * Stops waiting for an agent's open confirmation.
+ *
+ * @param agentId - Agent the confirmation belongs to
+ * @param reason - Why the daemon stopped waiting
+ * @returns Nothing.
+ */
+export function cancelHubElicitation(agentId: string, reason: string): void {
+  hubElicitationRouter.cancelAgent(agentId, reason);
 }
 
 /** Shapes an answer as the `elicitation/create` result an MCP server expects. */

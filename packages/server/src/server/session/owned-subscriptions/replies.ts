@@ -38,6 +38,8 @@ const exceptions = {
   // The daemon asks the Hub; the request id belongs to that direction, and the
   // Hub answers with `hub.mcp.elicitation.response`.
   "hub.mcp.elicitation.request": [],
+  // The daemon drops a call the Hub is still showing a card for.
+  "hub.mcp.elicitation.abandon": [],
   // Transcription belongs to the explicitly retained voice operation, not a request ID.
   transcription_result: [],
   // This legacy requestId is a producer marker; checkout updates require event demand.
