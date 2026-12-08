@@ -482,7 +482,26 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      /**
+       * The daemon already retried this silent first response. A hub must not submit it again.
+       * Absent means this daemon did not retry.
+       */
+      retryOwned?: true;
+      /** How many silent attempts ran, including the one that failed. */
+      attempts?: number;
       turnId?: string;
+    }
+  | {
+      /**
+       * The same turn is being submitted again because no token and no tool call arrived.
+       * Not terminal. `attempt` is the attempt that is about to start.
+       */
+      type: "turn_retrying";
+      provider: AgentProvider;
+      turnId?: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
     }
   | { type: "turn_canceled"; provider: AgentProvider; reason: string; turnId?: string }
   | {

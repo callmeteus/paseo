@@ -1873,6 +1873,19 @@ export function reduceStreamUpdate(
       );
       return event.item.type === "reasoning" ? updated : finalizeActiveThoughts(updated);
     }
+    case "turn_retrying": {
+      const message = `Provider retry (attempt ${event.attempt}/${event.maxAttempts}): still waiting for the first model token.`;
+      const base = withoutProviderRetryNotifications(state);
+      const notification: NotificationItem = {
+        kind: "notification",
+        sourceType: "error",
+        id: createUniqueTimelineId(base, "error", message, timestamp),
+        timestamp,
+        level: "error",
+        message,
+      };
+      return appendNotification(base, notification);
+    }
     case "thread_started":
     case "turn_started":
     case "turn_completed":
