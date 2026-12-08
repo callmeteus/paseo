@@ -3798,6 +3798,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly turnNamespace = randomUUID();
   private nextTurnOrdinal = 0;
   private activeForegroundTurnId: string | null = null;
+  /** Foreground turn interrupt() already released, so its completion must not clear a newer one. */
+  private interruptReleasedForegroundTurnId: string | null = null;
   private activeClientMessageId: string | null = null;
   private cachedRuntimeInfo: AgentRuntimeInfo | null = null;
   /** The tier the options ask for; `serviceTier` is what the current model can honor. */
@@ -5577,12 +5579,23 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (!isCodexAlreadyIdleInterrupt(error)) {
         throw error;
       }
-      this.activeForegroundTurnId = null;
-      this.activeClientMessageId = null;
+      this.releaseInterruptedForegroundTurn();
       this.currentTurnId = null;
       this.pendingForegroundTurnIdentification?.resolve(null);
       this.pendingForegroundTurnIdentification = null;
+      return;
     }
+    // turn/interrupt has been accepted. startTurn reads the local flag and must
+    // not wait for the completion notification to drop it.
+    this.releaseInterruptedForegroundTurn();
+  }
+
+  private releaseInterruptedForegroundTurn(): void {
+    const foregroundTurnId = this.activeForegroundTurnId;
+    if (!foregroundTurnId) return;
+    this.interruptReleasedForegroundTurnId = foregroundTurnId;
+    this.activeForegroundTurnId = null;
+    this.activeClientMessageId = null;
   }
 
   stopBackgroundWork(id: string): Promise<void> {
@@ -6964,6 +6977,19 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (parsed.status !== "interrupted" && this.currentTurnId) {
       this.terminalProcessIdsByTurnId.delete(this.currentTurnId);
     }
+    const releasedForegroundTurnId = this.interruptReleasedForegroundTurnId;
+    const foregroundTurnId = this.activeForegroundTurnId;
+    this.interruptReleasedForegroundTurnId = null;
+    // interrupt() already dropped its flag so the next startTurn can run. A completion
+    // that arrives after that start must not clear the replacement turn.
+    if (
+      !releasedForegroundTurnId ||
+      foregroundTurnId === null ||
+      foregroundTurnId === releasedForegroundTurnId
+    ) {
+      this.activeForegroundTurnId = null;
+      this.activeClientMessageId = null;
+    }
     if (parsed.status === "failed") {
       const error = parsed.errorMessage ?? "Codex turn failed";
       this.settleStreamRetry({ status: "failed", error });
@@ -6983,11 +7009,11 @@ export class CodexAppServerAgentSession implements AgentSession {
         usage: this.latestUsage,
       });
     }
-    this.activeForegroundTurnId = null;
-    this.activeClientMessageId = null;
-    this.currentTurnId = null;
-    this.pendingForegroundTurnIdentification?.resolve(null);
-    this.pendingForegroundTurnIdentification = null;
+    if (this.activeForegroundTurnId === null) {
+      this.currentTurnId = null;
+      this.pendingForegroundTurnIdentification?.resolve(null);
+      this.pendingForegroundTurnIdentification = null;
+    }
     this.pendingSubAgentNotificationsByThreadId.clear();
     this.resetTurnTrackingState();
   }

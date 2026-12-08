@@ -4,6 +4,8 @@ import {
   isBackgroundProviderNotice,
   isBillingNoticeText,
   isClosedProviderSessionMessage,
+  isForegroundTurnAlreadyActiveError,
+  isForegroundTurnAlreadyActiveMessage,
   isSystemErrorText,
   looksLikeProviderFailureText,
   readProviderErrorText,
@@ -150,6 +152,18 @@ describe("background provider notices", () => {
         "The POST /alpha/generate call is unrelated to the user's credit balance.",
       ),
     ).toBe(false);
+  });
+
+  it("treats an occupied foreground turn as busy, not a provider failure", () => {
+    expect(isForegroundTurnAlreadyActiveMessage("A foreground turn is already active")).toBe(true);
+    expect(isForegroundTurnAlreadyActiveError(new Error("A Pi turn is already active"))).toBe(true);
+    expect(isForegroundTurnAlreadyActiveError(new Error("An OMP turn is already active"))).toBe(
+      true,
+    );
+    expect(
+      isForegroundTurnAlreadyActiveMessage("OpenCode is still stopping the previous turn"),
+    ).toBe(false);
+    expect(looksLikeProviderFailureText("A foreground turn is already active")).toBe(false);
   });
 
   it("strips a notice from the end of an answer and drops a notice-only chunk", () => {

@@ -2973,7 +2973,16 @@ class ClaudeAgentSession implements AgentSession {
       this.completeAutonomousTurn();
     }
 
+    const turnId = this.activeForegroundTurnId;
     await this.interruptActiveTurn();
+    // interrupt() resolves only once this turn can no longer block startTurn.
+    if (turnId && this.activeForegroundTurnId === turnId) {
+      this.finishForegroundTurn({
+        type: "turn_canceled",
+        provider: "claude",
+        reason: "Interrupted",
+      });
+    }
   }
 
   async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
@@ -4476,31 +4485,36 @@ class ClaudeAgentSession implements AgentSession {
     if (event.type === "turn_failed" || event.type === "turn_canceled") {
       this.flushPendingToolCalls();
     }
-    this.notifySubscribers(event);
+    // Clear before notifying. A subscriber that starts the replacement turn
+    // runs inside the notification, and startTurn rejects while this flag is set.
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.cancelCurrentTurn = null;
     this.activeTurnHasAssistantText = false;
     this.compactionMarkerOpen = false;
+    this.notifySubscribers(event);
     this.syncTurnState("foreground turn terminal");
   }
 
   private dispatchEvents(events: AgentStreamEvent[]): void {
+    const hadForeground = Boolean(this.activeForegroundTurnId);
     let terminalSeen = false;
     for (const event of events) {
+      if (!terminalSeen && this.isTerminalTurnEvent(event) && this.activeForegroundTurnId) {
+        this.activeForegroundTurnId = null;
+        this.activeForegroundQuery = null;
+        this.activeForegroundInput = null;
+        this.cancelCurrentTurn = null;
+        this.activeTurnHasAssistantText = false;
+      }
       this.notifySubscribers(event);
       terminalSeen ||= this.isTerminalTurnEvent(event);
     }
 
     if (terminalSeen) {
       this.compactionMarkerOpen = false;
-      if (this.activeForegroundTurnId) {
-        this.activeForegroundTurnId = null;
-        this.activeForegroundQuery = null;
-        this.activeForegroundInput = null;
-        this.cancelCurrentTurn = null;
-        this.activeTurnHasAssistantText = false;
+      if (hadForeground) {
         this.syncTurnState("foreground turn terminal");
       } else if (this.autonomousTurn) {
         this.autonomousTurn = null;

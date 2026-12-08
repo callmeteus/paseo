@@ -5868,6 +5868,31 @@ O runner é k6.
     }
   });
 
+  test("interrupt finishes the active turn before the next startTurn", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    const prompt = vi.fn(() => new Promise(() => {}));
+    const cancel = vi.fn(async () => {});
+
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    asInternals<ACPSessionInternals>(session).connection = { prompt, cancel };
+    session.subscribe((event) => events.push(event));
+
+    const { turnId } = await session.startTurn("hello");
+    await session.interrupt();
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(asInternals<ACPSessionInternals>(session).activeForegroundTurnId).toBeNull();
+    expect(events.find((event) => event.type === "turn_canceled")).toMatchObject({
+      type: "turn_canceled",
+      turnId,
+      reason: "Interrupted",
+    });
+    await expect(session.startTurn("next")).resolves.toEqual({
+      turnId: expect.any(String),
+    });
+  });
+
   test("flushes an image-only provider echo before a rejected turn finishes", async () => {
     const session = createSession();
     const events: AgentStreamEvent[] = [];

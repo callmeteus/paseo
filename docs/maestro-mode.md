@@ -19,4 +19,4 @@ Each Maestro chat has a ledger at `$PASEO_HOME/maestro/chats/<agent-id>/`. The h
 
 ## UI
 
-Selecting Maestro shows a dedicated landing surface with the scope choice and the large-context recommendation. Worker chats spawned from the Maestro chat carry `paseo.parent-agent-id`, and appear as small live blocks inside the assistant message. Each block shows the worker's title, provider/model, lifecycle status and latest detail, and opens the worker chat on press.
+Selecting Maestro shows a dedicated landing surface with the scope choice and the large-context recommendation. Worker chats spawned from the Maestro chat carry `paseo.parent-agent-id`. They show once, in the subagents track above the composer, and the track opens the worker chat.

@@ -245,10 +245,6 @@ export const en = {
         "Maestro breaks the work into tasks, delegates them to agents, reviews the evidence, and reports back. Pick a scope to begin.",
       recommendation:
         "Prefer a model with a larger context so Maestro keeps more information. You can choose another model.",
-      workers: "Workers",
-      noWorkers: "No worker chats yet",
-      thinking: "Thinking",
-      status: "Status",
     },
     clientCommands: {
       archiveAgent: "Archive the current agent",

@@ -239,6 +239,42 @@ describe("submitAgentInput", () => {
     expect(setSendError).toHaveBeenLastCalledWith("connection lost after delivery");
   });
 
+  it("queues the draft when the provider still has a foreground turn", async () => {
+    const queueMessage = vi.fn();
+    const setSendError = vi.fn();
+    const setUserInput = vi.fn();
+    const setAttachments = vi.fn();
+    const setIsProcessing = vi.fn();
+
+    await expect(
+      submitAgentInput({
+        message: "  ainda no turno  ",
+        attachments: [{ id: "img-1" }],
+        isAgentRunning: false,
+        canSubmit: true,
+        queueMessage,
+        submitMessage: async () => {
+          throw new Error("A foreground turn is already active");
+        },
+        clearDraft: vi.fn(),
+        setUserInput,
+        setAttachments,
+        setSendError,
+        setIsProcessing,
+      }),
+    ).resolves.toBe("queued");
+
+    expect(queueMessage).toHaveBeenCalledWith({
+      message: "ainda no turno",
+      attachments: [{ id: "img-1" }],
+    });
+    expect(setSendError).toHaveBeenCalledTimes(1);
+    expect(setSendError).toHaveBeenCalledWith(null);
+    expect(setUserInput).toHaveBeenCalledTimes(1);
+    expect(setUserInput).toHaveBeenCalledWith("");
+    expect(setIsProcessing).toHaveBeenLastCalledWith(false);
+  });
+
   it("submits when empty submit is explicitly allowed", async () => {
     const queueMessage = vi.fn();
     const submitMessage = vi.fn(async () => {});

@@ -250,10 +250,6 @@ export const es: TranslationResources = {
         "Maestro divide el trabajo en tareas, las delega a agentes, revisa las evidencias e informa. Elige un alcance para empezar.",
       recommendation:
         "Prefiere un modelo con un contexto m?s grande para conservar m?s informaci?n. Puedes elegir otro modelo.",
-      workers: "Ejecutores",
-      noWorkers: "A?n no hay chats de ejecutores",
-      thinking: "Pensando",
-      status: "Estado",
     },
     clientCommands: {
       archiveAgent: "Archivar el agente actual",

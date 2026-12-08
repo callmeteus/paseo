@@ -249,10 +249,6 @@ export const ptBR: TranslationResources = {
         "O Maestro divide o trabalho em tarefas, delega para agentes, revisa as evid?ncias e reporta o resultado. Escolha um escopo para come?ar.",
       recommendation:
         "Prefira um modelo com contexto maior para o Maestro manter mais informa??o. Voc? pode escolher outro modelo.",
-      workers: "Executores",
-      noWorkers: "Nenhum chat de executor ainda",
-      thinking: "Pensando",
-      status: "Estado",
     },
     clientCommands: {
       archiveAgent: "Arquivar o agente atual",

@@ -54,6 +54,21 @@ export function isClosedProviderSessionMessage(message: string): boolean {
 }
 
 /**
+ * The provider still owns a foreground turn, so this prompt cannot start one.
+ * It is a busy signal: the message stays queued, and it is not a turn failure.
+ */
+export function isForegroundTurnAlreadyActiveMessage(message: string): boolean {
+  return message.endsWith(" turn is already active");
+}
+
+export function isForegroundTurnAlreadyActiveError(error: unknown): boolean {
+  let message = "";
+  if (error instanceof Error) message = error.message;
+  else if (typeof error === "string") message = error;
+  return isForegroundTurnAlreadyActiveMessage(message);
+}
+
+/**
  * Providers usually report failures through a turn-failed event. Some CLIs — Cursor's, for
  * one — print the failure as ordinary assistant text instead, so both sides have to
  * recognize the shape: the daemon to turn it into a system error, the app to show a card.

@@ -11613,6 +11613,74 @@ test("turn_failed emits a system error assistant timeline message and keeps erro
   expect(systemErrors[0]?.text).toContain("invalid model id");
 });
 
+test("a provider turn that is still active keeps the prompt queued instead of failing the turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-foreground-busy-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  class StuckForegroundSession extends TestAgentSession {
+    providerTurnActive = false;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      if (this.providerTurnActive) {
+        throw new Error("A foreground turn is already active");
+      }
+      this.providerTurnActive = true;
+      return super.startTurn();
+    }
+  }
+
+  class StuckForegroundClient implements AgentClient {
+    readonly provider = "codex" as const;
+    readonly capabilities = TEST_CAPABILITIES;
+    readonly session = new StuckForegroundSession({ provider: "codex", cwd: workdir });
+
+    async isAvailable(): Promise<boolean> {
+      return true;
+    }
+
+    async createSession(): Promise<AgentSession> {
+      return this.session;
+    }
+
+    async resumeSession(): Promise<AgentSession> {
+      return this.session;
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new StuckForegroundClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-0000000003b1",
+  });
+
+  try {
+    const agent = await manager.createAgent(
+      { provider: "codex", cwd: workdir, title: "Busy foreground turn" },
+      undefined,
+      { workspaceId: undefined },
+    );
+    await manager.runAgent(agent.id, "first");
+
+    await expect(manager.runAgent(agent.id, "second")).rejects.toThrow(
+      "A foreground turn is already active",
+    );
+
+    const systemErrors = manager
+      .getTimeline(agent.id)
+      .filter(
+        (item): item is Extract<AgentTimelineItem, { type: "assistant_message" }> =>
+          item.type === "assistant_message" && item.text.includes("[System Error]"),
+      );
+    expect(systemErrors).toHaveLength(0);
+    expect(manager.getAgent(agent.id)?.lifecycle).not.toBe("error");
+  } finally {
+    await manager.flush();
+    await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("turn_failed drops a prompt that produced no output and asks for it back", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-prompt-dropped-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

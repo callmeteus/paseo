@@ -38,6 +38,7 @@ import {
 import { parseToolItemLimit } from "@getpaseo/protocol/model-router";
 import {
   isClosedProviderSessionMessage,
+  isForegroundTurnAlreadyActiveError,
   readProviderErrorText,
 } from "@getpaseo/protocol/provider-error";
 import {
@@ -4959,43 +4960,29 @@ export class AgentManager {
       this.stripTrailingSystemError(agent);
       return result.turnId;
     } catch (error) {
-      if (error instanceof AgentTurnStartCanceledError) {
-        if (!pendingRun.settled) {
-          if (options?.clientMessageId) {
-            this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
-              messageId: options.clientMessageId,
-              text: options.submittedPromptText,
-            });
-          }
-          await this.handleStreamEvent(agent, {
-            type: "turn_canceled",
-            provider: agent.provider,
-            reason: "interrupted",
-          });
-          this.finalizeForegroundTurn(agent);
-          this.runs.settleForegroundRun(agentId, pendingRun.token);
-        }
-        return null;
-      }
-      if (pendingRun.settled) {
-        throw error;
-      }
-      if (isStaleProviderSessionError(error)) {
-        this.runs.settleForegroundStart(pendingRun, {
-          status: "failed",
-          error: error.message,
-          stale: true,
-        });
-        agent.pendingReplacement = false;
-        if (!agent.activeForegroundTurnId) agent.lifecycle = "idle";
-        this.runs.settleForegroundRun(agentId, pendingRun.token);
-        throw error;
-      }
-      agent.pendingReplacement = false;
-      const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
-      this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
-      try {
-        // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
+      return await this.rejectUnstartedForegroundTurn({
+        agent,
+        agentId,
+        pendingRun,
+        prompt,
+        options,
+        error,
+      });
+    }
+  }
+
+  /** A startTurn rejection. A turn the provider still owns stays queued instead of failing. */
+  private async rejectUnstartedForegroundTurn(params: {
+    agent: ActiveManagedAgent;
+    agentId: string;
+    pendingRun: PendingForegroundRun;
+    prompt: AgentPromptInput;
+    options?: AgentRunOptions;
+    error: unknown;
+  }): Promise<null> {
+    const { agent, agentId, pendingRun, prompt, options, error } = params;
+    if (error instanceof AgentTurnStartCanceledError) {
+      if (!pendingRun.settled) {
         if (options?.clientMessageId) {
           this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
             messageId: options.clientMessageId,
@@ -5003,17 +4990,60 @@ export class AgentManager {
           });
         }
         await this.handleStreamEvent(agent, {
-          type: "turn_failed",
+          type: "turn_canceled",
           provider: agent.provider,
-          error: errorMsg,
+          reason: "interrupted",
         });
         this.finalizeForegroundTurn(agent);
-      } finally {
-        // A steer waiting on this start is released only once the run is cleared.
         this.runs.settleForegroundRun(agentId, pendingRun.token);
       }
+      return null;
+    }
+    if (pendingRun.settled) {
       throw error;
     }
+    if (isStaleProviderSessionError(error)) {
+      this.runs.settleForegroundStart(pendingRun, {
+        status: "failed",
+        error: error.message,
+        stale: true,
+      });
+      agent.pendingReplacement = false;
+      if (!agent.activeForegroundTurnId) agent.lifecycle = "idle";
+      this.runs.settleForegroundRun(agentId, pendingRun.token);
+      throw error;
+    }
+    if (error instanceof Error && isForegroundTurnAlreadyActiveError(error)) {
+      // The provider still owns the previous turn. A turn_failed card would
+      // drop the prompt; the sender keeps it queued and retries when the turn is free.
+      const errorMsg = error.message;
+      this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
+      agent.pendingReplacement = false;
+      this.runs.settleForegroundRun(agentId, pendingRun.token);
+      throw new AgentTurnBusyError(errorMsg);
+    }
+    agent.pendingReplacement = false;
+    const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
+    this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
+    try {
+      // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
+      if (options?.clientMessageId) {
+        this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
+          messageId: options.clientMessageId,
+          text: options.submittedPromptText,
+        });
+      }
+      await this.handleStreamEvent(agent, {
+        type: "turn_failed",
+        provider: agent.provider,
+        error: errorMsg,
+      });
+      this.finalizeForegroundTurn(agent);
+    } finally {
+      // A steer waiting on this start is released only once the run is cleared.
+      this.runs.settleForegroundRun(agentId, pendingRun.token);
+    }
+    throw error;
   }
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {

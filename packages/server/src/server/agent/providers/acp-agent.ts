@@ -3488,11 +3488,29 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
     this.cancelPendingPermissions();
 
-    if (this.activeForegroundTurnId) {
-      // A retry backoff must not restart the turn the user just stopped.
-      this.turnCancelRequested = true;
-      this.wakePromptRetryWait?.();
+    const turnId = this.activeForegroundTurnId;
+    if (!turnId) {
+      return;
+    }
+
+    // A retry backoff must not restart the turn the user just stopped.
+    this.turnCancelRequested = true;
+    this.wakePromptRetryWait?.();
+    try {
       await this.connection.cancel({ sessionId: this.sessionId });
+    } finally {
+      // session/cancel returns before the prompt loop observes it. The next
+      // startTurn reads this flag, so the interrupted turn has to be finished
+      // before interrupt resolves.
+      await Promise.resolve();
+      if (this.activeForegroundTurnId === turnId) {
+        this.finishTurn({
+          type: "turn_canceled",
+          provider: this.provider,
+          reason: "Interrupted",
+          turnId,
+        });
+      }
     }
   }
 

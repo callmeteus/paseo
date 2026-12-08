@@ -19,6 +19,7 @@ import { createUserMessage, generateMessageId, type UserMessageItem } from "@/ty
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { i18n } from "@/i18n/i18next";
+import { isForegroundTurnAlreadyActiveError } from "@getpaseo/protocol/provider-error";
 import { composerSendErrorMessage } from "@/composer/submit";
 import { workflowModeSettled } from "@/composer/agent-controls/workflow-mode-pending";
 
@@ -383,6 +384,7 @@ export interface SendQueuedComposerMessageNowInput {
 export type SendQueuedComposerMessageNowResult =
   | { status: "missing" }
   | { status: "submitted" }
+  | { status: "queued" }
   | { status: "failed"; errorMessage: string };
 
 export async function sendQueuedComposerMessageNow(
@@ -416,12 +418,19 @@ export async function sendQueuedComposerMessageNow(
       next.set(input.agentId, [item, ...(prev.get(input.agentId) ?? [])]);
       return next;
     });
+    const errorMessage = composerSendErrorMessage(
+      error,
+      input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"),
+    );
+    if (
+      isForegroundTurnAlreadyActiveError(error) ||
+      isForegroundTurnAlreadyActiveError(errorMessage)
+    ) {
+      return { status: "queued" };
+    }
     return {
       status: "failed",
-      errorMessage: composerSendErrorMessage(
-        error,
-        input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"),
-      ),
+      errorMessage,
     };
   }
 }

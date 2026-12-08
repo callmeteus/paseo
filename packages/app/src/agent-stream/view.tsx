@@ -117,7 +117,6 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useHostFeature } from "@/runtime/host-features";
 import { resolveUserMessageForkBoundary } from "./turn-boundary";
 import type { AssistantForkTarget } from "@/components/assistant-fork-menu";
-import { MaestroWorkerBlocks } from "@/maestro/worker-blocks";
 import { MaestroLanding } from "@/maestro/landing";
 import { useMaestroChat } from "@/maestro/hooks";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
@@ -969,14 +968,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const maestroFooter = useMemo(
-      () =>
-        isMaestro ? (
-          <MaestroWorkerBlocks serverId={resolvedServerId} parentAgentId={agentId} />
-        ) : null,
-      [agentId, isMaestro, resolvedServerId],
-    );
-
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         // Cursor prints a spent session as assistant text. It is a warning, not the reply.
@@ -1041,7 +1032,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   client={client}
                   spacing={layoutItem.assistantSpacing}
                   phase={layoutItem.phase}
-                  footer={maestroFooter}
                 />
               )}
             </ChatFindExpansion>
@@ -1057,7 +1047,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         handleInlinePathPress,
         lastUserPrompt,
         limitResumeItemId,
-        maestroFooter,
         readOnly,
         resolvedServerId,
         toast,

@@ -1,4 +1,5 @@
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { isForegroundTurnAlreadyActiveError } from "@getpaseo/protocol/provider-error";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -81,6 +82,11 @@ export async function submitAgentInput<TAttachment>(
     input.setIsProcessing(false);
     return "submitted";
   } catch (error) {
+    if (isForegroundTurnAlreadyActiveError(error)) {
+      input.queueMessage({ message: trimmedMessage, attachments });
+      input.setIsProcessing(false);
+      return "queued";
+    }
     input.onSubmitError?.(error);
     if (shouldClearOnSubmit) {
       input.setUserInput(trimmedMessage);

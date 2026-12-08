@@ -251,10 +251,6 @@ export const fr: TranslationResources = {
         "Maestro d?coupe le travail en t?ches, les d?l?gue ? des agents, v?rifie les preuves et fait un rapport. Choisissez une port?e pour commencer.",
       recommendation:
         "Pr?f?rez un mod?le avec un contexte plus grand pour conserver plus d'informations. Vous pouvez choisir un autre mod?le.",
-      workers: "Ex?cutants",
-      noWorkers: "Aucun chat d'ex?cutant pour l'instant",
-      thinking: "R?flexion",
-      status: "?tat",
     },
     clientCommands: {
       archiveAgent: "Archiver l’agent actuel",

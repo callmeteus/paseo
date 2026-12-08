@@ -942,6 +942,24 @@ describe("sendQueuedComposerMessageNow", () => {
     expect(restore).not.toHaveBeenCalled();
   });
 
+  it("puts a busy foreground turn back on the queue without a send error", async () => {
+    const queue = createFakeQueue(
+      new Map([["agent", [{ id: "msg-1", text: "espera o turno", attachments: [] }]]]),
+    );
+    const result = await sendQueuedComposerMessageNow({
+      agentId: "agent",
+      messageId: "msg-1",
+      queue,
+      submitMessage: async () => {
+        throw new Error("A foreground turn is already active");
+      },
+    });
+    expect(result).toEqual({ status: "queued" });
+    expect(queue.state.get("agent")).toEqual([
+      { id: "msg-1", text: "espera o turno", attachments: [] },
+    ]);
+  });
+
   it("restores the queued entry to the front and surfaces the error message on failure", async () => {
     const queue = createFakeQueue(
       new Map([

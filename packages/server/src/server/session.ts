@@ -117,6 +117,7 @@ import {
 import { toWireDaemonConfig, type DaemonConfigStore } from "./daemon-config-store.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { getErrorMessage, getErrorMessageOr } from "@getpaseo/protocol/error-utils";
+import { isForegroundTurnAlreadyActiveError } from "@getpaseo/protocol/provider-error";
 import { prepareInlineChipSubmission } from "@getpaseo/protocol/inline-chip";
 import { getAgentStatusPriority } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -11259,6 +11260,18 @@ export class Session {
       });
     } catch (error) {
       if (this.delivery.requestSignal.aborted) return;
+      if (isForegroundTurnAlreadyActiveError(error)) {
+        this.emit({
+          type: "send_agent_message_response",
+          payload: {
+            requestId: msg.requestId,
+            agentId: resolved.agentId,
+            accepted: false,
+            error: error instanceof Error ? error.message : "A foreground turn is already active",
+          },
+        });
+        return;
+      }
       this.handleAgentRunError(resolved.agentId, error, "Failed to send agent message");
       this.emit({
         type: "send_agent_message_response",
