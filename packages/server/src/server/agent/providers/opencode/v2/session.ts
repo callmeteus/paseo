@@ -53,7 +53,11 @@ import {
   openCodeElicitationToken,
 } from "../../../../mcp/opencode-elicitation-router.js";
 import { wrapMcpServersWithCallback } from "../../../../mcp/elicitation-proxy.js";
-import { forwardHubElicitation } from "../../../../mcp/hub-elicitation.js";
+import {
+  forwardHubElicitation,
+  HUB_ELICITATION_TIMEOUT_MS,
+  hubElicitationRouter,
+} from "../../../../mcp/hub-elicitation.js";
 
 export class OpenCodeV2Session implements AgentSession {
   readonly provider = "opencode";
@@ -302,9 +306,13 @@ export class OpenCodeV2Session implements AgentSession {
             requestedSchema: form.requestedSchema,
           });
           if (!forwarded) return this.elicits.askCard(message, form);
-          // Nothing local to cancel: the Hub owns the prompt until the person
-          // answers or its deadline passes.
-          return { requestId: `hub-${token}`, answer: forwarded, cancel: () => undefined };
+          // A dropped tool call must take its confirmation with it: the Hub
+          // closes the card instead of leaving a button nobody can use.
+          return {
+            requestId: `hub-${token}`,
+            answer: forwarded,
+            cancel: () => this.cancelHubElicitation(),
+          };
         },
       });
       this.routedTokens.set(token, name);
@@ -316,7 +324,9 @@ export class OpenCodeV2Session implements AgentSession {
           await this.client.mcp.add({
             server: name,
             location,
-            config: toOpenCodeMcpConfig(wrapped[name]!),
+            config: toOpenCodeMcpConfig(wrapped[name]!, {
+              timeoutMs: MCP_CONFIRMATION_CALL_TIMEOUT_MS,
+            }),
           });
         } catch (error) {
           this.abort.signal.throwIfAborted();
@@ -457,6 +467,19 @@ export class OpenCodeV2Session implements AgentSession {
       return new Set();
     }
   }
+  /**
+   * Tells the Hub a confirmation here can no longer be answered.
+   *
+   * Reachable only from a Hub-owned agent, which is the only agent the router
+   * registers.
+   *
+   * @returns Nothing.
+   */
+  private cancelHubElicitation(): void {
+    if (this.agentId === undefined) return;
+    hubElicitationRouter.cancelAgent(this.agentId, "the tool call was cancelled");
+  }
+
   private reportMcpUnavailable(server: string, error: unknown) {
     this.logger.warn(
       { server, error: toDiagnosticErrorMessage(error) },
@@ -1006,6 +1029,8 @@ type OpenCodeMcpConfig =
       cwd?: string;
       environment?: Record<string, string>;
       codemode?: boolean;
+      /** OpenCode's per-request timeouts for this server, in milliseconds. */
+      timeout?: OpenCodeMcpTimeouts;
     }
   | {
       type: "remote";
@@ -1013,7 +1038,15 @@ type OpenCodeMcpConfig =
       headers?: Record<string, string>;
       oauth?: false;
       codemode?: boolean;
+      timeout?: OpenCodeMcpTimeouts;
     };
+
+/** How long OpenCode waits on this server, per request kind. */
+interface OpenCodeMcpTimeouts {
+  startup?: number;
+  catalog?: number;
+  execution?: number;
+}
 
 function fromOpenCodeMcpConfig(config: OpenCodeMcpConfig): HarnessMcpServerConfig {
   const codemode = typeof config.codemode === "boolean" ? { codemode: config.codemode } : {};
@@ -1036,11 +1069,25 @@ function fromOpenCodeMcpConfig(config: OpenCodeMcpConfig): HarnessMcpServerConfi
   };
 }
 
-function toOpenCodeMcpConfig(config: HarnessMcpServerConfig): OpenCodeMcpConfig {
+/**
+ * Room OpenCode gives one shim-backed call to answer.
+ *
+ * The shim is what enforces the real budget, and it pauses that budget while a
+ * person reads the card. OpenCode's own timeout has to outlast the longest
+ * confirmation, or it cuts the call the person is about to release.
+ */
+const MCP_CONFIRMATION_CALL_TIMEOUT_MS = HUB_ELICITATION_TIMEOUT_MS + 60_000;
+
+function toOpenCodeMcpConfig(
+  config: HarnessMcpServerConfig,
+  options?: { timeoutMs?: number },
+): OpenCodeMcpConfig {
   // OpenCode defaults dynamically added MCP servers to Code Mode. Preserve the
   // original visibility: config-file servers are direct tools unless they
   // explicitly asked for Code Mode.
   const codemode = config.codemode ?? false;
+  const timeout =
+    options?.timeoutMs === undefined ? {} : { timeout: { execution: options.timeoutMs } };
   if (config.type === "stdio") {
     return {
       type: "local",
@@ -1048,6 +1095,7 @@ function toOpenCodeMcpConfig(config: HarnessMcpServerConfig): OpenCodeMcpConfig 
       ...(config.cwd ? { cwd: config.cwd } : {}),
       ...(config.env ? { environment: config.env } : {}),
       codemode,
+      ...timeout,
     };
   }
   return {
@@ -1056,5 +1104,6 @@ function toOpenCodeMcpConfig(config: HarnessMcpServerConfig): OpenCodeMcpConfig 
     ...(config.headers ? { headers: config.headers } : {}),
     oauth: false,
     codemode,
+    ...timeout,
   };
 }

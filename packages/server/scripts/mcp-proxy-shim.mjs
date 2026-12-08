@@ -52,6 +52,64 @@ const upstream = new Client(
 );
 const cancelEndpoint = callback.replace(/\/elicit$/, "/elicit-cancel");
 const outstandingElicitations = new Set();
+
+/**
+ * Budget one tool call gets while nobody is waiting on a person.
+ *
+ * A confirmation is not the server being slow: the call is blocked on somebody
+ * reading a card. Running this budget while that card is open is what cut the
+ * call at the MCP client default of sixty seconds, so the person clicked a
+ * button whose request no longer existed. The budget stops while a
+ * confirmation is on screen and resumes, with what it had left, when that
+ * confirmation is answered.
+ */
+const CALL_TIMEOUT_MS = readPositiveMs(process.env.PASEO_MCP_PROXY_CALL_TIMEOUT_MS, 60_000);
+
+/**
+ * Ceiling given to the MCP client library, which knows a single fixed timeout
+ * per request and nothing about confirmations. Our own budget above is the real
+ * guard; this only has to be larger than the longest confirmation.
+ */
+const LIBRARY_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+function readPositiveMs(raw, fallback) {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/** One `tools/call` in flight and the budget it has left. */
+const calls = new Map();
+/** Confirmations on screen. While this is not zero, no budget runs. */
+let openConfirmations = 0;
+
+function armBudget(call) {
+  call.startedAt = Date.now();
+  call.timer = setTimeout(() => {
+    call.timer = undefined;
+    call.controller.abort(new Error(`tool call exceeded ${CALL_TIMEOUT_MS} ms`));
+  }, Math.max(1, call.remainingMs));
+}
+
+function disarmBudget(call) {
+  if (call.timer === undefined) return;
+  clearTimeout(call.timer);
+  call.timer = undefined;
+  call.remainingMs -= Date.now() - call.startedAt;
+}
+
+function holdBudgets() {
+  openConfirmations += 1;
+  for (const call of calls.values()) disarmBudget(call);
+}
+
+function releaseBudgets() {
+  openConfirmations -= 1;
+  if (openConfirmations > 0) return;
+  for (const call of calls.values()) {
+    if (call.aborted) continue;
+    armBudget(call);
+  }
+}
 const notifyCancelled = (id, reason) => {
   if (id === undefined || id === null) return;
   outstandingElicitations.delete(String(id));
@@ -79,7 +137,9 @@ upstream.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
     JSON.stringify(request.params?.message ?? "").slice(0, 120),
   );
   outstandingElicitations.add(key);
+  for (const call of calls.values()) call.elicitations.add(key);
   extra.signal.addEventListener("abort", () => notifyCancelled(id, "aborted"), { once: true });
+  holdBudgets();
   try {
     const response = await fetch(callback, {
       method: "POST",
@@ -99,6 +159,8 @@ upstream.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
     return { action: "cancel" };
   } finally {
     outstandingElicitations.delete(key);
+    for (const call of calls.values()) call.elicitations.delete(key);
+    releaseBudgets();
   }
 });
 await upstream.connect(transport());
@@ -113,20 +175,54 @@ proxy.setRequestHandler(PingRequestSchema, async () => ({}));
 proxy.setRequestHandler(ListToolsRequestSchema, async (request) =>
   upstream.listTools(request.params),
 );
-proxy.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const result = await upstream.callTool(request.params);
+proxy.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+  const call = {
+    id: String(extra.requestId),
+    controller: new AbortController(),
+    remainingMs: CALL_TIMEOUT_MS,
+    startedAt: 0,
+    timer: undefined,
+    aborted: false,
+    elicitations: new Set(),
+  };
+  calls.set(call.id, call);
+  if (openConfirmations === 0) armBudget(call);
+  // A client that gives up on the call leaves a card nobody can use. The SDK
+  // aborts this signal for `notifications/cancelled`, so the confirmation goes
+  // with the call and the Hub can close it instead of offering a dead button.
+  extra.signal.addEventListener(
+    "abort",
+    () => {
+      call.aborted = true;
+      for (const elicitationId of call.elicitations) {
+        notifyCancelled(elicitationId, "the tool call was cancelled");
+      }
+      call.controller.abort(new Error("the client cancelled the tool call"));
+    },
+    { once: true },
+  );
   try {
-    await fetch(callback.replace(/\/elicit$/, "/tool-result"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token, result }),
+    const result = await upstream.callTool(request.params, undefined, {
+      timeout: LIBRARY_TIMEOUT_MS,
+      signal: call.controller.signal,
     });
-  } catch (error) {
-    log("[paseo-proxy] tool-result error", String(error));
-    /* bridge may be closed */
+    try {
+      await fetch(callback.replace(/\/elicit$/, "/tool-result"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token, result }),
+      });
+    } catch (error) {
+      log("[paseo-proxy] tool-result error", String(error));
+      /* bridge may be closed */
+    }
+    return result;
+  } finally {
+    disarmBudget(call);
+    calls.delete(call.id);
   }
-  return result;
 });
+
 proxy.setRequestHandler(ListResourcesRequestSchema, async (request) =>
   upstream.listResources(request.params),
 );

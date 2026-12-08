@@ -447,6 +447,7 @@ const OUTBOUND_PERMISSION = {
   "hub.execution.agent.validate.response": "hub.execute",
   "hub.execution.control.response": "hub.execute",
   "hub.mcp.elicitation.request": "hub.execute",
+  "hub.mcp.elicitation.abandon": "hub.execute",
   "hub.management.daemon.connect.response": "tunnel.manage",
   "hub.management.daemon.disconnect.response": "tunnel.manage",
   "hub.management.daemon.get_status.response": "tunnel.manage",
