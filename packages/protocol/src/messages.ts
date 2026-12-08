@@ -1025,6 +1025,20 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
     error: z.string(),
     code: z.string().optional(),
     diagnostic: z.string().optional(),
+    // COMPAT(firstResponseRetry): optional so an older client still parses the failure.
+    // Present only after this daemon has finished its own silent retries.
+    retryOwned: z.literal(true).optional(),
+    attempts: z.number().int().positive().optional(),
+  }),
+  // COMPAT(firstResponseRetry): unknown to older clients, which drop this one frame and still
+  // receive the later turn_failed. Not a terminal event.
+  z.object({
+    type: z.literal("turn_retrying"),
+    provider: AgentProviderSchema,
+    turnId: z.string().optional(),
+    attempt: z.number().int().positive(),
+    maxAttempts: z.number().int().positive(),
+    delayMs: z.number().int().nonnegative(),
   }),
   z.object({
     type: z.literal("turn_canceled"),

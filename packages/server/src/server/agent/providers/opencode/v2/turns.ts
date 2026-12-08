@@ -19,6 +19,16 @@ import { usageFromV2 } from "./mapping.js";
 
 import { commands } from "./commands.js";
 
+import {
+  FIRST_RESPONSE_TIMEOUT_MS,
+  firstResponseRetryDelayMs,
+  resolveFirstResponsePolicy,
+  type FirstResponseOverride,
+  type FirstResponsePolicy,
+} from "./first-response.js";
+
+export { FIRST_RESPONSE_TIMEOUT_MS };
+
 import type { V2Api } from "./api.js";
 type ExecutionEvent = Extract<
   OpenCodeEvent,
@@ -54,10 +64,12 @@ interface TurnOptions {
   reportReconciliationError(error: unknown): void;
   /** Model the turn is waiting on, included in the first-response failure. */
   modelLabel?: () => string;
+  /**
+   * Replaces the env and the defaults for this session. Tests use it to keep
+   * the deadline short. Production leaves it unset.
+   */
+  firstResponse?: FirstResponseOverride;
 }
-
-/** OpenCode retries a dead provider forever. Stop the turn when nothing has arrived by then. */
-export const FIRST_RESPONSE_TIMEOUT_MS = 45_000;
 interface Turn {
   output?: ReturnType<typeof structuredOutput>;
   id: string;
@@ -79,7 +91,16 @@ export class SessionTurns {
   private dirty = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private firstResponseTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  private finishRetryWait: (() => void) | null = null;
   private sawModelResponse = false;
+  private silentFailures = 0;
+  private retryGeneration = 0;
+  private firstResponse: FirstResponsePolicy = resolveFirstResponsePolicy("");
+  private pendingSubmission: {
+    input: ReturnType<SessionTurns["promptInput"]>;
+    options?: AgentRunOptions;
+  } | null = null;
   constructor(private readonly options: TurnOptions) {}
   get id() {
     return this.turn?.id;
@@ -87,7 +108,7 @@ export class SessionTurns {
   get hasStructuredOutput() {
     return Boolean(this.turn?.output);
   }
-  fail(error: Error) {
+  fail(error: Error, details?: { code?: string; retryOwned?: true; attempts?: number }) {
     const turn = this.turn;
     if (!turn) return;
     this.release(turn);
@@ -96,6 +117,9 @@ export class SessionTurns {
       provider: "opencode",
       turnId: turn.id,
       error: toDiagnosticErrorMessage(error),
+      ...(details?.code ? { code: details.code } : {}),
+      ...(details?.retryOwned ? { retryOwned: true as const } : {}),
+      ...(details?.attempts !== undefined ? { attempts: details.attempts } : {}),
     });
   }
   /** The model sent text, reasoning, or a tool. The first-response deadline no longer applies. */
@@ -109,6 +133,10 @@ export class SessionTurns {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.clearFirstResponseTimer();
+    this.cancelSilentRetry();
+    this.pendingSubmission = null;
+    this.silentFailures = 0;
+    this.firstResponse = resolveFirstResponsePolicy("");
     turn.settle();
   }
   private clearFirstResponseTimer(): void {
@@ -119,21 +147,121 @@ export class SessionTurns {
   private armFirstResponseTimeout(turn: Turn): void {
     this.clearFirstResponseTimer();
     this.sawModelResponse = false;
+    const timeoutMs = this.firstResponse.timeoutMs;
     this.firstResponseTimer = setTimeout(() => {
       this.firstResponseTimer = null;
-      if (this.turn !== turn || this.sawModelResponse) return;
-      const model = this.options.modelLabel?.() || "the selected model";
-      void this.options
-        .client()
-        .session.interrupt({ sessionID: this.options.id })
-        .catch((error: unknown) => this.options.reportReconciliationError(error));
-      this.fail(
-        new Error(
-          `No model response within ${FIRST_RESPONSE_TIMEOUT_MS / 1000}s on ${model}. OpenCode was still waiting, so the turn was stopped.`,
-        ),
-      );
-    }, FIRST_RESPONSE_TIMEOUT_MS);
+      this.onFirstResponseTimeout(turn);
+    }, timeoutMs);
     this.firstResponseTimer.unref?.();
+  }
+  /**
+   * A silent deadline. Retry the same turn when nothing was emitted yet.
+   * `turn_failed` is only the last attempt, and it is marked `retryOwned`.
+   */
+  private onFirstResponseTimeout(turn: Turn): void {
+    if (this.turn !== turn || this.sawModelResponse) return;
+    this.silentFailures += 1;
+    const policy = this.firstResponse;
+    if (this.pendingSubmission && this.silentFailures < policy.maxAttempts) {
+      const nextAttempt = this.silentFailures + 1;
+      const delayMs = firstResponseRetryDelayMs(policy, nextAttempt);
+      const generation = this.retryGeneration;
+      this.options.emit({
+        type: "turn_retrying",
+        provider: "opencode",
+        turnId: turn.id,
+        attempt: nextAttempt,
+        maxAttempts: policy.maxAttempts,
+        delayMs,
+      });
+      void this.resubmitSilentTurn(turn, generation, delayMs);
+      return;
+    }
+    this.failFirstResponse(turn);
+  }
+  private failFirstResponse(turn: Turn): void {
+    if (this.turn !== turn) return;
+    const model = this.options.modelLabel?.() || "the selected model";
+    const seconds = Math.round(this.firstResponse.timeoutMs / 1000);
+    void this.options
+      .client()
+      .session.interrupt({ sessionID: this.options.id })
+      .catch((error: unknown) => this.options.reportReconciliationError(error));
+    this.fail(
+      new Error(
+        `No model response within ${seconds}s on ${model}. OpenCode was still waiting, so the turn was stopped.`,
+      ),
+      {
+        code: "first_response_timeout",
+        retryOwned: true,
+        attempts: this.silentFailures,
+      },
+    );
+  }
+  private async resubmitSilentTurn(turn: Turn, generation: number, delayMs: number): Promise<void> {
+    const submission = this.pendingSubmission;
+    if (!submission || this.turn !== turn || generation !== this.retryGeneration) return;
+    try {
+      await this.options.client().session.interrupt({ sessionID: this.options.id });
+    } catch (error) {
+      this.options.reportReconciliationError(error);
+      if (this.turn === turn && generation === this.retryGeneration) this.failFirstResponse(turn);
+      return;
+    }
+    if (this.turn !== turn || generation !== this.retryGeneration || this.sawModelResponse) return;
+    await this.waitForRetry(delayMs);
+    if (this.turn !== turn || generation !== this.retryGeneration || this.sawModelResponse) return;
+    if (this.options.signal.aborted) return;
+    this.armFirstResponseTimeout(turn);
+    if (this.turn !== turn || generation !== this.retryGeneration) {
+      this.clearFirstResponseTimer();
+      return;
+    }
+    void this.acceptResubmittedTurn(turn, generation, submission);
+  }
+  /**
+   * Admits the same prompt again. The deadline is already armed, so a hung
+   * admission still ends the turn.
+   */
+  private acceptResubmittedTurn(
+    turn: Turn,
+    generation: number,
+    submission: NonNullable<SessionTurns["pendingSubmission"]>,
+  ): void {
+    void this.dispatch(submission.input, submission.options, turn.output).then(
+      () => {
+        if (this.turn !== turn) return undefined;
+        turn.accepted = true;
+        this.revision += 1;
+        this.requestReconciliation();
+        return undefined;
+      },
+      (error: unknown) => {
+        if (this.turn !== turn || generation !== this.retryGeneration) return undefined;
+        this.fail(error instanceof Error ? error : new Error(toDiagnosticErrorMessage(error)));
+        return undefined;
+      },
+    );
+  }
+  private waitForRetry(delayMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.finishRetryWait = resolve;
+      this.retryWaitTimer = setTimeout(() => {
+        this.retryWaitTimer = null;
+        this.finishRetryWait = null;
+        resolve();
+      }, delayMs);
+      this.retryWaitTimer.unref?.();
+    });
+  }
+  /** Drops a retry that is waiting to resubmit. A newer stop or a released turn owns the outcome. */
+  private cancelSilentRetry(): void {
+    this.retryGeneration += 1;
+    if (this.retryWaitTimer) clearTimeout(this.retryWaitTimer);
+    this.retryWaitTimer = null;
+    const finish = this.finishRetryWait;
+    this.finishRetryWait = null;
+    finish?.();
   }
   close() {
     if (this.turn) this.release(this.turn);
@@ -165,6 +293,9 @@ export class SessionTurns {
     if (this.options.signal.aborted) throw new Error("OpenCode session is closed");
     if (this.turn) throw new Error("OpenCode session already has an active turn");
     const input = this.promptInput(prompt);
+    this.pendingSubmission = { input, options };
+    this.firstResponse = resolveFirstResponsePolicy(prompt, this.options.firstResponse);
+    this.silentFailures = 0;
     let accept!: () => void;
     const submitted = new Promise<void>((resolve) => {
       accept = resolve;
@@ -189,7 +320,9 @@ export class SessionTurns {
       // Covers a fast execution whose terminal event preceded the admission response.
       this.requestReconciliation();
     } catch (error) {
-      if (this.turn === turn) this.fail(new Error(toDiagnosticErrorMessage(error)));
+      // The prompt we interrupted in order to retry rejects. That rejection is not a new failure.
+      if (this.turn !== turn || this.silentFailures > 0) return;
+      this.fail(new Error(toDiagnosticErrorMessage(error)));
     } finally {
       accept();
     }
@@ -274,6 +407,8 @@ export class SessionTurns {
       this.dirty = true;
       return;
     }
+    // Our own interrupt, while a silent retry still owns the turn, is not a cancellation.
+    if (this.holdsInterruptedRetry(turn, execution)) return;
     try {
       this.finish(turn, snapshot, execution);
     } catch (error) {
@@ -385,7 +520,15 @@ export class SessionTurns {
     if (options.clearPendingPermissions) await this.options.clearPermissions();
     return { status: "accepted" };
   }
+  private holdsInterruptedRetry(turn: Turn, execution: ExecutionEvent): boolean {
+    if (this.turn !== turn || this.pendingSubmission === null) return false;
+    if (this.silentFailures < 1 || this.silentFailures >= this.firstResponse.maxAttempts)
+      return false;
+    return execution.type === "session.execution.interrupted";
+  }
   async interrupt() {
+    this.cancelSilentRetry();
+    this.clearFirstResponseTimer();
     if (!this.stopping || this.stopFailed) {
       this.stopFailed = false;
       const turn = this.turn;

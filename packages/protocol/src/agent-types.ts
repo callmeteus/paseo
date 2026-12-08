@@ -461,7 +461,20 @@ export type AgentStreamEvent =
       error: string;
       code?: string;
       diagnostic?: string;
+      /** The daemon already retried this silent first response. Absent means it did not. */
+      retryOwned?: true;
+      /** How many silent attempts ran, including the one that failed. */
+      attempts?: number;
       turnId?: string;
+    }
+  | {
+      /** Same turn, submitted again. Not terminal. `attempt` is the one about to start. */
+      type: "turn_retrying";
+      provider: AgentProvider;
+      turnId?: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
     }
   | { type: "turn_canceled"; provider: AgentProvider; reason: string; turnId?: string }
   | {

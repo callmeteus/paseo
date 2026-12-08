@@ -88,6 +88,12 @@ function printStreamEvent(event: AgentStreamEventPayload): void {
       console.error(`\n[Turn Failed] ${event.error}`);
       break;
 
+    case "turn_retrying":
+      console.log(
+        `\n[Retrying ${event.attempt}/${event.maxAttempts} in ${Math.round(event.delayMs / 1000)}s]`,
+      );
+      break;
+
     case "attention_required":
       console.log(`\n[Attention Required: ${event.reason}]`);
       break;
