@@ -6978,26 +6978,24 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.terminalProcessIdsByTurnId.delete(this.currentTurnId);
     }
     const releasedForegroundTurnId = this.interruptReleasedForegroundTurnId;
-    const foregroundTurnId = this.activeForegroundTurnId;
     this.interruptReleasedForegroundTurnId = null;
-    // interrupt() already dropped its flag so the next startTurn can run. A completion
-    // that arrives after that start must not clear the replacement turn.
-    if (
-      !releasedForegroundTurnId ||
-      foregroundTurnId === null ||
-      foregroundTurnId === releasedForegroundTurnId
-    ) {
-      this.activeForegroundTurnId = null;
-      this.activeClientMessageId = null;
-    }
+    // Terminal events take their turn id from activeForegroundTurnId, so it is cleared only
+    // after they are emitted. interrupt() already dropped the flag of a released turn, and a
+    // newer turn may own it now, so the released turn's terminal event names its own id.
+    const terminalTurn = releasedForegroundTurnId ? { turnId: releasedForegroundTurnId } : {};
     if (parsed.status === "failed") {
       const error = parsed.errorMessage ?? "Codex turn failed";
       this.settleStreamRetry({ status: "failed", error });
-      this.emitEvent({ type: "turn_failed", provider: CODEX_PROVIDER, error });
+      this.emitEvent({ type: "turn_failed", provider: CODEX_PROVIDER, error, ...terminalTurn });
     } else if (parsed.status === "interrupted") {
       this.settleStreamRetry({ status: "canceled" });
       this.dismissInterruptedAsyncQuestions();
-      this.emitEvent({ type: "turn_canceled", provider: CODEX_PROVIDER, reason: "interrupted" });
+      this.emitEvent({
+        type: "turn_canceled",
+        provider: CODEX_PROVIDER,
+        reason: "interrupted",
+        ...terminalTurn,
+      });
     } else {
       this.settleStreamRetry({ status: "completed" });
       if (this.planModeEnabled && this.latestPlanResult?.text) {
@@ -7007,7 +7005,17 @@ export class CodexAppServerAgentSession implements AgentSession {
         type: "turn_completed",
         provider: CODEX_PROVIDER,
         usage: this.latestUsage,
+        ...terminalTurn,
       });
+    }
+    // A completion that arrives after the next startTurn must not clear the replacement turn.
+    if (
+      !releasedForegroundTurnId ||
+      this.activeForegroundTurnId === null ||
+      this.activeForegroundTurnId === releasedForegroundTurnId
+    ) {
+      this.activeForegroundTurnId = null;
+      this.activeClientMessageId = null;
     }
     if (this.activeForegroundTurnId === null) {
       this.currentTurnId = null;

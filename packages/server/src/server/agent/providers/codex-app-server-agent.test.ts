@@ -5324,6 +5324,43 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  test("a released turn's late completion keeps its own turn id and leaves the next turn running", async () => {
+    const appServer = createFakeCodexAppServer({ "turn/interrupt": () => ({}) });
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace/project" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    try {
+      const first = await session.startTurn("First prompt");
+      appServer.startsTurn({ threadId: "thread-1", turnId: "native-first" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await session.interrupt();
+
+      // interrupt() released the first turn, so the next one starts before its completion lands.
+      const second = await session.startTurn("Second prompt");
+      appServer.completeTurn({ status: "interrupted" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(events.filter((event) => event.type === "turn_canceled")).toEqual([
+        expect.objectContaining({ turnId: first.turnId }),
+      ]);
+
+      appServer.startsTurn({ threadId: "thread-1", turnId: "native-second" });
+      appServer.completeTurn();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(events.filter((event) => event.type === "turn_completed")).toEqual([
+        expect.objectContaining({ turnId: second.turnId }),
+      ]);
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+    }
+  });
+
   test("waits for Codex to identify an accepted turn before interrupting it", async () => {
     const interruptedTurns: unknown[] = [];
     const appServer = createFakeCodexAppServer({
