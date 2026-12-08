@@ -1511,15 +1511,18 @@ test("orders a concurrent replacement after a pending accepted steer", async () 
     await vi.waitFor(() => expect(session.startCount).toBe(2));
 
     expect(session.interruptCount).toBe(1);
-    expect(
-      manager
-        .fetchTimeline(agent.id, { limit: 0 })
-        .rows.filter((row) => row.item.type === "user_message")
-        .map((row) => row.item),
-    ).toMatchObject([
-      { text: "hello", clientMessageId: "hello-client" },
-      { text: "replacement", clientMessageId: "replacement-client" },
-    ]);
+    // startCount moves when startTurn is entered; the replacement prompt is recorded once it resolves.
+    await vi.waitFor(() =>
+      expect(
+        manager
+          .fetchTimeline(agent.id, { limit: 0 })
+          .rows.filter((row) => row.item.type === "user_message")
+          .map((row) => row.item),
+      ).toMatchObject([
+        { text: "hello", clientMessageId: "hello-client" },
+        { text: "replacement", clientMessageId: "replacement-client" },
+      ]),
+    );
   } finally {
     release.resolve();
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
@@ -2850,9 +2853,10 @@ test("listDraftControls reports the Fast selection a fresh Cursor draft opens wi
   ];
 
   // Nobody set Fast, so the draft shows the value the agent opens with.
+  // Auto Accept defaults on for new agents.
   await expect(manager.listDraftControls({ provider: "acp", cwd: workdir })).resolves.toEqual({
     controls,
-    options: { fast: "true" },
+    options: { auto_accept: true, fast: "true" },
   });
 
   // A set value stands over the probe's reading.
@@ -2862,7 +2866,7 @@ test("listDraftControls reports the Fast selection a fresh Cursor draft opens wi
       cwd: workdir,
       providerOptions: { fast: "false" },
     }),
-  ).resolves.toEqual({ controls, options: { fast: "false" } });
+  ).resolves.toEqual({ controls, options: { auto_accept: true, fast: "false" } });
 });
 
 test("createAgent injects daemon append system prompt at runtime only", async () => {
