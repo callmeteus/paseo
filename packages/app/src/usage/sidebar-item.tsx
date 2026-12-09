@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { TriangleAlert } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import {
@@ -298,19 +306,27 @@ function PinnedUsageLine({
   sources: readonly PinnedUsageSource[];
   measuring?: boolean;
 }) {
-  return items.map((item, index) => (
-    <PinnedUsageCluster
-      key={item.key}
-      item={item}
-      index={index}
-      previousSourceKey={index === 0 ? null : items[index - 1]!.sourceKey}
-      layout={layout}
-      entry={entries.get(item.sourceKey) ?? null}
-      displayAs={displayAs}
-      hasError={sources.some((source) => source.key === item.sourceKey && source.hasError)}
-      measuring={measuring}
-    />
-  ));
+  return items.map((item, index) => {
+    const previousSourceKey = index === 0 ? null : items[index - 1]!.sourceKey;
+    // Without meters the clusters are narrower than the row; a growing gap before each provider
+    // spreads them across the full width. Measuring copies keep the gap at its minimum.
+    const spreads = layout !== "meters" && index > 0 && previousSourceKey !== item.sourceKey;
+    return (
+      <Fragment key={item.key}>
+        {spreads ? <View style={styles.sourceSpacer} /> : null}
+        <PinnedUsageCluster
+          item={item}
+          index={index}
+          previousSourceKey={previousSourceKey}
+          layout={layout}
+          entry={entries.get(item.sourceKey) ?? null}
+          displayAs={displayAs}
+          hasError={sources.some((source) => source.key === item.sourceKey && source.hasError)}
+          measuring={measuring}
+        />
+      </Fragment>
+    );
+  });
 }
 
 function PinnedUsageCluster({
@@ -401,7 +417,7 @@ function clusterStyle(
 ): StyleProp<ViewStyle> {
   return [
     styles.cluster,
-    startsSource && index > 0 ? styles.sourceGap : null,
+    startsSource && index > 0 && layout === "meters" ? styles.sourceGap : null,
     startsSource ? null : styles.windowGap,
     layout === "meters" ? styles.clusterFlex : null,
   ];
@@ -461,6 +477,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   sourceGap: {
     paddingLeft: theme.spacing[3],
+  },
+  sourceSpacer: {
+    flexGrow: 1,
+    minWidth: theme.spacing[3],
   },
   iconGap: {
     marginLeft: theme.spacing[1.5],
