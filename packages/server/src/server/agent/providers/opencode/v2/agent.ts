@@ -5,6 +5,7 @@ import {
   permissionRules,
   applyResumeOverrides,
   requiresDedicatedV2Server,
+  acquireOptions,
 } from "./configuration.js";
 import { commands } from "./commands.js";
 
@@ -160,24 +161,16 @@ export class OpenCodeV2AgentClient implements AgentClient {
       provider: "opencode",
       cwd,
     };
+    const historyOnly = options?.purpose === "history";
     const connection =
       this.connections.get(handle.nativeHandle ?? handle.sessionId)?.retain() ??
-      (await this.runtime.acquire(
-        requiresDedicatedV2Server(config, launch) ? { env: launch?.env, dedicated: true } : {},
-      ));
+      (await this.runtime.acquire(acquireOptions(config, launch, historyOnly)));
     try {
       const info = await connection.client.session.get({
         sessionID: handle.nativeHandle ?? handle.sessionId,
       });
       await applyResumeOverrides(connection.client, info, overrides);
-      return await this.attach(
-        connection,
-        info,
-        config,
-        launch,
-        true,
-        options?.purpose === "history",
-      );
+      return await this.attach(connection, info, config, launch, true, historyOnly);
     } catch (error) {
       await connection.release();
       throw error;
@@ -191,10 +184,7 @@ export class OpenCodeV2AgentClient implements AgentClient {
     persist: boolean,
     historyOnly = false,
   ) {
-    const acquire = () =>
-      this.runtime.acquire(
-        requiresDedicatedV2Server(config, launch) ? { env: launch?.env, dedicated: true } : {},
-      );
+    const acquire = () => this.runtime.acquire(acquireOptions(config, launch, historyOnly));
     let ownedConnection = connection;
     const bridge = this.options.bridge;
     const unbind = bridge?.bindSession({
@@ -261,7 +251,7 @@ export class OpenCodeV2AgentClient implements AgentClient {
     return { controls, options };
   }
   async listCommands(config: AgentSessionConfig) {
-    const connection = await this.runtime.acquire();
+    const connection = await this.runtime.acquire({ readOnly: true });
     try {
       return await commands(connection.client, config.cwd);
     } finally {

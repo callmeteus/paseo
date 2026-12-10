@@ -7049,6 +7049,33 @@ test("deduplicates repeated command names in list_commands_response for live age
   });
 });
 
+test("listing commands for a stored chat does not start its runtime", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const resumeAgentFromPersistence = vi.fn();
+  const listDraftCommands = vi.fn(async () => []);
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => undefined,
+      listDraftCommands,
+      resumeAgentFromPersistence,
+    },
+    agentStorage: {
+      get: async () => ({ id: "agent-1", provider: "opencode", cwd: "/tmp/repo" }) as never,
+    },
+  });
+  await session.handleMessage({
+    type: "list_commands_request",
+    agentId: "agent-1",
+    requestId: "req-stored",
+  });
+  expect(resumeAgentFromPersistence).not.toHaveBeenCalled();
+  expect(listDraftCommands).toHaveBeenCalledWith({ provider: "opencode", cwd: expect.any(String) });
+  expect(findByType(messages, "list_commands_response")).toMatchObject({
+    payload: { requestId: "req-stored", error: null },
+  });
+});
+
 describe("sidebar.layout", () => {
   const layout = {
     updatedAt: "2026-12-01T17:00:00.000Z",

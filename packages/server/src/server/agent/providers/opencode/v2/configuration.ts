@@ -90,3 +90,13 @@ export function requiresDedicatedV2Server(
   if (Object.keys(config.mcpServers ?? {}).length > 0) return true;
   return Object.keys(launch?.env ?? {}).some((key) => !V2_SESSION_ENV_KEYS.has(key));
 }
+
+/** A history reader runs nothing, so it never needs the chat's own server or environment. */
+export function acquireOptions(
+  config: AgentSessionConfig,
+  launch: AgentLaunchContext | undefined,
+  historyOnly: boolean,
+) {
+  if (historyOnly) return { readOnly: true };
+  return requiresDedicatedV2Server(config, launch) ? { env: launch?.env, dedicated: true } : {};
+}

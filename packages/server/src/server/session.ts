@@ -814,6 +814,34 @@ function sessionTitlesByWorkspace(records: readonly StoredAgentRecord[]): Map<st
   return titles;
 }
 
+type CommandListingSource = NonNullable<
+  Extract<SessionInboundMessage, { type: "list_commands_request" }>["draftConfig"]
+>;
+
+/**
+ * A stored chat that is only on screen is listed from its saved settings:
+ * asking for commands must not start its runtime.
+ */
+function storedChatCommandSource(record: StoredAgentRecord): CommandListingSource {
+  return {
+    provider: record.provider,
+    cwd: record.cwd,
+    modeId: record.config?.modeId ?? undefined,
+    model: record.config?.model ?? undefined,
+    thinkingOptionId: record.config?.thinkingOptionId ?? undefined,
+  };
+}
+
+function commandListingConfig(source: CommandListingSource): AgentSessionConfig {
+  return {
+    provider: source.provider,
+    cwd: expandTilde(source.cwd),
+    ...(source.modeId ? { modeId: source.modeId } : {}),
+    ...(source.model ? { model: source.model } : {}),
+    ...(source.thinkingOptionId ? { thinkingOptionId: source.thinkingOptionId } : {}),
+  };
+}
+
 export class Session {
   private readonly connectedHostSession: ConnectedHostSession | null;
   private readonly mcpBridgeAuthority: McpBridgeAuthority | undefined;
@@ -7008,14 +7036,13 @@ export class Session {
     try {
       const existing = this.agentManager.getAgent(agentId);
       const stored = existing ? null : await this.agentStorage.get(agentId);
-      const agent =
-        existing || (stored && !stored.archivedAt)
-          ? await ensureAgentLoaded(agentId, {
-              agentManager: this.agentManager,
-              agentStorage: this.agentStorage,
-              logger: this.sessionLogger,
-            })
-          : null;
+      const agent = existing
+        ? await ensureAgentLoaded(agentId, {
+            agentManager: this.agentManager,
+            agentStorage: this.agentStorage,
+            logger: this.sessionLogger,
+          })
+        : null;
 
       if (agent?.session?.listCommands) {
         // Dedupe provider commands, then add the daemon's own slash commands.
@@ -7034,28 +7061,23 @@ export class Session {
         return;
       }
 
-      if (!agent && draftConfig) {
-        if (draftConfig.provider === "cursor") {
-          this.cursorSkillCatalog?.noteWorkspace(expandTilde(draftConfig.cwd));
-        }
-        const sessionConfig: AgentSessionConfig = {
-          provider: draftConfig.provider,
-          cwd: expandTilde(draftConfig.cwd),
-          ...(draftConfig.modeId ? { modeId: draftConfig.modeId } : {}),
-          ...(draftConfig.model ? { model: draftConfig.model } : {}),
-          ...(draftConfig.thinkingOptionId
-            ? { thinkingOptionId: draftConfig.thinkingOptionId }
-            : {}),
-        };
+      const storedChat = stored && !stored.archivedAt ? stored : null;
+      const source = storedChat ? storedChatCommandSource(storedChat) : draftConfig;
 
-        const commands = dedupeSlashCommands(
+      if (!agent && source) {
+        if (source.provider === "cursor") {
+          this.cursorSkillCatalog?.noteWorkspace(expandTilde(source.cwd));
+        }
+        const sessionConfig = commandListingConfig(source);
+
+        const draftCommands = dedupeSlashCommands(
           await this.agentManager.listDraftCommands(sessionConfig),
         );
         this.emit({
           type: "list_commands_response",
           payload: {
             agentId,
-            commands,
+            commands: storedChat ? withDaemonSlashCommands(draftCommands) : draftCommands,
             error: null,
             requestId,
           },
@@ -10502,6 +10524,7 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
+        purpose: "history",
       });
       const rows = await this.agentManager.getTimelineRows(msg.agentId);
       const { epoch } = this.agentManager.fetchTimeline(msg.agentId, {
@@ -10669,6 +10692,7 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
+        purpose: "history",
       });
       const rows = await this.agentManager.getTimelineRows(msg.agentId);
       const timeline = this.agentManager.fetchTimeline(msg.agentId, {

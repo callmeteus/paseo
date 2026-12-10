@@ -67,6 +67,8 @@ export interface V2RuntimeAcquireOptions {
   dedicated?: boolean;
   env?: Record<string, string>;
   signal?: AbortSignal;
+  /** Only reads stored data, so every such caller can share one helper process. */
+  readOnly?: boolean;
 }
 
 const OPENCODE_HELPER_TAIL_LINES = 20;
@@ -81,6 +83,7 @@ function redactHelperLine(line: string): string {
 export class V2Runtime {
   private current: Promise<Generation> | null = null;
   private external: Promise<Generation> | null = null;
+  private reader: Promise<Generation> | null = null;
   private generations = new Set<Generation>();
   private starts = new Set<Promise<Generation>>();
   private closed = false;
@@ -114,7 +117,7 @@ export class V2Runtime {
     try {
       generation = await raceProviderRefreshAbort(input.signal, pending);
     } catch (error) {
-      if (this.current === pending) this.current = null;
+      this.forget(pending);
       if (input.signal?.aborted) {
         void pending
           .then(async (started) => {
@@ -133,7 +136,7 @@ export class V2Runtime {
       throw error;
     }
     if (!this.generations.has(generation)) {
-      if (this.current === pending) this.current = null;
+      this.forget(pending);
       throw new Error("OpenCode helper server exited");
     }
     const connection = this.lease(
@@ -160,6 +163,11 @@ export class V2Runtime {
     }
     const { needsIsolation } = this.sharedConfiguration(input, selection);
     if (selection.kind === "discovered" && needsIsolation) {
+      // Opening an old chat must not cost one helper (and its MCP servers) per chat.
+      if (input.readOnly) {
+        this.reader ??= this.startTracked(undefined, true);
+        return this.reader;
+      }
       // A discovered service is shared with sessions this agent does not own. Custom MCP
       // and process environment are location-scoped, so they cannot be applied there.
       // Prefer a Paseo-owned helper instead of failing the agent. An explicit URL stays
@@ -272,6 +280,7 @@ export class V2Runtime {
       if (generation.users !== 0) return;
       if (generation.persistent) return;
       if (this.current === pending) return;
+      if (this.reader === pending) this.reader = null;
       this.generations.delete(generation);
       await generation.stop();
     };
@@ -299,6 +308,7 @@ export class V2Runtime {
     this.generations.clear();
     this.current = null;
     this.external = null;
+    this.reader = null;
   }
 
   private async startExternal(url: string): Promise<Generation> {
@@ -330,16 +340,21 @@ export class V2Runtime {
     return generation;
   }
 
+  private forget(pending: Promise<Generation>): void {
+    if (this.current === pending) this.current = null;
+    if (this.reader === pending) this.reader = null;
+  }
+
   private startTracked(env?: Record<string, string>, forceOwned = false): Promise<Generation> {
     const pending = this.start(env, forceOwned);
     this.starts.add(pending);
     void pending.then(
       (generation) =>
         generation.exited.then(() => {
-          if (this.current === pending) this.current = null;
+          this.forget(pending);
           return undefined;
         }),
-      () => undefined,
+      () => this.forget(pending),
     );
     void pending.then(
       () => this.starts.delete(pending),
