@@ -202,8 +202,10 @@ export class OpenCodeV2Session implements AgentSession {
     await waitForLocationReady({ client: this.client, location, signal: this.abort.signal });
     if (this.requiresPaseoPlugin)
       await awaitPaseoPlugin({ client: this.client, location, signal: this.abort.signal });
-    await this.configureMcpServers(location);
+    // A history reader runs no tools, and on a shared service registering them
+    // would also replace the user's own servers.
     if (this.historyOnly) return;
+    await this.configureMcpServers(location);
     const system = composeSystemPromptParts(
       this.config.systemPrompt,
       this.config.daemonAppendSystemPrompt,

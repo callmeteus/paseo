@@ -176,6 +176,25 @@ describe("OpenCode v2 session lifecycle", () => {
     await cleared.close();
   });
 
+  test("opening history registers no MCP servers", async () => {
+    const harness = new V2Harness();
+    const client = new OpenCodeV2AgentClient({
+      logger: createTestLogger(),
+      runtime: harness.runtime,
+    });
+    const session = await client.resumeSession(
+      { provider: "opencode", sessionId: "session", metadata: { cwd: "/tmp/project" } },
+      { cwd: "/tmp/project", mcpServers: { tools: { type: "stdio", command: "tools" } } },
+      undefined,
+      { purpose: "history" },
+    );
+    try {
+      expect(harness.mcpAdds).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("opening history does not change an existing session instruction", async () => {
     const harness = new V2Harness();
     harness.instructions.set("paseo", "Existing plugin instruction");

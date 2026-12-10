@@ -7076,6 +7076,43 @@ test("listing commands for a stored chat does not start its runtime", async () =
   });
 });
 
+test.each([
+  { type: "agent.provider_subagents.list.request" },
+  { type: "agent.provider_subagents.timeline.get.request", subagentId: "child" },
+] as const)("$type loads a stored chat for reading only", async (request) => {
+  const resumeAgentFromPersistence = vi.fn(async () => {
+    throw new Error("stop after recording the load");
+  });
+  const session = createSessionForTest({
+    messages: [],
+    agentManager: {
+      getAgent: () => undefined,
+      waitForAgentClose: async () => undefined,
+      getRegisteredProviderIds: () => ["opencode"],
+      resumeAgentFromPersistence,
+    },
+    agentStorage: {
+      get: async () =>
+        ({
+          id: "agent-1",
+          provider: "opencode",
+          cwd: "/tmp/repo",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          persistence: { provider: "opencode", sessionId: "session" },
+        }) as never,
+    },
+  });
+  await session.handleMessage({ ...request, parentAgentId: "agent-1", requestId: "req" });
+  expect(resumeAgentFromPersistence).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    "agent-1",
+    expect.anything(),
+    { purpose: "history" },
+  );
+});
+
 describe("sidebar.layout", () => {
   const layout = {
     updatedAt: "2026-12-01T17:00:00.000Z",
