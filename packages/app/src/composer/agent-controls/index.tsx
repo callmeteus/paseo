@@ -81,6 +81,7 @@ import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
   clearProviderSwitch,
+  opencodeModelSwitchCrossesProvider,
   planProviderSwitch,
   resolveDisplayModelId,
   resolveDisplayProvider,
@@ -1557,7 +1558,12 @@ export const AgentControls = memo(function AgentControls({
       }
       const workspaceId =
         useSessionStore.getState().sessions[serverId]?.agents.get(agentId)?.workspaceId ?? null;
-      const ports = pick.provider !== agentProvider || pick.targetServerId !== serverId;
+      const ports =
+        pick.provider !== agentProvider ||
+        pick.targetServerId !== serverId ||
+        (agentProvider === "opencode" &&
+          pick.provider === "opencode" &&
+          opencodeModelSwitchCrossesProvider(activeModelId, pick.modelId));
       if (ports) {
         startPortingActivity(serverId, agentId, { toProvider: pick.provider });
       }
@@ -1569,6 +1575,7 @@ export const AgentControls = memo(function AgentControls({
           provider: pick.provider,
           modelId: pick.modelId,
           currentProvider: agentProvider,
+          currentModelId: activeModelId,
           targetServerId: pick.targetServerId,
           clearRouter: pick.clearRouter,
           ...(pick.routerId !== undefined ? { routerId: pick.routerId } : {}),
@@ -1602,7 +1609,7 @@ export const AgentControls = memo(function AgentControls({
         }
       }
     },
-    [agentId, agentProvider, serverId, toast, updatePreferences],
+    [activeModelId, agentId, agentProvider, serverId, toast, updatePreferences],
   );
 
   const handleSelectProviderAndModel = useCallback(
@@ -1612,6 +1619,8 @@ export const AgentControls = memo(function AgentControls({
         currentServerId: serverId,
         nextProvider: provider,
         nextServerId: targetServerId,
+        currentModelId: activeModelId,
+        nextModelId: modelId,
         supportsProviderSwap,
         targetSupportsSnapshotTransfer:
           useSessionStore.getState().sessions[(targetServerId ?? "").trim() || serverId]?.serverInfo
@@ -1646,6 +1655,7 @@ export const AgentControls = memo(function AgentControls({
       toast.show(t("agentControls.provider.pendingOnNextMessage"), { variant: "info" });
     },
     [
+      activeModelId,
       agent?.modelRouterId,
       agentId,
       agentProvider,

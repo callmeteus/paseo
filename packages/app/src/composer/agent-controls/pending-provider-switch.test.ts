@@ -45,6 +45,32 @@ describe("requiresProviderPort", () => {
     ).toBe(true);
   });
 
+  it("requires a port when an OpenCode model switch crosses underlying providers", () => {
+    expect(
+      requiresProviderPort({
+        currentProvider: "opencode",
+        currentServerId: "srv_a",
+        nextProvider: "opencode",
+        nextServerId: "srv_a",
+        currentModelId: "anthropic/claude-sonnet-4-5",
+        nextModelId: "opencode-go/iceman-contributor-free",
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps an OpenCode model change plain within the same underlying provider", () => {
+    expect(
+      requiresProviderPort({
+        currentProvider: "opencode",
+        currentServerId: "srv_a",
+        nextProvider: "opencode",
+        nextServerId: "srv_a",
+        currentModelId: "opencode-go/iceman-contributor-free",
+        nextModelId: "opencode-go/deepseek-v4",
+      }),
+    ).toBe(false);
+  });
+
   it("defaults an omitted target host to the current host", () => {
     expect(
       requiresProviderPort({

@@ -91,15 +91,47 @@ export function usePendingProviderSwitch(
   );
 }
 
+/** Underlying provider of an OpenCode model id (`providerID/model`), or null when unprefixed. */
+export function underlyingModelProvider(modelId: string | null | undefined): string | null {
+  if (!modelId) return null;
+  const slash = modelId.indexOf("/");
+  return slash > 0 ? modelId.slice(0, slash) : null;
+}
+
+/**
+ * True when an OpenCode model switch crosses underlying providers. OpenCode
+ * replays the session history through the new provider's protocol, and
+ * reasoning parts recorded under the old protocol carry provider-specific
+ * `reasoning_details`/`provider_metadata` the new protocol cannot preserve,
+ * so the next prompt fails. A port (new agent, curated history) avoids it.
+ */
+export function opencodeModelSwitchCrossesProvider(
+  currentModelId: string | null | undefined,
+  nextModelId: string | null | undefined,
+): boolean {
+  const current = underlyingModelProvider(currentModelId);
+  const next = underlyingModelProvider(nextModelId);
+  return current !== null && next !== null && current !== next;
+}
+
 /** True when committing the pick needs a port rather than a plain model change. */
 export function requiresProviderPort(input: {
   currentProvider: string | null | undefined;
   currentServerId: string;
   nextProvider: string;
   nextServerId?: string | null;
+  currentModelId?: string | null;
+  nextModelId?: string | null;
 }): boolean {
   const nextHost = (input.nextServerId ?? "").trim() || input.currentServerId;
-  return input.nextProvider !== input.currentProvider || nextHost !== input.currentServerId;
+  if (input.nextProvider !== input.currentProvider || nextHost !== input.currentServerId) {
+    return true;
+  }
+  return (
+    input.currentProvider === "opencode" &&
+    input.nextProvider === "opencode" &&
+    opencodeModelSwitchCrossesProvider(input.currentModelId, input.nextModelId)
+  );
 }
 
 /**
@@ -202,6 +234,8 @@ export function planProviderSwitch(input: {
   currentServerId: string;
   nextProvider: string;
   nextServerId?: string | null;
+  currentModelId?: string | null;
+  nextModelId?: string | null;
   supportsProviderSwap: boolean;
   targetSupportsSnapshotTransfer: boolean;
   targetClientConnected: boolean;
@@ -213,6 +247,8 @@ export function planProviderSwitch(input: {
         currentProvider: input.currentProvider,
         currentServerId: input.currentServerId,
         nextProvider: input.nextProvider,
+        currentModelId: input.currentModelId,
+        nextModelId: input.nextModelId,
       }) &&
       !input.supportsProviderSwap
     ) {

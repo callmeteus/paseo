@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { applyProviderSwitch } from "@/composer/agent-controls/apply-provider-switch";
+import { opencodeModelSwitchCrossesProvider } from "@/composer/agent-controls/pending-provider-switch";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { retryMessageIdForPrompt } from "@/agent-stream/retry-prompt-identity";
@@ -49,6 +50,7 @@ export async function commitPickedModelAndRetry(input: {
   provider: string;
   modelId: string;
   currentProvider: string | null | undefined;
+  currentModelId?: string | null;
   targetServerId: string;
   clearRouter: boolean;
   routerId?: string | null;
@@ -57,7 +59,14 @@ export async function commitPickedModelAndRetry(input: {
   navigate: (target: { serverId: string; agentId: string; workspaceId?: string }) => void;
 }): Promise<void> {
   const targetHost = input.targetServerId.trim() || input.serverId;
-  const sameChat = targetHost === input.serverId && input.provider === input.currentProvider;
+  const crossesOpencodeProvider =
+    input.currentProvider === "opencode" &&
+    input.provider === "opencode" &&
+    opencodeModelSwitchCrossesProvider(input.currentModelId, input.modelId);
+  const sameChat =
+    targetHost === input.serverId &&
+    input.provider === input.currentProvider &&
+    !crossesOpencodeProvider;
   if (sameChat) {
     await switchModelAndRetry({
       client: input.client,
