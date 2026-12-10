@@ -883,7 +883,7 @@ function ControlledAgentControls({
           isOpenUIChat={Boolean(isOpenUIChat)}
           isMaestro={isMaestroChat}
         />
-        {supportsMaestro ? (
+        {supportsMaestro && isMaestroChat ? (
           <MaestroModeControl
             agentId={agentId}
             serverId={serverId}
@@ -1292,7 +1292,7 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
             isMaestro={chatModeIsMaestro}
             surface="sheet"
           />
-          {supportsMaestro ? (
+          {supportsMaestro && chatModeIsMaestro ? (
             <MaestroModeControl
               agentId={chatModeAgentId}
               serverId={chatModeServerId}

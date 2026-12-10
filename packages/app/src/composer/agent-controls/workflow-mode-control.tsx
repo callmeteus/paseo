@@ -31,6 +31,9 @@ import { trackWorkflowModeChange } from "@/composer/agent-controls/workflow-mode
 
 export type { WorkflowModeId };
 
+/** Pseudo-option in the Fluxo menu that switches the chat into Maestro mode. */
+export const MAESTRO_WORKFLOW_OPTION_ID = "maestro-chat";
+
 export interface WorkflowModeDefinition {
   id: WorkflowModeId;
   labelKey: string;
@@ -102,24 +105,32 @@ function WorkflowModeComboboxOption({
   onPress: () => void;
 }) {
   const { t } = useTranslation();
+  const isMaestroOption = option.id === MAESTRO_WORKFLOW_OPTION_ID;
   const mode = resolveWorkflowMode(option.id);
   const Icon = mode.icon;
   const leadingSlot = useMemo(
-    () => (
-      <View style={styles.optionLeading}>
-        <Icon size={16} color={mode.color} />
-      </View>
-    ),
-    [Icon, mode.color],
+    () =>
+      isMaestroOption ? (
+        <View style={styles.optionLeading}>
+          <Sparkles size={16} color="#a78bfa" />
+        </View>
+      ) : (
+        <View style={styles.optionLeading}>
+          <Icon size={16} color={mode.color} />
+        </View>
+      ),
+    [Icon, isMaestroOption, mode.color],
   );
   return (
     <ComboboxItem
-      label={t(mode.labelKey)}
+      label={isMaestroOption ? t("composer.maestroControl.title") : t(mode.labelKey)}
       selected={selected}
       active={active}
       onPress={onPress}
       leadingSlot={leadingSlot}
-      description={t(mode.descriptionKey)}
+      description={
+        isMaestroOption ? t("composer.maestroControl.landingSubtitle") : t(mode.descriptionKey)
+      }
     />
   );
 }
@@ -128,6 +139,8 @@ export interface WorkflowModeControlValue {
   selectedWorkflowModeId: string | null | undefined;
   onSelectWorkflowMode: (workflowModeId: string) => void;
   disabled?: boolean;
+  /** When present, the menu lists Maestro as a mode and marks it selected in a Maestro chat. */
+  maestroOption?: { isMaestro: boolean };
 }
 
 export function WorkflowModeControl({
@@ -136,6 +149,7 @@ export function WorkflowModeControl({
   disabled = false,
   surface = "toolbar",
   onClose,
+  maestroOption,
 }: WorkflowModeControlValue & { surface?: "toolbar" | "sheet"; onClose?: () => void }) {
   const { t } = useTranslation();
   const { presentation } = useComposerControlLayout();
@@ -149,11 +163,15 @@ export function WorkflowModeControl({
 
   const selected = resolveWorkflowMode(selectedWorkflowModeId);
   const Icon = selected.icon;
-  const selectedLabel = t(selected.labelKey);
-  const options = useMemo<ComboboxOption[]>(
-    () => WORKFLOW_MODES.map((mode) => ({ id: mode.id, label: t(mode.labelKey) })),
-    [t],
-  );
+  const selectedLabel = maestroOption?.isMaestro
+    ? t("composer.maestroControl.title")
+    : t(selected.labelKey);
+  const options = useMemo<ComboboxOption[]>(() => {
+    const modes = WORKFLOW_MODES.map((mode) => ({ id: mode.id, label: t(mode.labelKey) }));
+    return maestroOption
+      ? [...modes, { id: MAESTRO_WORKFLOW_OPTION_ID, label: t("composer.maestroControl.title") }]
+      : modes;
+  }, [maestroOption, t]);
 
   const handleKeyboardAction = useCallback(
     (action: KeyboardActionDefinition): boolean => {
@@ -240,7 +258,7 @@ export function WorkflowModeControl({
       </Tooltip>
       <Combobox
         options={options}
-        value={selected.id}
+        value={maestroOption?.isMaestro ? MAESTRO_WORKFLOW_OPTION_ID : selected.id}
         onSelect={handleSelect}
         open={open}
         onOpenChange={handleOpenChange}
@@ -304,10 +322,32 @@ export function useLiveWorkflowModeControl(
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const toast = useToast();
   const requestSequence = useRef(0);
+  const { t } = useTranslation();
+  const maestroState = useSessionStore(
+    useShallow((state) => {
+      const session = state.sessions[serverId];
+      return {
+        isMaestro: session?.agents?.get(agentId)?.labels?.["paseo.maestro"] === "1",
+        supportsMaestro: session?.serverInfo?.features?.maestro === true,
+      };
+    }),
+  );
 
   const handleSelect = useCallback(
     (workflowModeId: string) => {
       if (!client) return;
+      if (workflowModeId === MAESTRO_WORKFLOW_OPTION_ID) {
+        void client
+          .setAgentChatMode(agentId, "maestro", { timeout: 30_000, scope: "workspace" })
+          .catch((error: unknown) => {
+            console.warn("[WorkflowModeControl] Failed to enter Maestro mode", error);
+            toast.error(t("composer.maestroControl.failed"));
+          });
+        return;
+      }
+      if (maestroState.isMaestro) {
+        void client.setAgentChatMode(agentId, "agent", { timeout: 30_000 }).catch(() => undefined);
+      }
       const agent = useSessionStore.getState().sessions[serverId]?.agents.get(agentId);
       const current = agent ? workflowModeSelectionOf(agent) : { modeId: null, revision: 0 };
       const chosen = reduceWorkflowModeSelection(current, {
@@ -344,7 +384,7 @@ export function useLiveWorkflowModeControl(
         });
       trackWorkflowModeChange(agentId, change);
     },
-    [agentId, client, serverId, toast],
+    [agentId, client, maestroState.isMaestro, serverId, t, toast],
   );
 
   return useMemo(() => {
@@ -353,8 +393,11 @@ export function useLiveWorkflowModeControl(
       selectedWorkflowModeId: slice.workflowModeId,
       onSelectWorkflowMode: handleSelect,
       disabled: !client,
+      maestroOption: maestroState.supportsMaestro
+        ? { isMaestro: maestroState.isMaestro }
+        : undefined,
     };
-  }, [client, handleSelect, slice]);
+  }, [client, handleSelect, maestroState, slice]);
 }
 
 const styles = StyleSheet.create((theme) => ({
