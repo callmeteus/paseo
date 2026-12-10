@@ -14,6 +14,32 @@
 - [ ] **R-014** Reap idle and orphaned opencode runtime processes
       priority: high · status: planned · added: 2026-11-20
       Paseo leaves spawned opencode runtimes behind. A sample found 15 `opencode serve --hostname 127.0.0.1 --port 0` processes under the daemon node runner, using 5,115 MB working set and 7,878 MB private bytes with 170 s of accumulated CPU, plus 18 `browse` MCP pairs. They sit idle after their turn ends and are not tied to the lifetime of the owning session, so they accumulate and can be orphaned when a parent exits. Bind each spawned runtime to its session or agent, terminate the whole process tree when that owner ends or is archived, and sweep periodically for runtimes whose owner no longer exists. See [docs/daemon-startup-performance.md](docs/daemon-startup-performance.md).
+
+  #### Diagnóstico (2026-11-25, daemon 0.17.0-beta.1 nesta máquina)
+
+  Por que os órfãos não são mortos no restart:
+
+  - `reapStale()` roda uma única vez no bootstrap, em background (`reconcileManagedProcessLedger` em `bootstrap.ts`), e nunca mais durante a vida do daemon. Não existe varredura periódica.
+  - No Windows, `SystemManagedProcessTable.inspect()` cria um `powershell.exe` novo por PID para `Get-CimInstance`. Sob a pressão de memória causada pelos próprios órfãos, o CIM falha com `0x80041006 ResourceBusy / Memória insuficiente`, `0x80004005` na inicialização do CLR e `0x800705af` (erro interno). O `daemon.log` mostra `terminated: 0` em todas as reconciliações: o reaper só remove registros de PIDs já mortos (`dead`) e nunca encerra um processo vivo.
+  - Quando `inspect()` retorna `error`, `reapStale()` mantém o registro deliberadamente ("leaving record for next reconcile"). Isso fecha um ciclo vicioso: mais órfãos, mais pressão de memória, mais falhas de CIM, menos reaps.
+  - O kill do reaper usa `createPidTarget()` (`process.kill(pid)`), que encerra apenas o PID, não a árvore. O wrapper `cmd.exe` e seus filhos `node.exe` sobrevivem. O caminho normal do `OpenCodeServerManager` usa `terminateWithTreeKill`, mas o reaper não usa.
+  - Arquivos `.tmp` de escritas atômicas interrompidas se acumulam em `runtime/managed-processes/` para sempre. `readEntries()` lê somente `.json`.
+
+  Por que os processos sem uso não são mortos:
+
+  - `createIdleRuntimeCleanup()` recebe só `agentManager.getRuntimeCleanupCandidates()`, ou seja, sessões de agente com `sessionId`. Os servidores `opencode serve` são compartilhados por `refCount` no `OpenCodeServerManager` e não são candidatos, então o cleanup ocioso nunca os enxerga (`if (!runtime.sessionId) continue`).
+  - O servidor auxiliar só mora em `retiredServers` e é morto por `cleanupRetiredServers()` quando `refCount === 0`, ou na rotação e no shutdown do daemon. Não há timer de ociosidade. Uma lease nunca liberada, por agente arquivado, sessão fechada sem release ou rotação com `refCount > 0`, mantém o processo vivo indefinidamente.
+  - Mesmo para sessões candidatas, `canStopRuntime()` do OpenCode veta a coleta se `client.session.active()` retornar qualquer execução no servidor inteiro, inclusive de outra sessão, ou se houver itens na `inbox`, sessões filhas ou shells em execução. Versões antigas sem inventário de shells ficam residentes.
+  - Os pares `browse` MCP (supergateway) aparecem como filhos de `browse-bridge.cmd`, fora do ledger de processos gerenciados. Nem o reaper nem o cleanup ocioso podem alcançá-los.
+
+  #### Itens de investigação e correção
+
+  - Instrumentar o reaper para distinguir `dead`, `mismatched`, `error` e `terminated` por dono, com contagem de órfãos vivos que sobraram após cada varredura, e confirmar que `terminated` deixa de ser zero.
+  - Substituir a inspeção Windows de um PowerShell por PID por uma consulta CIM em lote, com fallback que não dependa de WMI quando o CIM falhar, para quebra do ciclo vicioso.
+  - Tornar a varredura de órfãos periódica, não só de bootstrap, e usar tree kill no reaper, incluindo o wrapper `cmd.exe` e os filhos MCP.
+  - Dar ao cleanup ocioso visibilidade dos servidores auxiliares compartilhados, com prazo de ociosidade baseado no `refCount` efetivo, sem encerrar servidor com sessão ativa.
+  - Remover registros `.tmp` órfãos e tornar a gravação do ledger resiliente a interrupção.
+  - Incluir os processos `browse` MCP no ledger ou encerrá-los pela árvore do processo dono.
   - Every spawned runtime records its owner, and a tree kill runs when the owner ends, crashes, or is archived.
   - A periodic sweep removes runtimes whose owner is gone, including the `cmd.exe` wrapper on Windows and `browse` MCP children.
   - Reaping never touches a runtime that belongs to an active chat or a running turn.

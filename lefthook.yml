@@ -6,6 +6,9 @@ pre-commit:
       exclude:
         - "package-lock.json"
         - "**/package-lock.json"
+        - "ROADMAP.md"
+        - "CHANGELOG.md"
+        - "COVERAGE.md"
       run: npm run format:check:files -- {staged_files}
     - name: lint
       glob: "*.{js,jsx,ts,tsx}"
