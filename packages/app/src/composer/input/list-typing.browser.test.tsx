@@ -84,20 +84,23 @@ function typeCharacter(textarea: HTMLTextAreaElement, character: string): void {
   );
 }
 
+function mountComposer(value: string): HTMLTextAreaElement {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted.push({ root, container });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  act(() => {
+    root.render(<Harness client={client} value={value} />);
+  });
+  const textarea = container.querySelector("textarea");
+  if (!textarea) throw new Error("Composer text input did not render a textarea");
+  return textarea;
+}
+
 describe("composer ordered list typing", () => {
   it("keeps the typed marker and types forward", () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    mounted.push({ root, container });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    act(() => {
-      root.render(<Harness client={client} value="3. " />);
-    });
-
-    const textarea = container.querySelector("textarea");
-    if (!textarea) throw new Error("Composer text input did not render a textarea");
+    const textarea = mountComposer("3. ");
 
     act(() => {
       textarea.focus();
@@ -109,5 +112,21 @@ describe("composer ordered list typing", () => {
     });
 
     expect(textarea.value).toBe("3. Vamos");
+  });
+
+  it("renumbers the list after a whole item line is deleted", () => {
+    const textarea = mountComposer("1. a\n2. b\n3. c");
+
+    act(() => {
+      textarea.focus();
+      textarea.setSelectionRange(5, 10);
+      setTextareaValue(textarea, "1. a\n3. c");
+      textarea.setSelectionRange(5, 5);
+      textarea.dispatchEvent(
+        new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }),
+      );
+    });
+
+    expect(textarea.value).toBe("1. a\n2. c");
   });
 });

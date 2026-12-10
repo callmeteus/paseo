@@ -8,9 +8,51 @@ import {
   hasComposerInlineCode,
   hasComposerListMarker,
   indentComposerList,
+  renumberComposerListAfterDeletion,
 } from "./list-format";
 
 const SAMPLE = "Falta\n- Formatação\n1. Aqui no composer!";
+
+describe("renumberComposerListAfterDeletion", () => {
+  it("renumbers the rest of a list after an item line is deleted", () => {
+    const previous = "1. a\n2. b\n3. c";
+    const next = "1. a\n3. c";
+    expect(renumberComposerListAfterDeletion(previous, next, { start: 9, end: 9 })).toEqual({
+      text: "1. a\n2. c",
+      selection: { start: 9, end: 9 },
+    });
+  });
+
+  it("keeps the first number of a list that starts at 3", () => {
+    const previous = "3. a\n4. b\n5. c";
+    const next = "3. a\n5. c";
+    expect(renumberComposerListAfterDeletion(previous, next, { start: 6, end: 6 })?.text).toBe(
+      "3. a\n4. c",
+    );
+  });
+
+  it("renumbers when the first item is the deleted one", () => {
+    const previous = "1. a\n2. b\n3. c";
+    const next = "2. b\n3. c";
+    expect(renumberComposerListAfterDeletion(previous, next, { start: 0, end: 0 })?.text).toBe(
+      "1. b\n2. c",
+    );
+  });
+
+  it("keeps a sparse list untouched while no item is removed", () => {
+    const text = "1. a\n3. b\n5. c";
+    expect(renumberComposerListAfterDeletion(text, `${text}d`, { start: 15, end: 15 })).toBeNull();
+    expect(
+      renumberComposerListAfterDeletion(text, "1. a\n3. \n5. c", { start: 9, end: 9 }),
+    ).toBeNull();
+  });
+
+  it("does nothing for plain text deletion", () => {
+    expect(
+      renumberComposerListAfterDeletion("hello\nworld", "hello", { start: 5, end: 5 }),
+    ).toBeNull();
+  });
+});
 
 describe("composer list markers", () => {
   it("finds a bullet and an ordered marker in a composer draft", () => {

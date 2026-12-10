@@ -159,6 +159,145 @@ export function indentComposerList(
   };
 }
 
+interface LineEdit {
+  start: number;
+  oldLength: number;
+  newLength: number;
+}
+
+/**
+ * Renumbers an ordered run after a whole item line was deleted, keeping the
+ * number of the run's first item. A list that starts at 3 keeps counting
+ * 3, 4, 5, and a sparse list survives every edit that does not remove an item.
+ * Returns null when the change removed no complete list line.
+ */
+export function renumberComposerListAfterDeletion(
+  previous: string,
+  next: string,
+  selection: ComposerCaret,
+): ComposerListContinuation | null {
+  const removed = removedRange(previous, next);
+  if (!removed) return null;
+  const previousLines = textLines(previous);
+  const deletedIndex = fullyRemovedOrderedLine(previousLines, removed.start, removed.end);
+  if (deletedIndex === null) return null;
+  const deleted = matchListMarker(previousLines[deletedIndex]?.text ?? "");
+  if (deleted?.kind !== "ordered") return null;
+
+  let first = deletedIndex;
+  while (first > 0) {
+    const above = matchListMarker(previousLines[first - 1]?.text ?? "");
+    if (above?.kind !== "ordered" || above.indent !== deleted.indent) break;
+    first -= 1;
+  }
+  const firstMarker = matchListMarker(previousLines[first]?.text ?? "");
+  if (firstMarker?.kind !== "ordered") return null;
+
+  const nextLines = textLines(next);
+  const anchor = lineIndexAt(
+    nextLines.map((line) => line.text),
+    clamp(removed.start, 0, next.length),
+  );
+  const run = orderedRunAround(nextLines, anchor, deleted.indent);
+  if (!run) return null;
+
+  const edits: LineEdit[] = [];
+  const rebuilt = nextLines.map((line, index) => {
+    if (index < run.first || index > run.last) return line.text;
+    const marker = matchListMarker(line.text);
+    if (marker?.kind !== "ordered") return line.text;
+    const token = `${firstMarker.number + (index - run.first)}.`;
+    if (token === marker.token) return line.text;
+    edits.push({
+      start: line.start + marker.indent.length,
+      oldLength: marker.token.length,
+      newLength: token.length,
+    });
+    return `${marker.indent}${token}${line.text.slice(marker.indent.length + marker.token.length)}`;
+  });
+  if (edits.length === 0) return null;
+
+  const text = rebuilt.join("\n");
+  return {
+    text,
+    selection: {
+      start: clamp(mapCaretThroughEdits(selection.start, edits), 0, text.length),
+      end: clamp(mapCaretThroughEdits(selection.end, edits), 0, text.length),
+    },
+  };
+}
+
+/** The span a single replacement removed from the previous text, or null for anything else. */
+function removedRange(previous: string, next: string): { start: number; end: number } | null {
+  const shared = Math.min(previous.length, next.length);
+  let start = 0;
+  while (start < shared && previous[start] === next[start]) start += 1;
+  let previousEnd = previous.length;
+  let nextEnd = next.length;
+  while (
+    previousEnd > start &&
+    nextEnd > start &&
+    previous[previousEnd - 1] === next[nextEnd - 1]
+  ) {
+    previousEnd -= 1;
+    nextEnd -= 1;
+  }
+  // Insertions and replacements are not deletions.
+  if (previousEnd <= start || nextEnd !== start) return null;
+  return { start, end: previousEnd };
+}
+
+/** Index of an ordered item whose whole line, newline included, sits inside the removal. */
+function fullyRemovedOrderedLine(
+  lines: readonly TextLine[],
+  start: number,
+  end: number,
+): number | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const lineEnd = line.start + line.text.length;
+    const withBreak = index < lines.length - 1 ? lineEnd + 1 : lineEnd;
+    if (line.start < start || withBreak > end) continue;
+    if (matchListMarker(line.text)?.kind === "ordered") return index;
+  }
+  return null;
+}
+
+/** The contiguous ordered items at one indent that now surround a position. */
+function orderedRunAround(
+  lines: readonly TextLine[],
+  index: number,
+  indent: string,
+): { first: number; last: number } | null {
+  const matches = (candidate: number) => {
+    const marker = matchListMarker(lines[candidate]?.text ?? "");
+    return marker?.kind === "ordered" && marker.indent === indent;
+  };
+  let seed = -1;
+  if (matches(index)) seed = index;
+  else if (index > 0 && matches(index - 1)) seed = index - 1;
+  else if (matches(index + 1)) seed = index + 1;
+  if (seed < 0) return null;
+  let first = seed;
+  while (first > 0 && matches(first - 1)) first -= 1;
+  let last = seed;
+  while (last + 1 < lines.length && matches(last + 1)) last += 1;
+  return { first, last };
+}
+
+function mapCaretThroughEdits(caret: number, edits: readonly LineEdit[]): number {
+  let mapped = caret;
+  for (const edit of edits) {
+    if (caret <= edit.start) continue;
+    if (caret >= edit.start + edit.oldLength) {
+      mapped += edit.newLength - edit.oldLength;
+      continue;
+    }
+    return edit.start + edit.newLength;
+  }
+  return mapped;
+}
+
 /**
  * Splits composer text into the pieces the mirror paints.
  * A list marker wins over a skill token that starts in the same place, so the

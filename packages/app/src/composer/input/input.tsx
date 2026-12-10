@@ -92,6 +92,7 @@ import {
   hasComposerInlineCode,
   hasComposerListMarker,
   indentComposerList,
+  renumberComposerListAfterDeletion,
 } from "@/composer/list-format";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
@@ -2361,6 +2362,17 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const handleInputChange = useCallback(
       (nextValue: string) => {
+        const renumbered = renumberComposerListAfterDeletion(
+          valueRef.current,
+          nextValue,
+          getComposerInputSnapshot(textInputRef.current, nextValue, selectionRef.current).selection,
+        );
+        if (renumbered) {
+          nextValue = renumbered.text;
+          selectionRef.current = renumbered.selection;
+          textInputRef.current?.replaceText(nextValue, renumbered.selection);
+          liveTextSyncRef.current?.(nextValue);
+        }
         updateComposerHeightForText?.(
           inlineChipDisplayText(valueRef.current),
           inlineChipDisplayText(nextValue),
