@@ -181,6 +181,7 @@ import {
   runSideQuestion,
   SideQuestionCanceled,
 } from "./agent/side-question.js";
+import { suggestNextMessageForAgent } from "./agent/next-message-suggestion.js";
 import { buildAgentPrompt } from "./agent/prompt-attachments.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
@@ -4072,6 +4073,8 @@ export class Session {
         return this.handleSideQuestionRequest(msg);
       case "agent.side_question.cancel.request":
         return this.handleSideQuestionCancelRequest(msg, source);
+      case "agent.next_message_suggestion.request":
+        return this.handleNextMessageSuggestionRequest(msg, source);
       default:
         return undefined;
     }
@@ -11100,6 +11103,29 @@ export class Session {
         source,
       );
     }
+  }
+
+  private async handleNextMessageSuggestionRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.next_message_suggestion.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const suggestion = await suggestNextMessageForAgent({
+      agentManager: this.agentManager,
+      agentId: msg.agentId,
+      logger: this.sessionLogger,
+    });
+    this.emitForSource(
+      {
+        type: "agent.next_message_suggestion.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          suggestion,
+          error: null,
+        },
+      },
+      source,
+    );
   }
 
   private async prepareAgentMessage(agentId: string, text: string): Promise<void> {

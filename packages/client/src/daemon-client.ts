@@ -4711,6 +4711,19 @@ export class DaemonClient {
     }
   }
 
+  /** Asks the daemon to predict the next user message for an idle agent. */
+  async suggestNextMessage(agentId: string, requestId?: string): Promise<string | null> {
+    const payload =
+      await this.sendCorrelatedSessionRequest<"agent.next_message_suggestion.response">({
+        requestId,
+        message: { type: "agent.next_message_suggestion.request", agentId },
+        responseType: "agent.next_message_suggestion.response",
+        timeout: 2 * 60 * 1000,
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.suggestion;
+  }
+
   async cancelSideQuestion(agentId: string, requestId?: string): Promise<void> {
     const payload = await this.sendCorrelatedSessionRequest<"agent.side_question.cancel.response">({
       requestId,

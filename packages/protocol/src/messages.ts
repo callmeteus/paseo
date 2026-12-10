@@ -2730,6 +2730,12 @@ export const AgentSideQuestionCancelRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const AgentNextMessageSuggestionRequestMessageSchema = z.object({
+  type: z.literal("agent.next_message_suggestion.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+});
+
 export const SetAgentModeRequestMessageSchema = z.object({
   type: z.literal("set_agent_mode_request"),
   agentId: z.string(),
@@ -4503,6 +4509,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentSideChatClearRequestMessageSchema,
   AgentSideQuestionRequestMessageSchema,
   AgentSideQuestionCancelRequestMessageSchema,
+  AgentNextMessageSuggestionRequestMessageSchema,
   SetAgentModeRequestMessageSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
@@ -4841,6 +4848,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: z.boolean().optional(),
         ephemeralAgents: z.boolean().optional(),
+        // COMPAT(nextMessageSuggestion): added in v0.18, remove gate after 2027-06-13.
+        nextMessageSuggestion: z.boolean().optional(),
         agentNotificationControl: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
@@ -6407,6 +6416,16 @@ export const AgentSideQuestionResponseMessageSchema = z.object({
   type: z.literal("agent.side_question.response"),
   payload: z.object({
     requestId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentNextMessageSuggestionResponseMessageSchema = z.object({
+  type: z.literal("agent.next_message_suggestion.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    suggestion: z.string().nullable(),
     error: z.string().nullable(),
   }),
 });
@@ -8956,6 +8975,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentSideChatClearResponseMessageSchema,
   AgentSideQuestionUpdateMessageSchema,
   AgentSideQuestionResponseMessageSchema,
+  AgentNextMessageSuggestionResponseMessageSchema,
   AgentSideQuestionCancelResponseMessageSchema,
   CancelAgentResponseMessageSchema,
   ClearAgentAttentionResponseMessageSchema,
@@ -9376,6 +9396,12 @@ export type ProjectSuggestionsResponse = z.infer<typeof ProjectSuggestionsRespon
 export type FetchAgentRequestMessage = z.infer<typeof FetchAgentRequestMessageSchema>;
 export type AgentForkContextRequestMessage = z.infer<typeof AgentForkContextRequestMessageSchema>;
 export type AgentSideQuestionRequestMessage = z.infer<typeof AgentSideQuestionRequestMessageSchema>;
+export type AgentNextMessageSuggestionRequestMessage = z.infer<
+  typeof AgentNextMessageSuggestionRequestMessageSchema
+>;
+export type AgentNextMessageSuggestionResponseMessage = z.infer<
+  typeof AgentNextMessageSuggestionResponseMessageSchema
+>;
 export type SendAgentMessageRequest = z.infer<typeof SendAgentMessageRequestSchema>;
 export type WaitForFinishRequest = z.infer<typeof WaitForFinishRequestSchema>;
 export type DictationStreamStartMessage = z.infer<typeof DictationStreamStartMessageSchema>;

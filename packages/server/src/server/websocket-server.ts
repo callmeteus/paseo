@@ -2203,6 +2203,8 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
         backgroundAgents: true,
         ephemeralAgents: true,
+        // COMPAT(nextMessageSuggestion): added in v0.18, remove gate after 2027-06-13.
+        nextMessageSuggestion: true,
         agentNotificationControl: true,
         workspaceBaseBranch: true,
         // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.

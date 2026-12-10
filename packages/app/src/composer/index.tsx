@@ -174,6 +174,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
 import { applyProviderSwitch } from "@/composer/agent-controls/apply-provider-switch";
 import {
+  opencodeModelSwitchCrossesProvider,
   stageProviderSwitch,
   takeProviderSwitch,
   type PendingProviderSwitch,
@@ -328,6 +329,15 @@ function resolveGithubSearchEnabled(
   return isGithubPickerOpen && isConnected && cwd.trim().length > 0;
 }
 
+interface AgentModelSource {
+  runtimeInfo?: { model?: string | null } | null;
+  model?: string | null;
+}
+
+function resolveCurrentModelId(agent: AgentModelSource | undefined): string | null {
+  return agent?.runtimeInfo?.model ?? agent?.model ?? null;
+}
+
 interface AppliedStagedTarget {
   client: DaemonClient;
   serverId: string;
@@ -348,6 +358,7 @@ async function applyStagedTarget(input: {
   workspaceId: string | null;
   pending: PendingProviderSwitch;
   currentProvider: string;
+  currentModelId?: string | null;
   persistPreference: (provider: string, modelId: string) => Promise<unknown>;
 }): Promise<AppliedStagedTarget> {
   const { client, serverId, agentId, pending } = input;
@@ -356,7 +367,15 @@ async function applyStagedTarget(input: {
   };
 
   const staged = await stagedModelTarget(client, pending);
-  if (staged.targetServerId === serverId && staged.provider === input.currentProvider) {
+  const crossesOpencodeProvider =
+    input.currentProvider === "opencode" &&
+    staged.provider === "opencode" &&
+    opencodeModelSwitchCrossesProvider(input.currentModelId, staged.modelId);
+  if (
+    staged.targetServerId === serverId &&
+    staged.provider === input.currentProvider &&
+    !crossesOpencodeProvider
+  ) {
     if (staged.modelId) {
       await client.setAgentModel(agentId, staged.modelId);
     }
@@ -2269,8 +2288,9 @@ function ComposerContentImpl({
       // porting archives this agent, so doing it on pick would replace the
       // conversation before the user sent anything.
       const pendingSwitch = takeProviderSwitch(serverId, targetAgentId);
-      const currentProvider =
-        useSessionStore.getState().sessions[serverId]?.agents.get(targetAgentId)?.provider ?? "";
+      const currentAgent = useSessionStore.getState().sessions[serverId]?.agents.get(targetAgentId);
+      const currentProvider = currentAgent?.provider ?? "";
+      const currentModelId = resolveCurrentModelId(currentAgent);
       if (pendingSwitch) {
         startPortingActivity(serverId, targetAgentId, {
           toProvider: pendingSwitch.kind === "router" ? "router" : pendingSwitch.provider,
@@ -2292,6 +2312,7 @@ function ComposerContentImpl({
               workspaceId: workspaceId ?? null,
               pending: pendingSwitch,
               currentProvider,
+              currentModelId,
               persistPreference: (nextProvider, nextModelId) =>
                 updatePreferences((current) =>
                   mergeProviderPreferences({
@@ -2394,6 +2415,55 @@ function ComposerContentImpl({
     hasPendingPermission,
   );
   const hasAgent = agentState.status !== null;
+  const supportsNextMessageSuggestion = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.nextMessageSuggestion === true,
+  );
+  const [suggestedText, setSuggestedText] = useState<string | null>(null);
+  const wasAgentRunningRef = useRef(false);
+  const suggestionFetchKeyRef = useRef<string | null>(null);
+  const suggestionFetchCountRef = useRef(0);
+  const handleAcceptSuggestedText = useCallback(() => {
+    setSuggestedText(null);
+  }, []);
+  useEffect(() => {
+    const wasRunning = wasAgentRunningRef.current;
+    wasAgentRunningRef.current = hasActiveTurn;
+    if (hasActiveTurn) {
+      setSuggestedText(null);
+      return;
+    }
+    if (!wasRunning || !hasAgent || !client || !supportsNextMessageSuggestion) return;
+    suggestionFetchCountRef.current += 1;
+    if (readOnly || isDraftCreating) return;
+    if (textSource.getSnapshot().trim().length > 0) return;
+    const fetchKey = `${agentId}:${suggestionFetchCountRef.current}`;
+    if (suggestionFetchKeyRef.current === fetchKey) return;
+    suggestionFetchKeyRef.current = fetchKey;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const suggestion = await client.suggestNextMessage(agentId);
+        if (!cancelled && suggestion) setSuggestedText(suggestion);
+      } catch {
+        return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    agentId,
+    client,
+    hasActiveTurn,
+    hasAgent,
+    isDraftCreating,
+    readOnly,
+    supportsNextMessageSuggestion,
+    textSource,
+  ]);
+  useEffect(() => {
+    if (_hasText) setSuggestedText(null);
+  }, [_hasText]);
 
   const persistQueue = useCallback(() => {
     if (!client || !supportsAgentMessageQueue) return;
@@ -3465,6 +3535,8 @@ function ComposerContentImpl({
                   skillNames={skillNames}
                   textReplacement={textReplacement}
                   submitLabel={submitLabel}
+                  suggestedText={suggestedText}
+                  onAcceptSuggestedText={handleAcceptSuggestedText}
                 />
               </RenderProfile>
               <Combobox

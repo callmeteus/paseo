@@ -257,6 +257,10 @@ export interface MessageInputProps {
   textReplacement: TextReplacement;
   /** Replaces the submit icon with this label, still inside the composer's own toolbar row. */
   submitLabel?: string;
+  /** Predicted next message shown as ghost placeholder while the input is empty. Tab accepts it. */
+  suggestedText?: string | null;
+  /** Called when the user accepts the suggested text with Tab. */
+  onAcceptSuggestedText?: () => void;
 }
 
 export interface MessageInputRef {
@@ -479,6 +483,24 @@ interface DesktopKeyPressContext {
   handleAlternateSendAction: () => void;
   handleDefaultSendAction: () => void;
   replaceText: (text: string, selection: { start: number; end: number }) => void;
+  suggestedText?: string | null;
+  onAcceptSuggestedText?: () => void;
+}
+
+function acceptSuggestionOnTab(
+  event: WebTextInputKeyPressEvent,
+  ctx: DesktopKeyPressContext,
+  modifiers: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean },
+): void {
+  const suggestion = ctx.suggestedText?.trim();
+  const hasModifier = Boolean(
+    modifiers.shiftKey || modifiers.metaKey || modifiers.ctrlKey || modifiers.altKey,
+  );
+  if (!suggestion || ctx.disabled || hasModifier) return;
+  if (ctx.input.text.trim().length > 0) return;
+  event.preventDefault();
+  ctx.replaceText(suggestion, { start: suggestion.length, end: suggestion.length });
+  ctx.onAcceptSuggestedText?.();
 }
 
 function handleDesktopKeyPressImpl(
@@ -497,6 +519,11 @@ function handleDesktopKeyPressImpl(
       input: ctx.input,
     });
     if (handled) return;
+  }
+
+  if (event.nativeEvent.key === "Tab") {
+    acceptSuggestionOnTab(event, ctx, { shiftKey, metaKey, ctrlKey, altKey });
+    return;
   }
 
   if (event.nativeEvent.key !== "Enter") return;
@@ -1480,6 +1507,8 @@ interface ResolvedMessageInputProps {
   textReplacement: TextReplacement;
   submitLabel: string | undefined;
   skillNames: readonly string[];
+  suggestedText: string | null;
+  onAcceptSuggestedText: (() => void) | undefined;
 }
 
 function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInputProps {
@@ -1529,6 +1558,8 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     textReplacement: props.textReplacement,
     submitLabel: props.submitLabel,
     skillNames: props.skillNames ?? NO_SKILL_NAMES,
+    suggestedText: props.suggestedText ?? null,
+    onAcceptSuggestedText: props.onAcceptSuggestedText,
   };
 }
 
@@ -1608,6 +1639,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       textReplacement,
       submitLabel,
       skillNames,
+      suggestedText,
+      onAcceptSuggestedText,
     } = resolveMessageInputProps(props);
     const { isPaneFocused } = useComposerKeyboardScope();
     const mode = resolveComposerInputMode(inputMode);
@@ -2251,6 +2284,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           handleAlternateSendAction,
           handleDefaultSendAction,
           replaceText,
+          suggestedText,
+          onAcceptSuggestedText,
         });
       },
       [
@@ -2263,6 +2298,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         handleAlternateSendAction,
         handleDefaultSendAction,
         replaceText,
+        suggestedText,
+        onAcceptSuggestedText,
       ],
     );
 
@@ -2530,7 +2567,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             textInputRef={assignTextInput}
             textInputStyle={textInputStyle}
             readOnlyTextStyle={readOnlyTextStyle}
-            placeholder={placeholder ?? t("composer.placeholders.fallback")}
+            placeholder={
+              !value && suggestedText
+                ? suggestedText
+                : (placeholder ?? t("composer.placeholders.fallback"))
+            }
             accessibilityLabel={t(mode.accessibilityLabelKey)}
             onChangeText={handleInputChange}
             onFocus={handleInputFocus}
@@ -2586,6 +2627,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         focusInputKeys,
         chipEditor,
         liveTextSyncRef,
+        suggestedText,
       ],
     );
     const toolbar = useMemo(
