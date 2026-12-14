@@ -41,6 +41,13 @@ const GOAL_PROMPT_SUFFIX = "</paseo-goal>";
 export const GOAL_COMPLETE_MARKER = "<paseo-goal-complete>";
 
 /**
+ * Marker the model appends when it must stop without finishing. Slash commands
+ * in a reply never run, and not every harness exposes the `pause_goal` tool,
+ * so the daemon treats this the same way it treats the completion marker.
+ */
+export const GOAL_PAUSE_MARKER = "<paseo-goal-pause>";
+
+/**
  * Parse `/goal ...`. The token may appear anywhere in the message, so a user can
  * write "please /goal fix the flaky tests" or "fix the flaky tests /goal".
  * Returns null when the text is not a goal command, so the caller can forward it
@@ -48,6 +55,9 @@ export const GOAL_COMPLETE_MARKER = "<paseo-goal-complete>";
  */
 export function parseGoalCommand(text: string): GoalCommand | null {
   const trimmed = text.trim();
+  // Auto-continuation re-sends this block as the prompt. A `/goal` mention
+  // inside it is an instruction, not a new command.
+  if (isGoalPromptText(trimmed)) return null;
   const token = /(^|\s)\/goal(?=\s|$)/i.exec(trimmed);
   if (!token) return null;
   const before = trimmed.slice(0, token.index + token[1].length);
@@ -102,14 +112,17 @@ export function formatGoalRewriteFallback(): string {
 function buildGoalPreamble(goal: AgentGoal, instruction: string): string {
   return [
     GOAL_PROMPT_PREFIX,
-    "The user set a persistent goal for this session. It stays in effect across turns until it is achieved or cleared.",
+    "The user set a persistent goal for this session. It stays in effect across turns until it is achieved, paused, or cleared.",
     "",
     `Goal: ${goal.objective}`,
     "",
     instruction,
     "Report what remains when you stop.",
-    "Saying the work is done or finished does NOT end the goal — only the marker below does.",
+    "Saying the work is done or finished does NOT end the goal — only the completion marker does.",
     `When every requirement of the goal is actually met, end your final message with this marker on its own line: ${GOAL_COMPLETE_MARKER}`,
+    "When you cannot continue without the user, or the user tells you to stop, pause the goal before you finish.",
+    `Call the pause_goal tool, or end your final message with this marker on its own line: ${GOAL_PAUSE_MARKER}`,
+    "A slash command in your reply does not run. Pausing stops the watcher until the user resumes the goal.",
     GOAL_PROMPT_SUFFIX,
   ].join("\n");
 }
@@ -160,6 +173,10 @@ export function buildGoalAutoContinuationPrompt(goal: AgentGoal): string {
 
 export function isGoalCompleteText(text: string): boolean {
   return text.toLowerCase().includes(GOAL_COMPLETE_MARKER);
+}
+
+export function isGoalPauseText(text: string): boolean {
+  return text.toLowerCase().includes(GOAL_PAUSE_MARKER);
 }
 
 export function formatGoalComplete(goal: AgentGoal): string {

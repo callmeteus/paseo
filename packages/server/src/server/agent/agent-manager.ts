@@ -115,6 +115,7 @@ import {
   formatGoalStatus,
   formatGoalRewriteFallback,
   isGoalCompleteText,
+  isGoalPauseText,
   parseGoalCommand,
   planGoalPrompt,
   withDaemonSlashCommands,
@@ -4608,6 +4609,14 @@ export class AgentManager {
       this.pauseAgentGoal(agent.id, `Provider could not run: ${failure}`);
       return;
     }
+    // Completion still waits for the continuation pass, which is where the
+    // marker is cleared. A pause marker stops the watcher before that turn.
+    const agentPausedItself =
+      lastText !== null && isGoalPauseText(lastText) && !isGoalCompleteText(lastText);
+    if (agentPausedItself) {
+      this.pauseAgentGoal(agent.id);
+      return;
+    }
     const current = this.agents.get(agent.id);
     if (!current) return;
     this.scheduleGoalContinuation(current);
@@ -4698,6 +4707,9 @@ export class AgentManager {
       return;
     }
     if (await this.finishGoalIfMarked(current, goal, lastAssistantText)) return;
+    // The turn-end read can miss a marker that lands in the timeline a moment
+    // later. Pause here too so that miss does not start another model turn.
+    if (this.pauseGoalIfMarked(current, lastAssistantText)) return;
     const retryWhenIdle = await this.runGoalContinuation(agentId, goal);
     if (retryWhenIdle) this.deferGoalContinuation(agentId, goal, epoch);
   }
@@ -4716,6 +4728,13 @@ export class AgentManager {
       message: formatGoalComplete(goal),
     });
     this.markGoalAttention(agent, "goal-complete");
+    return true;
+  }
+
+  private pauseGoalIfMarked(agent: ActiveManagedAgent, lastAssistantText: string | null): boolean {
+    if (!lastAssistantText || !isGoalPauseText(lastAssistantText)) return false;
+    if (isGoalCompleteText(lastAssistantText)) return false;
+    this.pauseAgentGoal(agent.id);
     return true;
   }
 

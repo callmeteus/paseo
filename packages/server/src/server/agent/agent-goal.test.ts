@@ -2,11 +2,13 @@ import { describe, expect, test } from "vitest";
 
 import {
   GOAL_COMPLETE_MARKER,
+  GOAL_PAUSE_MARKER,
   GOAL_SLASH_COMMAND,
   buildGoalAutoContinuationPrompt,
   buildGoalStartPrompt,
   formatGoalStatus,
   isGoalCompleteText,
+  isGoalPauseText,
   parseGoalCommand,
   planGoalPrompt,
   withDaemonSlashCommands,
@@ -52,6 +54,12 @@ describe("parseGoalCommand", () => {
       kind: "set",
       objective: "ship the release",
     });
+  });
+
+  test("ignores a goal preamble, even when it mentions the command", () => {
+    const preamble = buildGoalAutoContinuationPrompt(ACTIVE_GOAL);
+    expect(parseGoalCommand(preamble)).toBeNull();
+    expect(parseGoalCommand(`${preamble}\nSend /goal resume when you are ready.`)).toBeNull();
   });
 
   test("parses the control subcommands", () => {
@@ -130,6 +138,14 @@ describe("buildGoalAutoContinuationPrompt", () => {
     expect(prompt).toContain(GOAL_COMPLETE_MARKER);
   });
 
+  test("tells the model to pause itself when it cannot continue", () => {
+    const prompt = buildGoalAutoContinuationPrompt(ACTIVE_GOAL);
+    expect(prompt).toContain("pause_goal");
+    expect(prompt).toContain(GOAL_PAUSE_MARKER);
+    expect(prompt).toContain("A slash command in your reply does not run.");
+    expect(prompt).not.toContain("/goal");
+  });
+
   test("is recognized as its own preamble so planGoalPrompt forwards it untouched", () => {
     expect(
       planGoalPrompt({
@@ -145,6 +161,15 @@ describe("isGoalCompleteText", () => {
   test("matches the marker in any casing", () => {
     expect(isGoalCompleteText("done. <PASEO-GOAL-COMPLETE>")).toBe(true);
     expect(isGoalCompleteText("still working")).toBe(false);
+    expect(isGoalCompleteText(`blocked. ${GOAL_PAUSE_MARKER}`)).toBe(false);
+  });
+});
+
+describe("isGoalPauseText", () => {
+  test("matches the pause marker in any casing", () => {
+    expect(isGoalPauseText("blocked. <PASEO-GOAL-PAUSE>")).toBe(true);
+    expect(isGoalPauseText("still working")).toBe(false);
+    expect(isGoalPauseText(`done. ${GOAL_COMPLETE_MARKER}`)).toBe(false);
   });
 });
 

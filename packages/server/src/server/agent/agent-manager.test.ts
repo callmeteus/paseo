@@ -35,7 +35,7 @@ import { OPENUI_CHAT_LABEL, OPENUI_SYSTEM_PROMPT } from "@getpaseo/protocol/open
 import { createAgentMessageDelivery } from "./agent-messages/index.js";
 import { AgentTurnBusyError, sendPreparedPromptToAgent, startAgentRun } from "./agent-prompt.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
-import { GOAL_COMPLETE_MARKER, GOAL_SLASH_COMMAND } from "./agent-goal.js";
+import { GOAL_COMPLETE_MARKER, GOAL_PAUSE_MARKER, GOAL_SLASH_COMMAND } from "./agent-goal.js";
 import { MAESTRO_CHAT_LABEL } from "@getpaseo/protocol/maestro";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
@@ -15487,6 +15487,29 @@ class GoalWatchSession extends TestAgentSession {
   }
 }
 
+/** A session that pauses its own goal on the first turn. */
+class GoalPauseSession extends TestAgentSession {
+  readonly prompts: AgentPromptInput[] = [];
+
+  override async startTurn(prompt: AgentPromptInput): Promise<{ turnId: string }> {
+    this.prompts.push(prompt);
+    const turnId = `pause-turn-${this.prompts.length}`;
+    setTimeout(() => {
+      this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      this.pushEvent({
+        type: "timeline",
+        provider: this.provider,
+        item: {
+          type: "assistant_message",
+          text: `Blocked on a decision only you can make.\n${GOAL_PAUSE_MARKER}`,
+        },
+      });
+      this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+    }, 0);
+    return { turnId };
+  }
+}
+
 /** A session whose only answer is the Cursor billing line, printed as assistant text. */
 class GoalProviderFailureSession extends TestAgentSession {
   readonly prompts: AgentPromptInput[] = [];
@@ -15611,6 +15634,54 @@ test("daemon-level goal auto-continues after a completed turn and stops on the c
       .findLast((item) => item.type === "notification");
     expect(lastNotice && "message" in lastNotice ? lastNotice.message : "").toContain(
       "Goal complete: probe the network",
+    );
+  } finally {
+    await manager.flush().catch(() => undefined);
+    await workdirStorage.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a pause marker stops the goal watcher without another model turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-goal-pause-"));
+  let session: GoalPauseSession | null = null;
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      session = new GoalPauseSession(config);
+      return session;
+    }
+  })();
+  const workdirStorage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: workdirStorage,
+    logger,
+  });
+
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+
+    await startAgentRun(manager, agent.id, "/goal probe the network", logger);
+
+    await vi.waitFor(
+      () => {
+        expect(manager.getAgent(agent.id)?.goal).toMatchObject({
+          objective: "probe the network",
+          status: "paused",
+        });
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+
+    expect(session!.prompts).toHaveLength(1);
+    const items = manager.fetchTimeline(agent.id, { direction: "tail", limit: 10 }).rows;
+    const lastNotice = items
+      .map((row) => row.item)
+      .findLast((item) => item.type === "notification");
+    expect(lastNotice && "message" in lastNotice ? lastNotice.message : "").toBe(
+      "Goal paused: probe the network",
     );
   } finally {
     await manager.flush().catch(() => undefined);

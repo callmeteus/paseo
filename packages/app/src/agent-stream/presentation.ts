@@ -61,7 +61,7 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
 // harnesses have no system-prompt slot. That text is context, not a chat
 // message: hide it (and the completion marker) from the transcript.
 const GOAL_PROMPT_PREFIX = "<paseo-goal>";
-const GOAL_COMPLETE_MARKER_PATTERN = /<paseo-goal-complete>/gi;
+const GOAL_CONTROL_MARKER_PATTERN = /<paseo-goal-(?:complete|pause)>/gi;
 
 export function createStreamPresentation() {
   const userMessageCache = new WeakMap<UserMessageItem, UserMessageItem>();
@@ -118,8 +118,8 @@ export function createStreamPresentation() {
       if (item.text.trimStart().startsWith(GOAL_PROMPT_PREFIX)) return [];
       return [presentUserMessage(item)];
     }
-    if (item.kind === "assistant_message" && item.text.includes("<paseo-goal-complete")) {
-      const text = item.text.replace(GOAL_COMPLETE_MARKER_PATTERN, "").trim();
+    if (item.kind === "assistant_message" && /<paseo-goal-(?:complete|pause)/i.test(item.text)) {
+      const text = item.text.replace(GOAL_CONTROL_MARKER_PATTERN, "").trim();
       return text ? [{ ...item, text }] : [];
     }
     if (item.kind === "assistant_message") {

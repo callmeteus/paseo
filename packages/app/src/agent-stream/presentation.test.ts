@@ -622,6 +622,16 @@ describe("daemon goal context", () => {
     );
     expect(texts).toEqual(["All checks passed."]);
   });
+
+  it("strips the pause marker from the assistant message", () => {
+    const harness = streamHarness();
+    harness.send(assistant("Blocked on a credential.\n<paseo-goal-pause>"));
+
+    const texts = rows(harness.render()).flatMap((item) =>
+      item.kind === "assistant_message" ? [item.text] : [],
+    );
+    expect(texts).toEqual(["Blocked on a credential."]);
+  });
 });
 
 it("folds work before a plugin-rendered reply and leaves the reply visible", () => {
