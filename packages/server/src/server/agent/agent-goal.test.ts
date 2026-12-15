@@ -182,16 +182,19 @@ describe("withDaemonSlashCommands", () => {
     ]);
   });
 
-  test("keeps a provider-native entry with the same name", () => {
+  test("replaces a provider entry with the daemon command", () => {
     const native: AgentSlashCommand = {
       name: "goal",
-      description: "Native goal",
+      description: "Set a goal that the provider will pursue until it times out. (builtin skill)",
       argumentHint: "",
+      kind: "skill",
     };
-    const merged = withDaemonSlashCommands([native]);
-    expect(merged).toHaveLength(1);
-    expect(merged[0]).toBe(native);
-    expect(GOAL_SLASH_COMMAND.name).toBe("goal");
+    const compact: AgentSlashCommand = { name: "compact", description: "", argumentHint: "" };
+    const input = [native, compact];
+    const merged = withDaemonSlashCommands(input);
+    expect(input).toEqual([native, compact]);
+    expect(merged).toEqual([compact, GOAL_SLASH_COMMAND]);
+    expect(merged[1]).toBe(GOAL_SLASH_COMMAND);
   });
 
   test("does not mutate the provider list", () => {

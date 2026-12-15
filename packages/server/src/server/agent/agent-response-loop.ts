@@ -78,6 +78,7 @@ export interface StructuredAgentGenerationOptions<T> {
   schema: z.ZodType<T> | JsonSchema;
   maxRetries?: number;
   schemaName?: string;
+  signal?: AbortSignal;
 }
 
 export interface StructuredAgentGenerationWithFallbackOptions<T> {
@@ -94,6 +95,7 @@ export interface StructuredAgentGenerationWithFallbackOptions<T> {
   maxRetries?: number;
   schemaName?: string;
   logger?: StructuredGenerationLogger;
+  signal?: AbortSignal;
   runner?: <TResult>(options: StructuredAgentGenerationOptions<TResult>) => Promise<TResult>;
 }
 
@@ -354,15 +356,41 @@ export async function getStructuredAgentResponse<T>(
 export async function generateStructuredAgentResponse<T>(
   options: StructuredAgentGenerationOptions<T>,
 ): Promise<T> {
-  const { manager, agentConfig, agentId, persistSession, prompt, schema, maxRetries, schemaName } =
-    options;
+  const {
+    manager,
+    agentConfig,
+    agentId,
+    persistSession,
+    prompt,
+    schema,
+    maxRetries,
+    schemaName,
+    signal,
+  } = options;
+  if (signal?.aborted) {
+    throw new Error("Structured generation aborted");
+  }
   const agent = await manager.createAgent(agentConfig, agentId, {
     persistSession,
     workspaceId: undefined,
   });
+  const abortRun = () => {
+    void manager.cancelAgentRun(agent.id).catch(() => undefined);
+  };
+  signal?.addEventListener("abort", abortRun, { once: true });
   try {
+    if (signal?.aborted) {
+      abortRun();
+      throw new Error("Structured generation aborted");
+    }
     const caller: AgentCaller = async (nextPrompt) => {
+      if (signal?.aborted) {
+        throw new Error("Structured generation aborted");
+      }
       const result = await manager.runAgent(agent.id, nextPrompt);
+      if (signal?.aborted) {
+        throw new Error("Structured generation aborted");
+      }
       if (typeof result.finalText === "string" && result.finalText.length > 0) {
         return result.finalText;
       }
@@ -378,6 +406,7 @@ export async function generateStructuredAgentResponse<T>(
       schemaName,
     });
   } finally {
+    signal?.removeEventListener("abort", abortRun);
     try {
       await manager.closeAgent(agent.id);
     } catch {
@@ -410,6 +439,7 @@ export async function generateStructuredAgentResponseWithFallback<T>(
     schemaName,
     logger,
     runner,
+    signal,
   } = options;
 
   if (providers.length === 0) {
@@ -422,6 +452,9 @@ export async function generateStructuredAgentResponseWithFallback<T>(
   const attempts: StructuredGenerationAttempt[] = [];
 
   for (const candidate of providers) {
+    if (signal?.aborted) {
+      throw new Error("Structured generation aborted");
+    }
     const availabilityEntry = await manager.getProviderAvailability(candidate.provider);
     if (!availabilityEntry.available) {
       const reason = availabilityEntry.error ?? "unavailable";
@@ -453,6 +486,7 @@ export async function generateStructuredAgentResponseWithFallback<T>(
           ...(candidate.model ? { model: candidate.model } : {}),
           ...(candidate.thinkingOptionId ? { thinkingOptionId: candidate.thinkingOptionId } : {}),
         },
+        ...(signal ? { signal } : {}),
       });
       if (attempts.length > 0) {
         logger?.info(

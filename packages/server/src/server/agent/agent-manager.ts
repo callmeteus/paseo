@@ -114,6 +114,9 @@ import {
   formatGoalResumed,
   formatGoalStatus,
   formatGoalRewriteFallback,
+  GOAL_COMMAND_NAME,
+  GOAL_OBJECTIVE_REWRITE_TIMEOUT_MESSAGE,
+  GOAL_OBJECTIVE_REWRITE_TIMEOUT_MS,
   isGoalCompleteText,
   isGoalPauseText,
   parseGoalCommand,
@@ -623,6 +626,7 @@ export interface AgentManagerOptions {
     objective: string;
     cwd: string;
     manager: AgentManager;
+    signal: AbortSignal;
   }) => Promise<string | null>;
   logger: Logger;
 }
@@ -4452,6 +4456,10 @@ export class AgentManager {
     // provider untouched; reordering either would break their parser.
     if (parseAgentMessage(prompt)) return null;
     if (prompt.trimStart().startsWith("/")) return null;
+    // `/goal` is a daemon command, including mid-sentence. Listing skills first
+    // waits on the provider command inventory, and hoisting `goal` would run
+    // the provider's own skill.
+    if (parseGoalCommand(prompt)) return null;
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const skillNames = await this.readSkillNames(agent);
@@ -4471,7 +4479,8 @@ export class AgentManager {
       for (const command of commands) {
         if (command.kind !== "skill") continue;
         const name = command.name.trim().replace(/^\//, "");
-        if (name.length > 0) names.push(name);
+        if (name.length === 0 || name === GOAL_COMMAND_NAME) continue;
+        names.push(name);
       }
       this.skillNamesBySession.set(session, { names, readAt: now });
       return names;
@@ -4489,15 +4498,31 @@ export class AgentManager {
     if (!this.rewriteGoalObjective) {
       return null;
     }
+    const controller = new AbortController();
+    const rewrite = this.rewriteGoalObjective({
+      objective,
+      cwd: agent.cwd,
+      manager: this,
+      signal: controller.signal,
+    });
+    // The timeout rejects this wait. The rewrite keeps running until it sees
+    // the abort, so a later rejection must not surface as unhandled.
+    void rewrite.catch(() => undefined);
     try {
-      const next = await this.rewriteGoalObjective({
-        objective,
-        cwd: agent.cwd,
-        manager: this,
-      });
+      const next = await withTimeout(
+        rewrite,
+        GOAL_OBJECTIVE_REWRITE_TIMEOUT_MS,
+        GOAL_OBJECTIVE_REWRITE_TIMEOUT_MESSAGE,
+      );
       return next?.trim() ? next.trim() : null;
     } catch (error) {
-      this.logger.warn({ err: error, agentId: agent.id }, "goal.objective.rewrite_threw");
+      const timedOut =
+        error instanceof Error && error.message === GOAL_OBJECTIVE_REWRITE_TIMEOUT_MESSAGE;
+      if (timedOut) controller.abort();
+      this.logger.warn(
+        { err: error, agentId: agent.id },
+        timedOut ? "goal.objective.rewrite_timed_out" : "goal.objective.rewrite_threw",
+      );
       return null;
     }
   }

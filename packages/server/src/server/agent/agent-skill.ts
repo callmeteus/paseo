@@ -1,4 +1,5 @@
 import { findInlineSkillCommandToken } from "@getpaseo/protocol/skill-command";
+import { GOAL_COMMAND_NAME } from "./agent-goal.js";
 
 export interface SkillTurnPlan {
   /** Provider-facing prompt, with the skill command moved to the front. */
@@ -22,7 +23,10 @@ export function planSkillPrompt(input: {
   const { prompt, skillNames } = input;
   if (prompt.trimStart().startsWith("/")) return null;
 
-  const token = findInlineSkillCommandToken(prompt, skillNames);
+  // `/goal` is the daemon command. Hoisting it would hand the turn to a
+  // provider skill that keeps running until the provider times out.
+  const hoistableNames = skillNames.filter((name) => name.replace(/^\//, "") !== GOAL_COMMAND_NAME);
+  const token = findInlineSkillCommandToken(prompt, hoistableNames);
   if (!token) return null;
 
   const before = prompt.slice(0, token.start).trimEnd();

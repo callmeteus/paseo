@@ -51,6 +51,15 @@ describe("planSkillPrompt", () => {
     });
   });
 
+  test("does not hoist the daemon /goal command", () => {
+    expect(
+      planSkillPrompt({
+        prompt: "Amigo, /goal ship the fix",
+        skillNames: ["goal", "taste"],
+      }),
+    ).toBeNull();
+  });
+
   test("hoists only the first of several skills", () => {
     expect(planSkillPrompt({ prompt: "use /taste and /deploy", skillNames: SKILLS })).toEqual({
       prompt: "/taste use and /deploy",
@@ -185,6 +194,26 @@ test("planSkillTurn hoists an installed skill and caches the command list", asyn
     const session = scenario.client.sessions[0]!;
     expect(session.listCommands).toHaveBeenCalledTimes(1);
   } finally {
+    await scenario.cleanup();
+  }
+});
+
+test("planSkillTurn does not wait on the command list for /goal", async () => {
+  const scenario = await createScenario();
+  const session = scenario.client.sessions[0]!;
+  session.listCommands.mockImplementation(() => new Promise(() => undefined));
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      scenario.agentManager.planSkillTurn(scenario.agentId, "Amigo, /goal ship the fix"),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("planSkillTurn waited on listCommands")), 1000);
+      }),
+    ]);
+    expect(result).toBeNull();
+    expect(session.listCommands).not.toHaveBeenCalled();
+  } finally {
+    if (timeout) clearTimeout(timeout);
     await scenario.cleanup();
   }
 });

@@ -21,6 +21,7 @@ export interface GenerateGoalObjectiveInput {
   providerSnapshotManager: Pick<ProviderSnapshotManager, "listProviders">;
   daemonConfig?: StructuredGenerationDaemonConfig | null;
   logger: Logger;
+  signal?: AbortSignal;
 }
 
 /**
@@ -33,11 +34,18 @@ export async function generateGoalObjective(
   input: GenerateGoalObjectiveInput,
 ): Promise<string | null> {
   try {
+    if (input.signal?.aborted) return null;
     const providers = await resolveStructuredGenerationProviders({
       cwd: input.cwd,
       providerSnapshotManager: input.providerSnapshotManager,
       daemonConfig: input.daemonConfig,
+      waitForCatalog: false,
     });
+    // A Cursor turn can sit silent until its own timeout. Rewriting the
+    // objective there holds `/goal` for that long, so this path uses another
+    // provider and keeps the user's text when none is ready.
+    const runnableProviders = providers.filter((candidate) => candidate.provider !== "cursor");
+    if (input.signal?.aborted) return null;
     const prompt = await buildMetadataPrompt({
       cwd: input.cwd,
       contract: [
@@ -58,9 +66,10 @@ export async function generateGoalObjective(
       schema: GoalObjectiveSchema,
       schemaName: "GoalObjective",
       maxRetries: 1,
-      providers,
+      providers: runnableProviders,
       persistSession: false,
       logger: input.logger,
+      signal: input.signal,
       agentConfigOverrides: {
         title: "Goal objective rewriter",
         internal: true,

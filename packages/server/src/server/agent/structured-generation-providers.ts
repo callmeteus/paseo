@@ -38,6 +38,8 @@ export interface ResolveStructuredGenerationProvidersOptions {
     model?: string | null;
     thinkingOptionId?: string | null;
   };
+  /** False uses the catalog already in memory. `/goal` cannot wait on a refresh. */
+  waitForCatalog?: boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export async function resolveStructuredGenerationProviders(
   const configuredProviders = readConfiguredProviders(options.daemonConfig);
   const providerEntries = await options.providerSnapshotManager.listProviders({
     cwd: options.cwd,
-    wait: true,
+    wait: options.waitForCatalog !== false,
   });
   const enabledEntries = providerEntries.filter((entry) => entry.enabled);
   const modelEntries = enabledEntries.filter((entry) => (entry.models?.length ?? 0) > 0);

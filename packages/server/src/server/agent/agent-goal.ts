@@ -17,6 +17,11 @@ export interface AgentGoal {
 
 export const GOAL_COMMAND_NAME = "goal";
 
+/** How long `/goal` may wait for an objective rewrite before the turn starts. */
+export const GOAL_OBJECTIVE_REWRITE_TIMEOUT_MS = 10_000;
+
+export const GOAL_OBJECTIVE_REWRITE_TIMEOUT_MESSAGE = "Goal objective rewrite timed out";
+
 export const GOAL_SLASH_COMMAND: AgentSlashCommand = {
   name: GOAL_COMMAND_NAME,
   description: "Set, pause, resume, or clear this agent's goal",
@@ -188,17 +193,16 @@ export function formatGoalContinuationLimit(max: number): string {
 }
 
 /**
- * Advertise `/goal` on every provider. A provider that already publishes a
- * command with the same name keeps its own entry: the daemon intercepts the
- * command before it reaches the provider anyway.
+ * Advertise `/goal` on every provider. The daemon owns the command, so a
+ * provider entry with the same name is replaced. Cursor publishes `goal` as
+ * its own skill; leaving that entry in place runs a skill that does not
+ * return until the provider times out.
  */
 export function withDaemonSlashCommands(
   commands: readonly AgentSlashCommand[],
 ): AgentSlashCommand[] {
-  if (commands.some((command) => command.name === GOAL_COMMAND_NAME)) {
-    return [...commands];
-  }
-  return [...commands, GOAL_SLASH_COMMAND].sort((left, right) =>
+  const withoutGoal = commands.filter((command) => command.name !== GOAL_COMMAND_NAME);
+  return [...withoutGoal, GOAL_SLASH_COMMAND].sort((left, right) =>
     left.name.localeCompare(right.name),
   );
 }

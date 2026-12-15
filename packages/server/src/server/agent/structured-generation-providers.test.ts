@@ -240,4 +240,25 @@ describe("resolveStructuredGenerationProviders", () => {
     expect(providers).toEqual([{ provider: "current-provider", model: "configured-model" }]);
     expect(snapshots.calls).toEqual([{ cwd: "/tmp/repo", wait: true }]);
   });
+
+  test("reads the current catalog when the caller cannot wait for a refresh", async () => {
+    const snapshots = new ProviderSnapshots([
+      {
+        provider: "work-claude",
+        status: READY,
+        enabled: true,
+        models: [
+          { provider: "work-claude", id: "claude-haiku-2026", label: "Haiku", isDefault: true },
+        ],
+      },
+    ]);
+
+    await resolveStructuredGenerationProviders({
+      cwd: "/tmp/repo",
+      providerSnapshotManager: snapshots,
+      waitForCatalog: false,
+    });
+
+    expect(snapshots.calls).toEqual([{ cwd: "/tmp/repo", wait: false }]);
+  });
 });

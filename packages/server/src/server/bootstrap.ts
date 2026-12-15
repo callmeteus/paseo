@@ -1243,6 +1243,7 @@ export async function createPaseoDaemon(
         providerSnapshotManager,
         daemonConfig: { metadataGeneration: daemonConfigStore.get().metadataGeneration },
         logger,
+        signal: input.signal,
       }),
     logger,
   });

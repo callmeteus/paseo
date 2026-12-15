@@ -153,6 +153,25 @@ describe("generateStructuredAgentResponseWithFallback", () => {
     } as unknown as AgentManager & { checkedProviders: string[] };
   }
 
+  it("stops before starting a provider when the caller already aborted", async () => {
+    const manager = createManager([{ provider: "claude", available: true, error: null }]);
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      generateStructuredAgentResponseWithFallback({
+        manager,
+        cwd: "/tmp/project",
+        prompt: "Return JSON",
+        schema,
+        providers: [{ provider: "claude", model: "haiku" }],
+        signal: controller.signal,
+        runner: async () => ({ summary: "ok" }),
+      }),
+    ).rejects.toThrow("Structured generation aborted");
+    expect(manager.checkedProviders).toEqual([]);
+  });
+
   it("uses the first available provider in the waterfall", async () => {
     const calls: Array<{ provider: string; model?: string; persistSession?: boolean }> = [];
     const manager = createManager([

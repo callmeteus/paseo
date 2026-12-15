@@ -35,7 +35,12 @@ import { OPENUI_CHAT_LABEL, OPENUI_SYSTEM_PROMPT } from "@getpaseo/protocol/open
 import { createAgentMessageDelivery } from "./agent-messages/index.js";
 import { AgentTurnBusyError, sendPreparedPromptToAgent, startAgentRun } from "./agent-prompt.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
-import { GOAL_COMPLETE_MARKER, GOAL_PAUSE_MARKER, GOAL_SLASH_COMMAND } from "./agent-goal.js";
+import {
+  GOAL_COMPLETE_MARKER,
+  GOAL_OBJECTIVE_REWRITE_TIMEOUT_MS,
+  GOAL_PAUSE_MARKER,
+  GOAL_SLASH_COMMAND,
+} from "./agent-goal.js";
 import { MAESTRO_CHAT_LABEL } from "@getpaseo/protocol/maestro";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
@@ -15458,6 +15463,15 @@ class GoalPromptSession extends TestAgentSession {
   }
 }
 
+class HangingGoalCommandSession extends GoalPromptSession {
+  listCalls = 0;
+
+  async listCommands(): Promise<AgentSlashCommand[]> {
+    this.listCalls += 1;
+    return await new Promise(() => undefined);
+  }
+}
+
 /**
  * Fake session for goal auto-continuation: the first turn reports partial
  * work, later turns append the goal-complete marker so the daemon watcher
@@ -15586,6 +15600,99 @@ test("daemon-level /goal starts a turn and the timeline shows the typed text", a
     rmSync(workdir, { recursive: true, force: true });
   }
 });
+
+test("daemon-level /goal does not wait for the provider command list", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-goal-commands-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let session: HangingGoalCommandSession | null = null;
+  const client = new (class extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      session = new HangingGoalCommandSession(config);
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const completed = waitForAgentStream(
+      manager,
+      agent.id,
+      (event) => event.type === "turn_completed",
+    );
+    const result = await Promise.race([
+      startAgentRun(manager, agent.id, "Amigo, /goal make the build pass", logger),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error("goal dispatch waited on the provider command list")),
+          2000,
+        );
+      }),
+    ]);
+    await completed;
+
+    expect(result).toMatchObject({ disposition: "turn_started" });
+    expect(session!.listCalls).toBe(0);
+    const providerPrompt = String(session!.prompts[0]);
+    expect(providerPrompt).toContain("<paseo-goal>");
+    expect(providerPrompt).toContain("Goal: Amigo, make the build pass");
+    expect(providerPrompt).not.toContain("/goal");
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    await manager.flush().catch(() => undefined);
+    await storage.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "daemon-level /goal starts with the raw objective when rewriting does not return",
+  async () => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-goal-rewrite-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    let session: GoalPromptSession | null = null;
+    const client = new (class extends TestAgentClient {
+      override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+        session = new GoalPromptSession(config);
+        return session;
+      }
+    })();
+    const manager = new AgentManager({
+      clients: { codex: client },
+      registry: storage,
+      logger,
+      rewriteGoalObjective: () => new Promise(() => undefined),
+    });
+
+    try {
+      const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+        workspaceId: undefined,
+      });
+      const completed = waitForAgentStream(
+        manager,
+        agent.id,
+        (event) => event.type === "turn_completed",
+      );
+      const result = await startAgentRun(manager, agent.id, "/goal make the build pass", logger);
+      await completed;
+
+      expect(result).toMatchObject({ disposition: "turn_started" });
+      expect(String(session!.prompts[0])).toContain("Goal: make the build pass");
+      expect(manager.getAgent(agent.id)?.goal).toMatchObject({
+        objective: "make the build pass",
+        status: "active",
+      });
+    } finally {
+      await manager.flush().catch(() => undefined);
+      await storage.flush().catch(() => undefined);
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+  GOAL_OBJECTIVE_REWRITE_TIMEOUT_MS + 10_000,
+);
 
 test("daemon-level goal auto-continues after a completed turn and stops on the completion marker", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-goal-autocontinue-"));
