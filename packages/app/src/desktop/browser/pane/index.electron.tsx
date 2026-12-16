@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type CSSProperties,
@@ -75,6 +76,12 @@ import {
   type ElementSelectorOutcome,
 } from "./element-selector.electron";
 import {
+  annotateModeReducer,
+  INITIAL_ANNOTATE_MODE_STATE,
+  type AnnotateModeEvent,
+  type BrowserSelectorKind,
+} from "./annotate-mode";
+import {
   formatElementAttachment,
   type BrowserElementAnnotation,
   type ElementAttachmentInput,
@@ -94,6 +101,7 @@ import {
   EMPTY_ANNOTATION_CAPTURE_STATE,
   noteAnnotationCapture,
   resolveAnnotationScreenshot,
+  watchAnnotationCaptureSettled,
 } from "./annotation-capture";
 import { AnnotationHintBar, type QueuedEditView } from "./annotation-hint-bar";
 import { BrowserElementAnnotationCard } from "./annotation-card";
@@ -259,10 +267,29 @@ function executeWebviewJavaScript(webview: ElectronWebview, code: string): Promi
 
 function ignoreWebviewJavaScriptError() {}
 
+interface BrowserAnnotationMarkerRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface BrowserAnnotationMarker {
   index: number;
   selector: string;
   area?: true;
+  cls?: string;
+  pending?: true;
+  rect?: BrowserAnnotationMarkerRect;
+  tag?: string;
+}
+
+interface PendingAnnotationHighlight {
+  area?: true;
+  className: string | null;
+  rect: BrowserAnnotationMarkerRect;
+  selector: string;
+  tag: string;
 }
 
 // Draws numbered badges over annotated elements inside the guest page. The
@@ -272,9 +299,13 @@ interface BrowserAnnotationMarker {
 function buildAnnotationMarkerScript(markers: readonly BrowserAnnotationMarker[]): string {
   const payload = JSON.stringify(
     markers.map((marker) => ({
-      index: marker.index,
-      selector: marker.selector,
       area: marker.area === true,
+      cls: marker.cls,
+      index: marker.index,
+      pending: marker.pending === true,
+      rect: marker.rect,
+      selector: marker.selector,
+      tag: marker.tag,
     })),
   );
   return `
@@ -286,14 +317,71 @@ function buildAnnotationMarkerScript(markers: readonly BrowserAnnotationMarker[]
       (document.body || document.documentElement).appendChild(host);
       var badges = [];
       var current = markers;
+      var pendingAreaScroll = null;
       function clearBadges() {
         for (var i = 0; i < badges.length; i++) { if (badges[i].parentNode) badges[i].parentNode.removeChild(badges[i]); }
         badges = [];
       }
+      function addOverlay(node) { host.appendChild(node); badges.push(node); }
+      function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"]/g, function(ch) {
+          return ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : '&quot;';
+        });
+      }
+      function pendingLabelHtml(m) {
+        var parts = ['<span style="color:#93c5fd;">' + escapeHtml(m.tag) + '</span>'];
+        if (m.cls) parts.push('<span style="color:#fcd34d;margin-left:6px;">.' + escapeHtml(m.cls) + '</span>');
+        return parts.join('');
+      }
+      function addPendingLabel(m, rect) {
+        var label = document.createElement('div');
+        label.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;max-width:360px;padding:4px 8px;border-radius:6px;background:rgba(24,24,27,0.96);color:#fff;font:500 11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;box-shadow:0 2px 10px rgba(0,0,0,0.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        label.innerHTML = pendingLabelHtml(m);
+        addOverlay(label);
+        var lw = label.offsetWidth || 0;
+        var lh = label.offsetHeight || 0;
+        var top = rect.top - lh - 6;
+        if (top < 4) top = rect.bottom + 6;
+        if (top + lh > window.innerHeight - 4) top = Math.max(4, rect.top - lh - 6);
+        var left = rect.left;
+        if (left + lw > window.innerWidth - 4) left = Math.max(4, window.innerWidth - lw - 4);
+        if (left < 4) left = 4;
+        label.style.top = Math.round(top) + 'px';
+        label.style.left = Math.round(left) + 'px';
+      }
       function reposition() {
         clearBadges();
+        var hasPendingArea = false;
         for (var i = 0; i < current.length; i++) {
           var m = current[i];
+          if (m.pending) {
+            if (m.area && m.rect) {
+              hasPendingArea = true;
+              if (!pendingAreaScroll) pendingAreaScroll = { x: window.scrollX || 0, y: window.scrollY || 0 };
+              var area = document.createElement('div');
+              area.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;box-sizing:border-box;border:1px dashed #3b82f6;background:rgba(59,130,246,0.12);';
+              area.style.left = Math.round(m.rect.x + pendingAreaScroll.x - (window.scrollX || 0)) + 'px';
+              area.style.top = Math.round(m.rect.y + pendingAreaScroll.y - (window.scrollY || 0)) + 'px';
+              area.style.width = Math.round(m.rect.width) + 'px';
+              area.style.height = Math.round(m.rect.height) + 'px';
+              addOverlay(area);
+              continue;
+            }
+            var picked = null;
+            try { picked = document.querySelector(m.selector); } catch (e) { picked = null; }
+            if (!picked) continue;
+            var pickedRect = picked.getBoundingClientRect();
+            if (pickedRect.width === 0 && pickedRect.height === 0) continue;
+            var outline = document.createElement('div');
+            outline.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;box-sizing:border-box;outline:2px solid #3b82f6;outline-offset:2px;';
+            outline.style.left = Math.round(pickedRect.left) + 'px';
+            outline.style.top = Math.round(pickedRect.top) + 'px';
+            outline.style.width = Math.round(pickedRect.width) + 'px';
+            outline.style.height = Math.round(pickedRect.height) + 'px';
+            addOverlay(outline);
+            addPendingLabel(m, pickedRect);
+            continue;
+          }
           var el = null;
           try { el = document.querySelector(m.selector); } catch (e) { el = null; }
           if (!el) continue;
@@ -304,9 +392,9 @@ function buildAnnotationMarkerScript(markers: readonly BrowserAnnotationMarker[]
           badge.style.cssText = 'position:fixed;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#2563eb;color:#fff;font:600 11px/18px -apple-system,system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,0.4);pointer-events:none;box-sizing:border-box;';
           badge.style.left = Math.max(0, rect.left) + 'px';
           badge.style.top = Math.max(0, rect.top) + 'px';
-          host.appendChild(badge);
-          badges.push(badge);
+          addOverlay(badge);
         }
+        if (!hasPendingArea) pendingAreaScroll = null;
       }
       var scheduled = false;
       function schedule() {
@@ -346,6 +434,19 @@ function clearAnnotationMarkers(webview: ElectronWebview): void {
     webview,
     "if(window.__paseoAnnotationMarkers) window.__paseoAnnotationMarkers.destroy();",
   ).catch(ignoreWebviewJavaScriptError);
+}
+
+function buildPendingHighlight(selection: BrowserElementSelection): PendingAnnotationHighlight {
+  const classes = selection.attributes?.class?.trim().split(/\s+/) ?? [];
+  const className =
+    classes.find((name) => name.length > 0 && name.indexOf("__paseo") !== 0) ?? null;
+  return {
+    area: selection.area,
+    className,
+    rect: selection.boundingRect,
+    selector: selection.selector,
+    tag: selection.tag,
+  };
 }
 
 function getTextInputNativeElement(
@@ -595,22 +696,33 @@ export function BrowserPane({
   browserRef.current = browser;
   const pendingNavigationUrlRef = useRef<string | null>(null);
   const annotationMarkersRef = useRef<BrowserAnnotationMarker[]>([]);
-  const [selectorMode, setSelectorMode] = useState<"annotate" | "screenshot" | null>(null);
+  const [annotateMode, dispatchMode] = useReducer(annotateModeReducer, INITIAL_ANNOTATE_MODE_STATE);
+  const annotateModeRef = useRef(annotateMode);
+  annotateModeRef.current = annotateMode;
+  const dispatchModeNow = useCallback((event: AnnotateModeEvent) => {
+    annotateModeRef.current = annotateModeReducer(annotateModeRef.current, event);
+    dispatchMode(event);
+  }, []);
   const selectorControllerRef = useRef<ReturnType<typeof createElementSelectorController> | null>(
     null,
   );
   if (!selectorControllerRef.current) {
     selectorControllerRef.current = createElementSelectorController();
   }
-  const selectorActive = selectorMode !== null;
+  const startedGenerationRef = useRef(0);
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const [pendingSelection, setPendingSelection] = useState<BrowserElementSelection | null>(null);
+  const pendingSelectionRef = useRef(pendingSelection);
+  pendingSelectionRef.current = pendingSelection;
   // Screenshot capture starts at selection time (overlay already torn down, no
   // scroll drift). It stays paired with its selection until submission.
   const pendingCaptureRef = useRef(EMPTY_ANNOTATION_CAPTURE_STATE);
   const captureIdRef = useRef(0);
+  const [pendingHighlight, setPendingHighlight] = useState<PendingAnnotationHighlight | null>(null);
+  const pendingHighlightWatchRef = useRef<(() => void) | null>(null);
+  const clearPendingAnnotationRef = useRef<() => void>(() => {});
   const [batchEdits, setBatchEdits] = useState(false);
   const [annotationQueue, setAnnotationQueue] = useState<readonly PendingElementAnnotation[]>([]);
   const annotationIdRef = useRef(0);
@@ -755,6 +867,8 @@ export function BrowserPane({
 
     const handleStartLoading = () => {
       selectorControllerRef.current?.stopForWebview(webview);
+      clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       updateBrowser(browserId, { isLoading: true, lastError: null });
       syncNavigationState({ syncUrl: false });
     };
@@ -767,6 +881,8 @@ export function BrowserPane({
         typeof (event as Event & { url?: unknown }).url === "string"
           ? ((event as Event & { url?: string }).url ?? "")
           : (webview.getURL?.() ?? webview.getAttribute("src") ?? "");
+      clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       const normalized = normalizeWorkspaceBrowserUrl(nextUrl);
       const previousUrl = browserRef.current?.url ?? initialUrlRef.current;
       pendingNavigationUrlRef.current = null;
@@ -788,6 +904,8 @@ export function BrowserPane({
       if (!nextUrl) {
         return;
       }
+      clearPendingAnnotationRef.current();
+      dispatchModeNow({ type: "navigation" });
       const normalized = normalizeWorkspaceBrowserUrl(nextUrl);
       pendingNavigationUrlRef.current = normalized;
       updateBrowserRef.current(browserIdRef.current, {
@@ -821,6 +939,7 @@ export function BrowserPane({
       });
     };
     const handleDomReady = () => {
+      dispatchModeNow({ type: "page-ready" });
       syncNavigationState();
       // The previous page's overlay is gone after a load; re-apply markers for
       // the freshly loaded document.
@@ -886,6 +1005,7 @@ export function BrowserPane({
         removeResidentBrowserWebview(browserIdRef.current);
       }
       selectorControllerRef.current?.stopForWebview(webview);
+      clearAnnotationMarkers(webview);
       if (webviewRef.current === webview) {
         webviewRef.current = null;
       }
@@ -1065,6 +1185,20 @@ export function BrowserPane({
     [addElementAttachments],
   );
 
+  const clearPendingHighlight = useCallback(() => {
+    pendingHighlightWatchRef.current?.();
+    pendingHighlightWatchRef.current = null;
+    setPendingHighlight(null);
+  }, []);
+
+  const clearPendingAnnotation = useCallback(() => {
+    pendingCaptureRef.current = clearAnnotationCapture();
+    clearPendingHighlight();
+    setPendingSelection(null);
+  }, [clearPendingHighlight]);
+
+  clearPendingAnnotationRef.current = clearPendingAnnotation;
+
   const captureElementScreenshot = useCallback(
     async (selection: BrowserElementSelection): Promise<AttachmentMetadata | undefined> => {
       const captureElement = getDesktopHost()?.browser?.captureElement;
@@ -1161,6 +1295,14 @@ export function BrowserPane({
         );
         return undefined;
       });
+      // Reveal the highlight only after capture settles so it stays out of the screenshot.
+      pendingHighlightWatchRef.current?.();
+      pendingHighlightWatchRef.current = watchAnnotationCaptureSettled({
+        id: captureId,
+        isCurrent: () => pendingCaptureRef.current.current?.id === captureId,
+        onSettled: () => setPendingHighlight(buildPendingHighlight(selection)),
+        state: pendingCaptureRef.current,
+      });
       setPendingSelection(selection);
     },
     [captureElementScreenshot, screenshotElementToClipboard],
@@ -1179,60 +1321,83 @@ export function BrowserPane({
 
   const handleElementSelectorOutcome = useCallback(
     (outcome: ElementSelectorOutcome) => {
-      setSelectorMode(null);
       if (outcome.type === "selected") {
+        dispatchModeNow({ type: "selection", kind: outcome.mode });
         handleSelectorResult(outcome.selection, outcome.mode);
       } else if (outcome.type === "failed") {
+        dispatchModeNow({ type: outcome.reason === "timeout" ? "timeout" : "start-failed" });
         showSelectorFailure(outcome.reason);
       }
     },
-    [handleSelectorResult, showSelectorFailure],
+    [dispatchModeNow, handleSelectorResult, showSelectorFailure],
   );
 
   const startElementSelector = useCallback(
-    (mode: "annotate" | "screenshot") => {
-      if (mode === "annotate" && !workspaceAttachmentScopeKey) {
+    (kind: BrowserSelectorKind) => {
+      if (kind === "annotate" && !workspaceAttachmentScopeKey) {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure("unavailable");
         return;
       }
       const webview = webviewRef.current;
       const controller = selectorControllerRef.current;
       if (!webview || !controller) {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure("unavailable");
         return;
       }
 
       const startResult = controller.start({
         webview,
-        mode,
+        mode: kind,
         onFinish: handleElementSelectorOutcome,
       });
       if (startResult !== "started") {
+        dispatchModeNow({ type: "start-failed" });
         showSelectorFailure(startResult);
-        return;
       }
-
-      pendingCaptureRef.current = clearAnnotationCapture();
-      setPendingSelection(null);
-      setSelectorMode(mode);
     },
-    [handleElementSelectorOutcome, showSelectorFailure, workspaceAttachmentScopeKey],
+    [
+      dispatchModeNow,
+      handleElementSelectorOutcome,
+      showSelectorFailure,
+      workspaceAttachmentScopeKey,
+    ],
   );
 
   const cancelElementSelector = useCallback(() => {
     selectorControllerRef.current?.cancel();
-    setSelectorMode(null);
-  }, []);
+    dispatchModeNow({ type: "cancel-selector" });
+  }, [dispatchModeNow]);
+
+  useEffect(() => {
+    if (!annotateMode.selectorInstalled || annotateMode.cardPending || !annotateMode.selectorKind) {
+      return;
+    }
+    if (startedGenerationRef.current === annotateMode.selectorGeneration) {
+      return;
+    }
+    startedGenerationRef.current = annotateMode.selectorGeneration;
+    startElementSelector(annotateMode.selectorKind);
+  }, [
+    annotateMode.cardPending,
+    annotateMode.selectorGeneration,
+    annotateMode.selectorInstalled,
+    annotateMode.selectorKind,
+    startElementSelector,
+  ]);
 
   const submitAnnotation = useCallback(
     async (annotation: BrowserElementAnnotation) => {
       const selection = pendingSelection;
       const captureState = pendingCaptureRef.current;
       const captureId = captureState.current?.id ?? null;
+      clearPendingHighlight();
       setPendingSelection(null);
       if (!selection) {
         return;
       }
+      dispatchModeNow({ type: "submit" });
       const screenshot = await resolveAnnotationScreenshot(captureState, captureId);
       pendingCaptureRef.current = clearAnnotationCaptureIfCurrent(
         pendingCaptureRef.current,
@@ -1250,15 +1415,14 @@ export function BrowserPane({
           ...(screenshot ? { screenshot } : {}),
         }),
       );
-      startElementSelector("annotate");
     },
-    [addElementAttachment, batchEdits, pendingSelection, startElementSelector],
+    [addElementAttachment, batchEdits, clearPendingHighlight, dispatchModeNow, pendingSelection],
   );
 
   const cancelAnnotation = useCallback(() => {
-    pendingCaptureRef.current = clearAnnotationCapture();
-    setPendingSelection(null);
-  }, []);
+    clearPendingAnnotation();
+    dispatchModeNow({ type: "cancel-card" });
+  }, [clearPendingAnnotation, dispatchModeNow]);
 
   const sendQueuedAnnotations = useCallback(() => {
     if (annotationQueue.length === 0) {
@@ -1288,10 +1452,7 @@ export function BrowserPane({
 
   const currentPageUrl = browser?.url ?? null;
   const annotationMarkers = useMemo<BrowserAnnotationMarker[]>(() => {
-    if (!currentPageUrl) {
-      return [];
-    }
-    const normalizedCurrent = normalizeWorkspaceBrowserUrl(currentPageUrl);
+    const normalizedCurrent = currentPageUrl ? normalizeWorkspaceBrowserUrl(currentPageUrl) : null;
     const markers: BrowserAnnotationMarker[] = [];
     let index = 0;
     for (const attachment of workspaceAttachments) {
@@ -1299,7 +1460,10 @@ export function BrowserPane({
         continue;
       }
       index += 1;
-      if (normalizeWorkspaceBrowserUrl(attachment.attachment.url) !== normalizedCurrent) {
+      if (
+        !normalizedCurrent ||
+        normalizeWorkspaceBrowserUrl(attachment.attachment.url) !== normalizedCurrent
+      ) {
         continue;
       }
       markers.push({
@@ -1308,8 +1472,19 @@ export function BrowserPane({
         ...(attachment.attachment.area ? { area: true as const } : {}),
       });
     }
+    if (pendingHighlight) {
+      markers.push({
+        area: pendingHighlight.area,
+        cls: pendingHighlight.className ?? undefined,
+        index: 0,
+        pending: true,
+        rect: pendingHighlight.rect,
+        selector: pendingHighlight.selector,
+        tag: pendingHighlight.tag,
+      });
+    }
     return markers;
-  }, [currentPageUrl, workspaceAttachments]);
+  }, [currentPageUrl, pendingHighlight, workspaceAttachments]);
 
   const markersKey = useMemo(() => JSON.stringify(annotationMarkers), [annotationMarkers]);
   annotationMarkersRef.current = annotationMarkers;
@@ -1331,21 +1506,58 @@ export function BrowserPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markersKey, currentPageUrl]);
 
+  useEffect(
+    () => () => {
+      pendingHighlightWatchRef.current?.();
+      pendingHighlightWatchRef.current = null;
+      const webview = webviewRef.current;
+      if (webview) {
+        clearAnnotationMarkers(webview);
+      }
+    },
+    [],
+  );
+
+  const turnOffAnnotateMode = useCallback(() => {
+    dispatchModeNow({ type: "turn-off" });
+    selectorControllerRef.current?.cancel();
+    clearPendingAnnotation();
+  }, [clearPendingAnnotation, dispatchModeNow]);
+
   const handleToggleElementSelector = useCallback(() => {
-    if (selectorActive) {
-      cancelElementSelector();
+    if (annotateModeRef.current.annotateMode) {
+      turnOffAnnotateMode();
       return;
     }
-    startElementSelector("annotate");
-  }, [cancelElementSelector, selectorActive, startElementSelector]);
+    dispatchModeNow({ type: "toggle-annotate" });
+  }, [dispatchModeNow, turnOffAnnotateMode]);
 
   const handleToggleScreenshot = useCallback(() => {
-    if (selectorActive) {
+    const current = annotateModeRef.current;
+    if (current.selectorKind === "screenshot" && current.selectorInstalled) {
       cancelElementSelector();
       return;
     }
-    startElementSelector("screenshot");
-  }, [cancelElementSelector, selectorActive, startElementSelector]);
+    dispatchModeNow({ type: "start-screenshot" });
+  }, [cancelElementSelector, dispatchModeNow]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || pendingSelectionRef.current) {
+        return;
+      }
+      if (!annotateModeRef.current.annotateMode) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      turnOffAnnotateMode();
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [turnOffAnnotateMode]);
 
   useKeyboardActionHandler({
     actions: ["browser.annotate.toggle"],
@@ -1413,19 +1625,23 @@ export function BrowserPane({
   const annotateIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
-      selectorMode === "annotate" && styles.selectorActiveButton,
+      annotateMode.annotateMode && styles.selectorActiveButton,
       (hovered || pressed) && styles.iconButtonHovered,
     ],
-    [selectorMode],
+    [annotateMode.annotateMode],
   );
   const screenshotIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
       styles.iconButton,
-      selectorMode === "screenshot" && styles.selectorActiveButton,
+      annotateMode.selectorKind === "screenshot" &&
+        annotateMode.selectorInstalled &&
+        styles.selectorActiveButton,
       (hovered || pressed) && styles.iconButtonHovered,
     ],
-    [selectorMode],
+    [annotateMode.selectorInstalled, annotateMode.selectorKind],
   );
+  const screenshotActive =
+    annotateMode.selectorKind === "screenshot" && annotateMode.selectorInstalled;
 
   const selectedDeviceSizeId = useMemo(
     () => deviceSizeIdForViewport(browserViewport),
@@ -1555,7 +1771,7 @@ export function BrowserPane({
           </ToolbarButton>
           <ToolbarButton
             label={t("workspace.browser.controls.annotate")}
-            active={selectorMode === "annotate"}
+            active={annotateMode.annotateMode}
             onPress={handleToggleElementSelector}
             style={annotateIconButtonStyle}
             tooltipDescription={t("workspace.browser.controls.annotateDescription")}
@@ -1563,26 +1779,22 @@ export function BrowserPane({
           >
             <MousePointer2
               size={16}
-              color={
-                selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
+              color={annotateMode.annotateMode ? theme.colors.accent : theme.colors.foregroundMuted}
             />
           </ToolbarButton>
           <ToolbarButton
             label={
-              selectorMode === "screenshot"
+              screenshotActive
                 ? t("workspace.browser.controls.cancelSelector")
                 : t("workspace.browser.controls.screenshotElement")
             }
-            active={selectorMode === "screenshot"}
+            active={screenshotActive}
             onPress={handleToggleScreenshot}
             style={screenshotIconButtonStyle}
           >
             <Camera
               size={16}
-              color={
-                selectorMode === "screenshot" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
+              color={screenshotActive ? theme.colors.accent : theme.colors.foregroundMuted}
             />
           </ToolbarButton>
         </View>
@@ -1594,11 +1806,11 @@ export function BrowserPane({
           </Text>
         </View>
       ) : null}
-      {selectorActive || annotationQueue.length > 0 ? (
+      {annotateMode.annotateMode || annotationQueue.length > 0 ? (
         <AnnotationHintBar
-          isSelecting={selectorActive}
+          isSelecting={annotateMode.annotateMode}
           queuedEdits={queuedEditViews}
-          onCancel={cancelElementSelector}
+          onCancel={turnOffAnnotateMode}
           onSend={sendQueuedAnnotations}
           onRemove={removeQueuedAnnotation}
           onClearAll={clearQueuedAnnotations}

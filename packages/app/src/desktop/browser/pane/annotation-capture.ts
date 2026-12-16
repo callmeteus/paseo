@@ -72,7 +72,7 @@ function resolveWithTimeout(
   });
 }
 
-export async function resolveAnnotationScreenshot(
+export async function settleAnnotationCapture(
   state: AnnotationCaptureState,
   id: string | null,
   timeoutMs: number = ANNOTATION_CAPTURE_TIMEOUT_MS,
@@ -85,4 +85,32 @@ export async function resolveAnnotationScreenshot(
     return state.resolved;
   }
   return await resolveWithTimeout(capture.promise, timeoutMs);
+}
+
+export async function resolveAnnotationScreenshot(
+  state: AnnotationCaptureState,
+  id: string | null,
+  timeoutMs: number = ANNOTATION_CAPTURE_TIMEOUT_MS,
+): Promise<AttachmentMetadata | undefined> {
+  return await settleAnnotationCapture(state, id, timeoutMs);
+}
+
+/** Runs `onSettled` only once the capture is done, so highlights stay out of screenshots. */
+export function watchAnnotationCaptureSettled(input: {
+  state: AnnotationCaptureState;
+  id: string;
+  onSettled: () => void;
+  isCurrent?: () => boolean;
+  timeoutMs?: number;
+}): () => void {
+  let active = true;
+  void settleAnnotationCapture(input.state, input.id, input.timeoutMs).then(function () {
+    if (active && (!input.isCurrent || input.isCurrent())) {
+      input.onSettled();
+    }
+    return undefined;
+  });
+  return function () {
+    active = false;
+  };
 }
