@@ -396,8 +396,8 @@ export async function downloadAndInstallUpdate(
       },
       findDeb: findLinuxDeb,
       reinstall: (debPath) =>
-        installLinuxDebWithPkexec(debPath, (command, args) =>
-          execFileAsync(command, [...args], { timeout: 300_000 }),
+        installLinuxDebWithPkexec(debPath, (command, args, options) =>
+          execFileAsync(command, [...args], options),
         ),
     });
     if (result.installed) {
