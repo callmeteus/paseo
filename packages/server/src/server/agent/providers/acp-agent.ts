@@ -5043,7 +5043,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         turnId: pending.turnId ?? undefined,
       });
     }
-    this.pendingPermissions.clear();
+    // Leave requests the filter skipped. Dropping them resolves nothing, so the
+    // card stays and the next answer finds no pending request.
     if (options?.elicitations === false) return;
     for (const [requestId, pending] of this.pendingElicitations) {
       this.pendingElicitations.delete(requestId);

@@ -3867,6 +3867,47 @@ await server.connect(new StdioServerTransport());
     }
   });
 
+  test("a completed tool call does not dismiss another pending permission", async () => {
+    const session = createSession();
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    const permission = session.requestPermission({
+      sessionId: "session-1",
+      toolCall: {
+        toolCallId: "shell-1",
+        title: "git status",
+        kind: "execute",
+        status: "pending",
+      },
+      options: [
+        { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+      ],
+    });
+    await Promise.resolve();
+    const requestId = session.getPendingPermissions()[0]?.id;
+    expect(requestId).toBeTruthy();
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "other-tool",
+        title: "Read file",
+        kind: "read",
+        status: "completed",
+      } as SessionUpdate,
+    });
+
+    expect(session.getPendingPermissions().map((pending) => pending.id)).toEqual([requestId]);
+    await session.respondToPermission(requestId!, {
+      behavior: "allow",
+      selectedActionId: "allow-once",
+    });
+    await expect(permission).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow-once" },
+    });
+  });
+
   test("a completed tool call does not dismiss an open MCP elicitation", async () => {
     const session = createSession();
     asInternals<ACPSessionInternals>(session).sessionId = "session-1";
