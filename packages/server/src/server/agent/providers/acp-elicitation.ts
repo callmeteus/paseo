@@ -193,6 +193,30 @@ function fieldFromProperty(
   };
 }
 
+/**
+ * Yes/no card for a confirmation whose server form has not arrived yet.
+ * Dismiss declines. Submit accepts. The checkbox is not required: the primary
+ * button is the decision, and an unchecked box must not block it.
+ */
+export function confirmationElicitationForm(prompt: string): ACPElicitationForm {
+  return {
+    questions: [
+      {
+        header: "confirm",
+        question: prompt,
+        options: [],
+        multiSelect: false,
+        allowOther: false,
+        allowEmpty: true,
+        type: "boolean",
+      },
+    ],
+    fields: [{ key: "confirm", header: "confirm", type: "boolean", required: false }],
+    urlMode: null,
+    requestedSchema: null,
+  };
+}
+
 /** Turn an ACP elicitation request into the card's questions and the answer map. */
 export function readACPElicitation(params: unknown): ACPElicitationForm | null {
   const request = record(params);

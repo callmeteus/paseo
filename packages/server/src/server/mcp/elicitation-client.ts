@@ -8,10 +8,14 @@ export interface McpElicitationAnswer {
   content?: Record<string, unknown>;
 }
 
+/** Longer than a remote command and longer than the SDK's 60s request default. */
+export const ELICITATION_CALL_TIMEOUT_MS = 20 * 60_000;
+
 /**
  * Some harnesses do not forward MCP elicitation requests to their client.
  * Run the tool through a Paseo-owned MCP client that does advertise the
- * capability, so the server's real form can be shown to the user.
+ * capability. The caller shows the question card before this runs; `ask`
+ * answers the server's own elicitation with that decision.
  */
 export async function callMcpToolWithElicitation(input: {
   config: McpServerConfig;
@@ -32,7 +36,9 @@ export async function callMcpToolWithElicitation(input: {
   });
   await client.connect(createTransport(input.config));
   try {
-    return await client.callTool({ name: input.toolName, arguments: input.args ?? {} });
+    return await client.callTool({ name: input.toolName, arguments: input.args ?? {} }, undefined, {
+      timeout: ELICITATION_CALL_TIMEOUT_MS,
+    });
   } finally {
     await client.close().catch(() => undefined);
   }

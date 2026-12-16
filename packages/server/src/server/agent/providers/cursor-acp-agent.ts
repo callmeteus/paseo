@@ -44,6 +44,20 @@ interface CursorACPAgentClientOptions {
 const COMMAND_LISTING_IDLE_MS = 2 * 60 * 1000;
 // Cursor may start several workspace MCP servers before advertising slash commands.
 const CURSOR_COMMAND_LISTING_WAIT_TIMEOUT_MS = 120_000;
+
+/**
+ * Cursor 2026.12 rejects `session/prompt` in an untrusted workspace and shows
+ * no dialog. `--trust` records the workspace the process starts in. It is not
+ * `--force`.
+ */
+export function cursorAcpCommand(command: [string, ...string[]]): [string, ...string[]] {
+  if (command.includes("--trust")) return command;
+  const acpIndex = command.lastIndexOf("acp");
+  if (acpIndex < 1) return command;
+  const next = command.slice();
+  next.splice(acpIndex, 0, "--trust");
+  return next as [string, ...string[]];
+}
 const CURSOR_CLIENT_CAPABILITY_META = {
   parameterizedModelPicker: true,
 };
@@ -125,12 +139,13 @@ export class CursorACPAgentClient extends GenericACPAgentClient {
   private readonly commandListingInFlight = new Map<string, Promise<AgentSlashCommand[]>>();
 
   constructor(options: CursorACPAgentClientOptions) {
+    const command = cursorAcpCommand(options.command);
     const mcpConfigBridge = createCursorMcpConfigBridge({
       logger: options.logger.child({ module: "cursor-mcp-config" }),
     });
     super({
       logger: options.logger,
-      command: options.command,
+      command,
       env: options.env,
       providerId: options.providerId ?? "cursor",
       label: options.label,
@@ -145,7 +160,7 @@ export class CursorACPAgentClient extends GenericACPAgentClient {
       // Mirror plugin MCP servers into the native config before spawn.
       mcpConfigBridge,
     });
-    this.cliCommand = resolveCursorCliCommand(options.command);
+    this.cliCommand = resolveCursorCliCommand(command);
     this.cliEnv = options.env;
     this.cursorMcpConfigBridge = mcpConfigBridge;
   }

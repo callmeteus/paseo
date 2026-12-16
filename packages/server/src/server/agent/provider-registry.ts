@@ -266,7 +266,7 @@ function getCursorACPCommand(
     return runtimeSettings.command.argv;
   }
 
-  return ["cursor-agent", "acp"];
+  return ["cursor-agent", "--trust", "acp"];
 }
 
 function getProviderClientFactory(provider: string): ProviderClientFactory {

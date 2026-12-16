@@ -7,7 +7,11 @@ import { describe, expect, test, vi } from "vitest";
 import { ACPAgentSession } from "./acp-agent.js";
 import type { SpawnedACPProcess, SessionStateResponse } from "./acp-agent.js";
 import type { AgentSessionConfig } from "../agent-sdk-types.js";
-import { CURSOR_FAST_FEATURE_OPTION, CursorACPAgentClient } from "./cursor-acp-agent.js";
+import {
+  CURSOR_FAST_FEATURE_OPTION,
+  CursorACPAgentClient,
+  cursorAcpCommand,
+} from "./cursor-acp-agent.js";
 import { GenericACPAgentClient } from "./generic-acp-agent.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 
@@ -439,6 +443,22 @@ describe("CursorACPAgentClient usage session", () => {
       }
     });
   });
+});
+
+test("cursor ACP command trusts the workspace without forcing commands", () => {
+  expect(cursorAcpCommand(["cursor-agent", "acp"])).toEqual(["cursor-agent", "--trust", "acp"]);
+  expect(cursorAcpCommand(["cursor-agent", "--trust", "acp"])).toEqual([
+    "cursor-agent",
+    "--trust",
+    "acp",
+  ]);
+  expect(cursorAcpCommand(["cursor-agent", "--use-system-ca", "index.js", "acp"])).toEqual([
+    "cursor-agent",
+    "--use-system-ca",
+    "index.js",
+    "--trust",
+    "acp",
+  ]);
 });
 
 test("catalog cache key is the same for every workspace", async () => {

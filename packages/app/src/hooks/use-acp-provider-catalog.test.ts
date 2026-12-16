@@ -47,7 +47,7 @@ describe("ACP provider catalog", () => {
 
   it("uses PATH commands for entries that were binary distributions upstream", () => {
     expect(findProvider("amp-acp").command).toEqual(["amp-acp"]);
-    expect(findProvider("cursor").command).toEqual(["cursor-agent", "acp"]);
+    expect(findProvider("cursor").command).toEqual(["cursor-agent", "--trust", "acp"]);
     expect(findProvider("codewhale").command).toEqual(["codewhale", "serve", "--acp"]);
     // `cmd` is Windows' command interpreter, so the catalog uses the package's
     // equivalent `command-code` bin instead.

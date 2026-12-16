@@ -130,7 +130,7 @@ const CATALOG_DATA = [
     version: "2026.03.30",
     iconId: "cursor",
     installLink: "https://docs.cursor.com/en/cli/overview",
-    command: ["cursor-agent", "acp"],
+    command: ["cursor-agent", "--trust", "acp"],
   },
   {
     id: "deepagents",

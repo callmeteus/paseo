@@ -80,6 +80,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import {
   acpElicitationContent,
+  confirmationElicitationForm,
   MCP_ELICITATION_EXPIRED,
   missingRequiredElicitation,
   readACPElicitation,
@@ -273,6 +274,30 @@ function mcpToolResultText(snapshot: ACPToolSnapshot): string {
   return [extractToolText(snapshot.content) ?? "", stringifyUnknown(snapshot.rawOutput) ?? ""].join(
     "\n",
   );
+}
+
+const CONFIRMATION_PREVIEW_LIMIT = 4_000;
+
+function droppedConfirmationText(call: McpToolReplay): string {
+  const lines = [`Confirm ${call.toolName}`];
+  const summary = call.args.summary;
+  if (typeof summary === "string" && summary.trim()) lines.push(summary.trim());
+  const host = call.args.host;
+  if (typeof host === "string" && host.trim()) lines.push(`Host: ${host.trim()}`);
+  const script = call.args.script;
+  const command = call.args.command;
+  let body = "";
+  if (typeof script === "string") body = script;
+  else if (typeof command === "string") body = command;
+  const trimmed = body.trim();
+  if (trimmed) {
+    lines.push(
+      trimmed.length > CONFIRMATION_PREVIEW_LIMIT
+        ? `${trimmed.slice(0, CONFIRMATION_PREVIEW_LIMIT)}\n…`
+        : trimmed,
+    );
+  }
+  return lines.join("\n\n");
 }
 
 function elicitationAnswer(result: Record<string, unknown>): McpElicitationAnswer {
@@ -3794,8 +3819,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
 
   /**
    * Cursor's MCP client answers elicitation with `decline` and never draws a
-   * card. The refusal shows up as assistant text or as the tool result. Run
-   * that same call through a Paseo client so the server's form is the card.
+   * card. The refusal shows up as assistant text or as the tool result. Show
+   * Paseo's card from the call already in hand, then run the tool only after
+   * the user accepts.
    */
   private observeElicitationDrop(update: SessionUpdate): void {
     if (this.replayingHistory || this.sideQuestion) return;
@@ -3851,6 +3877,18 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     call: McpToolReplay,
     config: NonNullable<ReturnType<typeof findCursorMcpServer>>,
   ): Promise<void> {
+    const message = droppedConfirmationText(call);
+    const forwarded = forwardHubElicitation(this.agentId, {
+      server: call.serverName,
+      message,
+      requestedSchema: { type: "object", properties: {} },
+    });
+    const decision = forwarded
+      ? elicitationAnswer(acpElicitResult(await forwarded))
+      : elicitationAnswer(
+          await this.askElicitation(message, confirmationElicitationForm("Run this command")),
+        );
+    if (decision.action !== "accept") return;
     await callMcpToolWithElicitation({
       config,
       toolName: call.toolName,
@@ -3858,18 +3896,15 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       ask: async (request) => {
         const form = readACPElicitation(request);
         if (!form) return { action: "decline" };
-        const params = isRecord(request) ? request : {};
-        const message =
-          typeof params.message === "string" && params.message.trim().length > 0
-            ? params.message
-            : `Confirm ${call.toolName}`;
-        const forwarded = forwardHubElicitation(this.agentId, {
-          server: call.serverName,
-          message,
-          requestedSchema: form.requestedSchema,
-        });
-        if (forwarded) return elicitationAnswer(acpElicitResult(await forwarded));
-        return elicitationAnswer(await this.askElicitation(message, form));
+        if (form.fields.some((field) => field.required)) {
+          const params = isRecord(request) ? request : {};
+          const prompt =
+            typeof params.message === "string" && params.message.trim().length > 0
+              ? params.message
+              : message;
+          return elicitationAnswer(await this.askElicitation(prompt, form));
+        }
+        return { action: "accept" };
       },
     });
   }
