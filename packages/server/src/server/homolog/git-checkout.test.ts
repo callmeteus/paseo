@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  HomologDirtyTreeError,
   cloneHomologCheckout,
   fastForwardHomologCheckout,
   localCommitDate,
@@ -137,7 +137,7 @@ describe("fastForwardHomologCheckout", () => {
     ]);
   });
 
-  it("refuses to fast-forward when the tree is dirty", async () => {
+  it("drops local edits and untracked files, then fast-forwards to origin", async () => {
     const origin = await tempDir("dirty-origin");
     await initRepo(origin);
     await writeFile(path.join(origin, "README"), "one\n");
@@ -153,9 +153,16 @@ describe("fastForwardHomologCheckout", () => {
       parent,
     });
     await writeFile(path.join(checkout, "README"), "local\n");
+    await writeFile(path.join(checkout, "scratch.txt"), "residue\n");
+    await writeFile(path.join(origin, "README"), "two\n");
+    git(origin, ["add", "README"]);
+    git(origin, ["commit", "-m", "two"]);
+    const tip = git(origin, ["rev-parse", "HEAD"]);
 
-    await expect(
-      fastForwardHomologCheckout(runner, { cwd: checkout, branch: "develop" }),
-    ).rejects.toBeInstanceOf(HomologDirtyTreeError);
+    expect(await fastForwardHomologCheckout(runner, { cwd: checkout, branch: "develop" })).toBe(
+      tip,
+    );
+    expect(await readFile(path.join(checkout, "README"), "utf8")).toBe("two\n");
+    expect(existsSync(path.join(checkout, "scratch.txt"))).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import {
   HOMOLOG_BRANCH,
@@ -79,7 +80,7 @@ export async function installHomologAppUpdate(
     await fastForwardHomologCheckout(deps.git, { cwd: checkout, branch: HOMOLOG_BRANCH });
   }
   await deps.npmInstall(checkout);
-  await rm(path.join(checkout, "packages", "desktop", "release"), { recursive: true, force: true });
+  await removePackedOutputDirectory(path.join(checkout, "packages", "desktop", "release"));
   await deps.buildDesktop(checkout);
   const debPath = deps.findDeb(checkout);
   if (!debPath) {
@@ -94,6 +95,52 @@ export async function installHomologAppUpdate(
     installed: true,
     version: null,
     message: "Homolog build installed. Paseo will restart.",
+  };
+}
+
+interface PackedOutputRm {
+  (directory: string, options: { recursive: true; force: true }): Promise<void>;
+}
+
+export interface PackedOutputRuntime {
+  electron: string | undefined;
+  nodeRm: PackedOutputRm;
+  loadOriginalFs: () => unknown;
+}
+
+// Electron's fs treats app.asar as a directory. Deleting linux-unpacked/resources
+// then throws ENOTEMPTY and leaves the archive in place. original-fs unlinks it.
+export async function removePackedOutputDirectory(
+  directory: string,
+  runtime: PackedOutputRuntime = {
+    electron: process.versions.electron,
+    nodeRm: rm,
+    loadOriginalFs: loadElectronOriginalFs,
+  },
+): Promise<void> {
+  const remove = runtime.electron == null ? runtime.nodeRm : unpatchedRm(runtime.loadOriginalFs());
+  await remove(directory, { recursive: true, force: true });
+}
+
+function loadElectronOriginalFs(): unknown {
+  return createRequire(__filename)("original-fs");
+}
+
+function unpatchedRm(loaded: unknown): PackedOutputRm {
+  if (typeof loaded !== "object" || loaded === null || !("promises" in loaded)) {
+    throw new Error("Electron original-fs does not expose promises.rm.");
+  }
+  const promises: unknown = loaded.promises;
+  if (typeof promises !== "object" || promises === null || !("rm" in promises)) {
+    throw new Error("Electron original-fs does not expose promises.rm.");
+  }
+  const rmFn: unknown = promises.rm;
+  if (typeof rmFn !== "function") {
+    throw new Error("Electron original-fs does not expose promises.rm.");
+  }
+  return (directory, options) => {
+    const result: unknown = rmFn.call(promises, directory, options);
+    return Promise.resolve(result).then(() => undefined);
   };
 }
 

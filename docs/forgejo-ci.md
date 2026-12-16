@@ -61,7 +61,9 @@ Homolog compiles this fork's `develop` branch on the host. Set
 then checks out the tip of `callmeteus/paseo` `develop` in
 `$PASEO_HOME/homolog-src` — the same commit the update check shows — runs
 `npm run build:desktop`, and reinstalls the `.deb` that build just wrote with
-`pkexec`, because the desktop process has no terminal for `sudo`. Packaged builds
+`pkexec`, because the desktop process has no terminal for `sudo`. `npm install`
+rewrites `package-lock.json` in that checkout. The next update resets the
+worktree and fast-forwards. Packaged builds
 write `commit-stamp.json` next to the app resources so the UI can show
 `vX.Y.Z · abc1234 · 30 Nov 2026` without a `.git` directory. Stable and Beta
 keep `APP_UPDATES_DISABLED` so they never pull getpaseo releases.

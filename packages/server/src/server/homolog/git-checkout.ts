@@ -18,13 +18,6 @@ export interface HomologGitRunner {
   run(command: HomologGitCommand): Promise<string>;
 }
 
-export class HomologDirtyTreeError extends Error {
-  constructor(cwd: string) {
-    super(`Homolog checkout at ${cwd} has local changes; refusing to fast-forward.`);
-    this.name = "HomologDirtyTreeError";
-  }
-}
-
 export function shortSha(sha: string): string {
   return sha.trim().toLowerCase().slice(0, 7);
 }
@@ -79,15 +72,17 @@ export async function localCommitDate(
   return value.length > 0 ? value : null;
 }
 
-export async function assertCleanTree(runner: HomologGitRunner, cwd: string): Promise<void> {
+// npm install rewrites package-lock.json in this managed checkout. Those edits
+// are build residue, so the next update drops them and still fast-forwards.
+async function discardWorktree(runner: HomologGitRunner, cwd: string): Promise<void> {
   const status = await runner.run({
     command: "git",
     args: ["status", "--porcelain"],
     cwd,
   });
-  if (status.trim().length > 0) {
-    throw new HomologDirtyTreeError(cwd);
-  }
+  if (status.trim().length === 0) return;
+  await runner.run({ command: "git", args: ["reset", "--hard"], cwd });
+  await runner.run({ command: "git", args: ["clean", "-fd"], cwd });
 }
 
 export async function cloneHomologCheckout(
@@ -128,7 +123,7 @@ export async function fastForwardHomologCheckout(
   runner: HomologGitRunner,
   input: { cwd: string; branch: string },
 ): Promise<string> {
-  await assertCleanTree(runner, input.cwd);
+  await discardWorktree(runner, input.cwd);
   await runner.run({
     command: "git",
     args: ["checkout", input.branch],

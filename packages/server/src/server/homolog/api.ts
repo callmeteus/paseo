@@ -2,7 +2,6 @@ export {
   HOMOLOG_BRANCH,
   HOMOLOG_PASEO_REMOTE,
   HOMOLOG_SRC_DIRNAME,
-  HomologDirtyTreeError,
   cloneHomologCheckout,
   currentBranchName,
   fastForwardHomologCheckout,

@@ -1,4 +1,4 @@
-import { utimesSync } from "node:fs";
+import { existsSync, utimesSync } from "node:fs";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import {
   findLinuxDeb,
   homologHasUpdate,
   installHomologAppUpdate,
+  removePackedOutputDirectory,
 } from "./homolog-updater";
 
 const directories = new Set<string>();
@@ -136,6 +137,95 @@ describe("installHomologAppUpdate", () => {
 
     expect(installed).toMatch(/Paseo-0\.17\.0-beta\.1-amd64\.deb$/);
     expect(result.installed).toBe(true);
+  });
+
+  it("removes the previous unpacked app, including app.asar, before building", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-old-asar-"));
+    directories.add(home);
+    const asarPath = path.join(
+      home,
+      "homolog-src",
+      "packages",
+      "desktop",
+      "release",
+      "linux-unpacked",
+      "resources",
+      "app.asar",
+    );
+    await mkdir(path.dirname(asarPath), { recursive: true });
+    await writeFile(asarPath, "archive");
+    let asarPresentAtBuild = true;
+
+    const result = await installHomologAppUpdate({
+      paseoHome: home,
+      fileExists: () => false,
+      git: {
+        async run() {
+          return "";
+        },
+      },
+      npmInstall: async () => undefined,
+      buildDesktop: async (cwd) => {
+        asarPresentAtBuild = existsSync(
+          path.join(
+            cwd,
+            "packages",
+            "desktop",
+            "release",
+            "linux-unpacked",
+            "resources",
+            "app.asar",
+          ),
+        );
+        const releaseDir = path.join(cwd, "packages", "desktop", "release");
+        await mkdir(releaseDir, { recursive: true });
+        await writeFile(path.join(releaseDir, "Paseo-0.17.0-beta.1-amd64.deb"), "new");
+      },
+      findDeb: (cwd) => findLinuxDeb(cwd),
+      reinstall: async () => undefined,
+    });
+
+    expect(asarPresentAtBuild).toBe(false);
+    expect(result.installed).toBe(true);
+  });
+});
+
+describe("removePackedOutputDirectory", () => {
+  it("deletes linux-unpacked/resources when it contains app.asar", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-asar-"));
+    directories.add(root);
+    const resources = path.join(root, "linux-unpacked", "resources");
+    await mkdir(resources, { recursive: true });
+    await writeFile(path.join(resources, "app.asar"), "archive");
+
+    await removePackedOutputDirectory(root);
+
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it("uses the unpatched filesystem inside Electron", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-electron-asar-"));
+    directories.add(root);
+    const resources = path.join(root, "linux-unpacked", "resources");
+    await mkdir(resources, { recursive: true });
+    const asarPath = path.join(resources, "app.asar");
+    await writeFile(asarPath, "archive");
+    const patchedMessage = `ENOTEMPTY: directory not empty, rmdir '${resources}'`;
+
+    await removePackedOutputDirectory(root, {
+      electron: "44.2.0",
+      nodeRm: async () => {
+        throw Object.assign(new Error(patchedMessage), { code: "ENOTEMPTY" });
+      },
+      loadOriginalFs: () => ({
+        promises: {
+          rm: (directory: string) => rm(directory, { recursive: true, force: true }),
+        },
+      }),
+    });
+
+    expect(existsSync(asarPath)).toBe(false);
+    expect(existsSync(root)).toBe(false);
   });
 });
 
