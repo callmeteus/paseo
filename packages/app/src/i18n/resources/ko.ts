@@ -2457,6 +2457,7 @@ export const ko: TranslationResources = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "파일 탐색기에서 열기",
   },
   downloads: {
     requestTokenFailed: "다운로드 토큰을 요청하지 못했습니다.",

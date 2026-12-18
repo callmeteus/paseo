@@ -61,3 +61,24 @@ export function canOpenLinkInPaseo(): boolean {
 export function openLinkInPaseo(url: string): void {
   openInPaseoHandler?.(url);
 }
+
+export interface OpenLinkInExplorerRequest {
+  path: string;
+  serverId?: string;
+}
+
+type OpenInExplorerHandler = (request: OpenLinkInExplorerRequest) => void;
+let openInExplorerHandler: OpenInExplorerHandler | null = null;
+
+/** The workspace screen owns the Paseo explorer; register it while mounted. */
+export function setOpenLinkInExplorerHandler(handler: OpenInExplorerHandler | null): void {
+  openInExplorerHandler = handler;
+}
+
+export function canOpenLinkInExplorer(): boolean {
+  return openInExplorerHandler !== null;
+}
+
+export function openLinkInExplorer(next: OpenLinkInExplorerRequest): void {
+  openInExplorerHandler?.(next);
+}

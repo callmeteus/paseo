@@ -2486,6 +2486,7 @@ export const ptBR: TranslationResources = {
     external: "Abrir no navegador externo",
     copy: "Copiar link",
     copyPath: "Copiar caminho",
+    openInExplorer: "Abrir no explorador de arquivos",
   },
   downloads: {
     requestTokenFailed: "Falha ao solicitar token de download.",

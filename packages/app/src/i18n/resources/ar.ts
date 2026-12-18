@@ -2442,6 +2442,7 @@ export const ar: TranslationResources = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "فتح في مستكشف الملفات",
   },
   downloads: {
     requestTokenFailed: "فشل طلب رمز التنزيل.",

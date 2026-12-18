@@ -2500,6 +2500,7 @@ export const es: TranslationResources = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "Abrir en el explorador de archivos",
   },
   downloads: {
     requestTokenFailed: "No se pudo solicitar el token de descarga.",

@@ -2416,6 +2416,7 @@ export const zhCN: TranslationResources = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "在文件资源管理器中打开",
   },
   downloads: {
     requestTokenFailed: "请求下载 token 失败。",

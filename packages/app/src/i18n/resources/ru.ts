@@ -2484,6 +2484,7 @@ export const ru: TranslationResources = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "Открыть в проводнике файлов",
   },
   downloads: {
     requestTokenFailed: "Не удалось запросить токен загрузки.",

@@ -20,6 +20,29 @@ type PathOpenTarget =
   | { kind: "directory"; directoryPath: string }
   | { kind: "outsideDirectory"; directoryPath: string };
 
+export type ExplorerRevealTarget =
+  | { kind: "inside"; directory: string; file: string | null }
+  | { kind: "outside"; path: string };
+
+/** Maps a link path onto the workspace-relative tree the Paseo explorer lists. */
+export function resolveExplorerRevealTarget(
+  rawPath: string,
+  workspaceRoot: string,
+): ExplorerRevealTarget | null {
+  const normalized = normalizeInlinePathTarget(rawPath, workspaceRoot);
+  if (!normalized) return null;
+  const candidate = normalized.file ?? normalized.directory;
+  const homeRelative = candidate === "~" || candidate.startsWith("~/");
+  if (isAbsolutePath(candidate) || homeRelative) {
+    return { kind: "outside", path: candidate };
+  }
+  return {
+    kind: "inside",
+    directory: normalized.directory,
+    file: normalized.file ?? null,
+  };
+}
+
 // Workspace paths arrive relative to the root; anything still absolute or
 // home-relative lives outside it, where the Files panel cannot list it.
 function isOutsideWorkspacePath(pathValue: string): boolean {

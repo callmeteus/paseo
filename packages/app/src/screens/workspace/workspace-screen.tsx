@@ -7,6 +7,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import {
   AssistantFileLinkResolverProvider,
   createInlinePathOpener,
+  resolveExplorerRevealTarget,
   type AssistantFileLinkResolverProviderProps,
   type InlinePathTarget,
 } from "@/assistant-file-links";
@@ -161,7 +162,11 @@ import { MoveAgentToWorkspaceSheet } from "@/screens/workspace/move-agent-to-wor
 import { TabDropToWorkspaceSheet } from "@/screens/workspace/tab-drop-to-workspace-sheet";
 import { PromoteAgentToWorkspaceSheet } from "@/screens/workspace/promote-agent-to-workspace-sheet";
 import { useDesktopBrowserNewTabRequests } from "@/desktop/browser/new-tab-requests";
-import { setOpenLinkInPaseoHandler } from "@/components/markdown/link-context-menu-store";
+import {
+  setOpenLinkInExplorerHandler,
+  setOpenLinkInPaseoHandler,
+  type OpenLinkInExplorerRequest,
+} from "@/components/markdown/link-context-menu-store";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useWorkspaceExplorerControls } from "@/screens/workspace/workspace-explorer-toggle";
 import { WorkspaceActivityRail } from "@/screens/workspace/activity-rail";
@@ -3987,7 +3992,7 @@ function WorkspaceScreenContent({
     desktopFocusModeEnabled,
   ]);
 
-  const { revealDirectory } = useFileExplorerActions({
+  const { revealDirectory, selectExplorerEntry } = useFileExplorerActions({
     serverId: normalizedServerId,
     workspaceId: normalizedWorkspaceId,
     workspaceRoot: workspaceDirectory,
@@ -4004,6 +4009,28 @@ function WorkspaceScreenContent({
     });
   });
   const openMarkdownOutsideDirectory = useOpenOutsideWorkspaceFolder(normalizedServerId);
+  const handleOpenLinkInExplorer = useStableEvent((request: OpenLinkInExplorerRequest) => {
+    if (request.serverId && request.serverId !== normalizedServerId) return;
+    const target = resolveExplorerRevealTarget(request.path, workspaceDirectory ?? "");
+    if (!target) return;
+    if (target.kind === "outside") {
+      openMarkdownOutsideDirectory(target.path);
+      return;
+    }
+    void revealDirectory(target.directory).then(() => {
+      if (target.file) selectExplorerEntry(target.file);
+      return undefined;
+    });
+    openExplorerSidebarView({
+      isCompact: isMobile,
+      workspaceKey: persistenceKey,
+      view: "files",
+    });
+  });
+  useEffect(() => {
+    setOpenLinkInExplorerHandler(handleOpenLinkInExplorer);
+    return () => setOpenLinkInExplorerHandler(null);
+  }, [handleOpenLinkInExplorer]);
   const markdownPathOpener = useMemo(
     () =>
       createInlinePathOpener({

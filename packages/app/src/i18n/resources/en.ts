@@ -2476,6 +2476,7 @@ export const en = {
     external: "Open in External Browser",
     copy: "Copy Link",
     copyPath: "Copy Path",
+    openInExplorer: "Open in File Explorer",
   },
   downloads: {
     requestTokenFailed: "Failed to request download token.",

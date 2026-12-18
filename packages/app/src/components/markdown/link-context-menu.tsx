@@ -12,8 +12,10 @@ import { openDesktopTarget, useDesktopOpenTargets } from "@/workspace/desktop-op
 import { resolveMarkdownFileDirectory } from "./image-source";
 import { isLocalFileHref, localFileHrefToPath } from "./file-link-href";
 import {
+  canOpenLinkInExplorer,
   canOpenLinkInPaseo,
   closeLinkContextMenu,
+  openLinkInExplorer,
   openLinkInPaseo,
   useLinkContextMenuRequest,
   type LinkContextMenuRequest,
@@ -76,6 +78,10 @@ function LinkMenuItems({ request }: { request: LinkContextMenuRequest }): ReactE
   const copyValue = isFile ? (localPath ?? request.url) : request.url;
   const openInPaseo = useCallback(() => openLinkInPaseo(request.url), [request.url]);
   const openExternal = useCallback(() => void openExternalUrl(request.url), [request.url]);
+  const openInFileExplorer = useCallback(() => {
+    if (!localPath) return;
+    openLinkInExplorer({ path: localPath, serverId: request.serverId });
+  }, [localPath, request.serverId]);
   const copy = useCallback(() => void Clipboard.setStringAsync(copyValue), [copyValue]);
   const openDirectory = useCallback(() => {
     if (!fileManagerTarget || !directory) return;
@@ -91,6 +97,15 @@ function LinkMenuItems({ request }: { request: LinkContextMenuRequest }): ReactE
   if (isFile) {
     return (
       <>
+        {localPath && canOpenLinkInExplorer() ? (
+          <MenuItem
+            leading={folderIcon}
+            onSelect={openInFileExplorer}
+            testID="link-context-menu-open-in-explorer"
+          >
+            {t("linkMenu.openInExplorer")}
+          </MenuItem>
+        ) : null}
         {directory && fileManagerTarget ? (
           <MenuItem
             leading={folderIcon}

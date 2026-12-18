@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { resolveInlinePathOpen } from "./path-open";
+import { resolveExplorerRevealTarget, resolveInlinePathOpen } from "./path-open";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -53,6 +53,34 @@ it("keeps unavailable probes and external paths on the existing file-open path",
       resolveInlinePathOpen({ file, directory: ".", workspaceRoot: "/repo", client: null }),
     ).resolves.toEqual({ kind: "file" });
   }
+});
+
+it("maps link paths to workspace-relative explorer reveal targets", () => {
+  expect(
+    resolveExplorerRevealTarget(
+      "/home/gio/luckymaker-workspace/.private/",
+      "/home/gio/luckymaker-workspace",
+    ),
+  ).toEqual({ kind: "inside", directory: ".private", file: null });
+  expect(
+    resolveExplorerRevealTarget(
+      "/home/gio/luckymaker-workspace/.private/report.pdf",
+      "/home/gio/luckymaker-workspace",
+    ),
+  ).toEqual({ kind: "inside", directory: ".private", file: ".private/report.pdf" });
+  expect(resolveExplorerRevealTarget("docs/report.pdf", "/repo")).toEqual({
+    kind: "inside",
+    directory: "docs",
+    file: "docs/report.pdf",
+  });
+  expect(resolveExplorerRevealTarget("/etc/passwd", "/repo")).toEqual({
+    kind: "outside",
+    path: "/etc/passwd",
+  });
+  expect(resolveExplorerRevealTarget("~/notes", "/repo")).toEqual({
+    kind: "outside",
+    path: "~/notes",
+  });
 });
 
 it("ignores an older probe after a newer file link opens", async () => {
