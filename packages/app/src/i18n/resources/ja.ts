@@ -616,6 +616,11 @@ export const ja: TranslationResources = {
       shell: "シェル",
       monitor: "監視",
       other: "その他の作業",
+      output: "コンソール出力",
+      outputLoading: "出力を読み込み中…",
+      outputEmpty: "まだ出力はありません。",
+      outputError: "出力を読み込めませんでした。",
+      outputTruncated: "長い出力の末尾のみ表示しています。",
     },
     todo: {
       title: "タスク",

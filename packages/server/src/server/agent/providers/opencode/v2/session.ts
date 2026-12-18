@@ -776,6 +776,9 @@ export class OpenCodeV2Session implements AgentSession {
   stopBackgroundWork(id: string) {
     return this.background.stopItem(id);
   }
+  getBackgroundWorkOutput(id: string) {
+    return this.background.readOutput(id);
+  }
   interrupt() {
     return this.turns.interrupt();
   }

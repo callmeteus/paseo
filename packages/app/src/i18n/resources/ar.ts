@@ -606,6 +606,11 @@ export const ar: TranslationResources = {
       shell: "الصدفة",
       monitor: "المراقبة",
       other: "عمل آخر",
+      output: "مخرجات وحدة التحكم",
+      outputLoading: "جارٍ تحميل المخرجات…",
+      outputEmpty: "لا توجد مخرجات بعد.",
+      outputError: "تعذر تحميل المخرجات.",
+      outputTruncated: "يُعرض فقط الجزء الأخير من المخرجات الطويلة.",
     },
     todo: {
       title: "المهام",

@@ -28,6 +28,11 @@ export type {
 
 export type AgentProvider = string;
 
+export interface AgentBackgroundWorkOutput {
+  output: string;
+  truncated: boolean;
+}
+
 export interface AgentMetadata {
   [key: string]: unknown;
 }
@@ -867,6 +872,8 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   /** Stop one currently owned background item and wait for provider confirmation. */
   stopBackgroundWork?(id: string): Promise<void>;
+  /** Read the tail of one currently owned background task's console output. */
+  getBackgroundWorkOutput?(id: string): Promise<AgentBackgroundWorkOutput>;
   /** True only when releasing this runtime loses no background work or pending replies.
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */

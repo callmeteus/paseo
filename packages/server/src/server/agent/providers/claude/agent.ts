@@ -7,6 +7,7 @@ import {
 import { forwardHubElicitation } from "../../../mcp/hub-elicitation.js";
 import { setImmediate } from "node:timers/promises";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
+import { readClaudeTaskOutput } from "./background-work.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
@@ -2960,6 +2961,12 @@ class ClaudeAgentSession implements AgentSession {
       clearTimeout(timer);
       if (this.backgroundStops.get(id) === finish) this.backgroundStops.delete(id);
     }
+  }
+
+  async getBackgroundWorkOutput(id: string): Promise<{ output: string; truncated: boolean }> {
+    const query = this.query;
+    if (!query) throw new Error("Background work is no longer available");
+    return readClaudeTaskOutput(query, id);
   }
 
   async interrupt(): Promise<void> {

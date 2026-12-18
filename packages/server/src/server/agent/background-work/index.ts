@@ -56,6 +56,10 @@ function encodeProviderItemId(id: string): string {
     : id;
 }
 
+function decodeProviderItemId(id: string): string {
+  return id.startsWith(PROVIDER_ID_ESCAPE) ? id.slice(PROVIDER_ID_ESCAPE.length) : id;
+}
+
 /**
  * Live inventory per agent. Providers replace their entire contribution with `apply`.
  * Daemon services publish individual items that outlive provider sessions.
@@ -134,7 +138,13 @@ export class AgentBackgroundWorkStore {
     if (!item?.canStop || item.stopToken !== stopToken) {
       throw new Error("Background work is no longer available to stop");
     }
-    return itemId.startsWith(PROVIDER_ID_ESCAPE) ? itemId.slice(PROVIDER_ID_ESCAPE.length) : itemId;
+    return decodeProviderItemId(itemId);
+  }
+
+  resolveProviderItem(agentId: string, itemId: string): string {
+    const item = this.providerItems.get(agentId)?.find(({ id }) => id === itemId);
+    if (!item) throw new Error("Background work is no longer available");
+    return decodeProviderItemId(itemId);
   }
 
   list(agentId: string): AgentBackgroundWorkItem[] {

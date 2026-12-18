@@ -1,3 +1,4 @@
+import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentBackgroundWorkInput } from "../../background-work/index.js";
 import { CLAUDE_SUBAGENT_TASK_TYPE, CLAUDE_WORKFLOW_TASK_TYPE } from "./subagents/live-source.js";
 
@@ -33,4 +34,29 @@ function toKind(taskType: string): string {
 
 function readDescription(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/**
+ * Reads a background shell or Monitor task's console tail through the SDK query. The
+ * `getTaskOutput` control method exists on the runtime class but is not declared on the public
+ * `Query` interface, so feature-detect it and validate the response shape.
+ */
+export async function readClaudeTaskOutput(
+  query: Query,
+  taskId: string,
+): Promise<{ output: string; truncated: boolean }> {
+  if (!("getTaskOutput" in query) || typeof query.getTaskOutput !== "function")
+    throw new Error("Background work output is unavailable");
+  const result: unknown = await Reflect.apply(query.getTaskOutput, query, [taskId]);
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("output" in result) ||
+    typeof result.output !== "string" ||
+    !("truncated" in result) ||
+    typeof result.truncated !== "boolean"
+  ) {
+    throw new Error("Background work output is unavailable");
+  }
+  return { output: result.output, truncated: result.truncated };
 }

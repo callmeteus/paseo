@@ -618,6 +618,11 @@ export const ptBR: TranslationResources = {
       shell: "Shell",
       monitor: "Monitor",
       other: "Outro trabalho",
+      output: "Saída do console",
+      outputLoading: "Carregando saída…",
+      outputEmpty: "Ainda não há saída.",
+      outputError: "Não foi possível carregar a saída.",
+      outputTruncated: "Mostrando apenas o final de uma saída mais longa.",
     },
     todo: {
       title: "Tarefas",

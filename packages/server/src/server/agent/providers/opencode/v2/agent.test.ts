@@ -2773,6 +2773,10 @@ test("stops a selected promoted shell and retains its sibling", async () => {
     live = live.filter((entry) => entry !== id);
     return { data: true };
   };
+  harness.api.shell.output = async ({ id }) => ({
+    location: harness.info.location,
+    data: { output: `output for ${id}\n`, cursor: 10, size: 18, truncated: true },
+  });
   const client = new OpenCodeV2AgentClient({
     logger: createTestLogger(),
     runtime: harness.runtime,
@@ -2784,6 +2788,10 @@ test("stops a selected promoted shell and retains its sibling", async () => {
     await expect
       .poll(() => events.findLast((event) => event.type === "background_work"))
       .toMatchObject({ items: [{ id: "one" }, { id: "two" }] });
+    await expect(session.getBackgroundWorkOutput!("one")).resolves.toEqual({
+      output: "output for one\n",
+      truncated: true,
+    });
     await session.stopBackgroundWork!("one");
     expect(events.findLast((event) => event.type === "background_work")).toMatchObject({
       items: [{ id: "two" }],

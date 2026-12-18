@@ -611,6 +611,11 @@ export const ko: TranslationResources = {
       shell: "셸",
       monitor: "모니터",
       other: "기타 작업",
+      output: "콘솔 출력",
+      outputLoading: "출력을 불러오는 중…",
+      outputEmpty: "아직 출력이 없습니다.",
+      outputError: "출력을 불러오지 못했습니다.",
+      outputTruncated: "긴 출력의 마지막 부분만 표시합니다.",
     },
     todo: {
       title: "작업",

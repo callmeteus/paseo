@@ -2675,6 +2675,13 @@ export const AgentBackgroundWorkStopRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const AgentBackgroundWorkGetOutputRequestMessageSchema = z.object({
+  type: z.literal("agent.background_work.get_output.request"),
+  agentId: z.string(),
+  itemId: z.string(),
+  requestId: z.string(),
+});
+
 export const ProviderSubagentTimelineRequestMessageSchema = z.object({
   type: z.literal("agent.provider_subagents.timeline.get.request"),
   parentAgentId: z.string(),
@@ -4502,6 +4509,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProviderSubagentListRequestMessageSchema,
   AgentBackgroundWorkListRequestMessageSchema,
   AgentBackgroundWorkStopRequestMessageSchema,
+  AgentBackgroundWorkGetOutputRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
@@ -5004,6 +5012,8 @@ export const ServerInfoStatusPayloadSchema = z
         agentBackgroundWork: z.boolean().optional(),
         // COMPAT(agentBackgroundWorkStop): added after v0.15.0, remove after 2027-05-03.
         agentBackgroundWorkStop: z.boolean().optional(),
+        // COMPAT(agentBackgroundWorkOutput): added after v0.17.0, remove after 2027-12-18.
+        agentBackgroundWorkOutput: z.boolean().optional(),
         // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain wire field.
         projectedSubagentTimeline: z.boolean().optional(),
         wholeTurnTimeline: z.boolean().optional(),
@@ -6234,6 +6244,18 @@ export const AgentBackgroundWorkStopResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     itemId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentBackgroundWorkGetOutputResponseMessageSchema = z.object({
+  type: z.literal("agent.background_work.get_output.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    itemId: z.string(),
+    output: z.string(),
+    truncated: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -8967,6 +8989,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProviderSubagentUpdateMessageSchema,
   AgentBackgroundWorkListResponseMessageSchema,
   AgentBackgroundWorkStopResponseMessageSchema,
+  AgentBackgroundWorkGetOutputResponseMessageSchema,
   AgentBackgroundWorkUpdateMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,

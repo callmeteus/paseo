@@ -1,6 +1,7 @@
+import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, test } from "vitest";
 
-import { toBackgroundWorkInputs } from "./background-work.js";
+import { readClaudeTaskOutput, toBackgroundWorkInputs } from "./background-work.js";
 
 describe("toBackgroundWorkInputs", () => {
   test("maps shells, drops subagents and workflows", () => {
@@ -17,5 +18,32 @@ describe("toBackgroundWorkInputs", () => {
       { id: "x-1", kind: "other", description: null, canStop: false },
       { id: "bash-2", kind: "shell", description: null, canStop: true },
     ]);
+  });
+});
+
+describe("readClaudeTaskOutput", () => {
+  test("reads the task output tail from the SDK query", async () => {
+    const calls: string[] = [];
+    const query = {
+      getTaskOutput: async (taskId: string) => {
+        calls.push(taskId);
+        return { output: "deploy waiting\n", total_bytes: 15, truncated: true };
+      },
+    } as unknown as Query;
+
+    await expect(readClaudeTaskOutput(query, "bash-1")).resolves.toEqual({
+      output: "deploy waiting\n",
+      truncated: true,
+    });
+    expect(calls).toEqual(["bash-1"]);
+  });
+
+  test("rejects a query without the control method or with a malformed response", async () => {
+    await expect(readClaudeTaskOutput({} as unknown as Query, "bash-1")).rejects.toThrow(
+      "Background work output is unavailable",
+    );
+    await expect(
+      readClaudeTaskOutput({ getTaskOutput: async () => ({ output: 1 }) } as unknown as Query, "x"),
+    ).rejects.toThrow("Background work output is unavailable");
   });
 });

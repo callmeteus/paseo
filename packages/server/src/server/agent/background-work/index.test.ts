@@ -74,6 +74,23 @@ describe("AgentBackgroundWorkStore", () => {
     expect(store.list("agent-b")).toHaveLength(1);
   });
 
+  test("resolves provider item ids, including reserved-prefix escapes", () => {
+    const store = new AgentBackgroundWorkStore();
+    store.apply(
+      "agent-a",
+      [
+        { id: "bash-1", kind: "shell", description: null },
+        { id: "daemon:fake", kind: "shell", description: null },
+      ],
+      T0,
+    );
+    expect(store.resolveProviderItem("agent-a", "bash-1")).toBe("bash-1");
+    expect(store.resolveProviderItem("agent-a", "provider:daemon:fake")).toBe("daemon:fake");
+    expect(() => store.resolveProviderItem("agent-a", "missing")).toThrow(
+      "Background work is no longer available",
+    );
+  });
+
   test("keeps only the wire fields of each input", () => {
     const store = new AgentBackgroundWorkStore();
     const input = { id: "bash-1", kind: "shell", description: null, pid: 4242 };

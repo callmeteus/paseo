@@ -4061,6 +4061,8 @@ export class Session {
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
         return this.handleAgentBackgroundWorkStopRequest(msg);
+      case "agent.background_work.get_output.request":
+        return this.handleAgentBackgroundWorkGetOutputRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request": {
@@ -10787,6 +10789,35 @@ export class Session {
         requestId: msg.requestId,
         agentId: msg.agentId,
         itemId: msg.itemId,
+        error,
+      },
+    });
+  }
+
+  private async handleAgentBackgroundWorkGetOutputRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.background_work.get_output.request" }>,
+  ): Promise<void> {
+    let output = "";
+    let truncated = false;
+    let error: string | null = null;
+    try {
+      const target = await this.resolveBackgroundWorkAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      ({ output, truncated } = await this.agentManager.getAgentBackgroundWorkOutput({
+        agentId: msg.agentId,
+        itemId: msg.itemId,
+      }));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+    this.emit({
+      type: "agent.background_work.get_output.response",
+      payload: {
+        requestId: msg.requestId,
+        agentId: msg.agentId,
+        itemId: msg.itemId,
+        output,
+        truncated,
         error,
       },
     });

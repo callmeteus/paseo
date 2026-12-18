@@ -620,6 +620,11 @@ export const fr: TranslationResources = {
       shell: "Shell",
       monitor: "Surveillance",
       other: "Autre travail",
+      output: "Sortie de la console",
+      outputLoading: "Chargement de la sortie…",
+      outputEmpty: "Aucune sortie pour le moment.",
+      outputError: "Impossible de charger la sortie.",
+      outputTruncated: "Affichage de la fin d'une sortie plus longue uniquement.",
     },
     todo: {
       title: "Tâches",

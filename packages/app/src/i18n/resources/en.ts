@@ -608,6 +608,11 @@ export const en = {
       shell: "Shell",
       monitor: "Monitor",
       other: "Other work",
+      output: "Console output",
+      outputLoading: "Loading output…",
+      outputEmpty: "No output yet.",
+      outputError: "Could not load output.",
+      outputTruncated: "Showing only the end of a longer output.",
     },
     todo: {
       title: "Tasks",

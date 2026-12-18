@@ -78,6 +78,37 @@ describe("agent background work protocol", () => {
   });
 });
 
+test("reads background work output through the correlated request pair", () => {
+  expect(
+    SessionInboundMessageSchema.parse({
+      type: "agent.background_work.get_output.request",
+      agentId: "a",
+      itemId: "x",
+      requestId: "r",
+    }),
+  ).toMatchObject({ agentId: "a", itemId: "x", requestId: "r" });
+  expect(
+    SessionOutboundMessageSchema.parse({
+      type: "agent.background_work.get_output.response",
+      payload: {
+        requestId: "r",
+        agentId: "a",
+        itemId: "x",
+        output: "line\n",
+        truncated: true,
+        error: null,
+      },
+    }),
+  ).toMatchObject({ payload: { output: "line\n", truncated: true, error: null } });
+  expect(
+    ServerInfoStatusPayloadSchema.parse({
+      status: "server_info",
+      serverId: "server-1",
+      features: {},
+    }).features?.agentBackgroundWorkOutput,
+  ).toBeUndefined();
+});
+
 test("stop requests carry an inventory token and preserve legacy item parsing", () => {
   expect(
     SessionInboundMessageSchema.parse({

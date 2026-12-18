@@ -76,6 +76,17 @@ export class OpenCodeBackgroundInventory {
       this.refresh();
     });
   }
+  async readOutput(id: string): Promise<{ output: string; truncated: boolean }> {
+    const client = this.client;
+    if (!client || !this.current?.items?.some((item) => item.id === id))
+      throw new Error("Background shell is no longer available");
+    const result = await client.shell.output({
+      id,
+      location: { directory: this.cwd },
+      limit: 8192,
+    });
+    return { output: result.data.output, truncated: result.data.truncated };
+  }
   private notify() {
     for (const listener of this.listeners) listener();
   }

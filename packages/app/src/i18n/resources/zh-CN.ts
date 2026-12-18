@@ -605,6 +605,11 @@ export const zhCN: TranslationResources = {
       shell: "Shell",
       monitor: "监控",
       other: "其他任务",
+      output: "控制台输出",
+      outputLoading: "正在加载输出…",
+      outputEmpty: "暂无输出。",
+      outputError: "无法加载输出。",
+      outputTruncated: "仅显示较长输出的末尾。",
     },
     todo: {
       title: "任务",

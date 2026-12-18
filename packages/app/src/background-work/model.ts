@@ -1,8 +1,12 @@
-import type { PaseoAgentBackgroundWorkItem as AgentBackgroundWorkItem } from "@getpaseo/client";
+import type {
+  PaseoAgentBackgroundWorkItem as AgentBackgroundWorkItem,
+  PaseoAgentBackgroundWorkOutput as AgentBackgroundWorkOutput,
+} from "@getpaseo/client";
 
 interface Port {
   list(): Promise<AgentBackgroundWorkItem[]>;
   stop?(item: AgentBackgroundWorkItem): Promise<void>;
+  getOutput?(item: AgentBackgroundWorkItem): Promise<AgentBackgroundWorkOutput>;
   observe(callbacks: {
     snapshot(): void;
     disconnected(): void;
@@ -94,6 +98,10 @@ export function createBackgroundWorkModel(port: Port) {
         if (generation === stopGeneration)
           publish({ ...state, stops: { ...state.stops, [token]: { status: "error", item } } });
       }
+    },
+    getOutput: async (item: AgentBackgroundWorkItem): Promise<AgentBackgroundWorkOutput> => {
+      if (!port.getOutput) throw new Error("Background work output is unavailable");
+      return port.getOutput(item);
     },
     retry: () => {
       if (observationFailed) {

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { backgroundWorkText } from "./presentation";
+import { backgroundWorkText, consoleOutputText } from "./presentation";
 
 test("shows descriptions and commands once, with useful fallbacks", () => {
   expect(
@@ -17,4 +17,10 @@ test("shows descriptions and commands once, with useful fallbacks", () => {
     title: "Shell",
     command: null,
   });
+});
+
+test("renders console output as plain text without terminal escapes", () => {
+  expect(consoleOutputText("\u001b[32mready\u001b[0m\r\nline 2\rline 3")).toBe(
+    "ready\nline 2\nline 3",
+  );
 });

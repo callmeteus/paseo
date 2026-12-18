@@ -378,6 +378,11 @@ export interface PaseoAgentTimelineHandle {
 
 export type PaseoAgentBackgroundWorkItem = AgentBackgroundWorkItem;
 
+export interface PaseoAgentBackgroundWorkOutput {
+  output: string;
+  truncated: boolean;
+}
+
 export interface PaseoAgentBackgroundWorkHandle {
   /** Stop one item and wait for provider confirmation. */
   stop(
@@ -386,6 +391,11 @@ export interface PaseoAgentBackgroundWorkHandle {
   ): Promise<void>;
   /** Reads the agent's current background work once. */
   list(options?: { requestId?: string; timeout?: number }): Promise<PaseoAgentBackgroundWorkItem[]>;
+  /** Reads the end of one item's console output. */
+  getOutput(
+    item: PaseoAgentBackgroundWorkItem,
+    options?: { requestId?: string; timeout?: number },
+  ): Promise<PaseoAgentBackgroundWorkOutput>;
   /**
    * Calls `listener` with the agent's current list once the subscription is established, again
    * after each reconnect, then with the full list each time it changes. Returns the unsubscribe
@@ -1069,6 +1079,8 @@ function createAgentHandleFactory(
       backgroundWork: {
         stop: (item, options) => daemonClient.stopAgentBackgroundWork(id, item, options),
         list: (options) => daemonClient.listAgentBackgroundWork(id, options),
+        getOutput: (item, options) =>
+          daemonClient.getAgentBackgroundWorkOutput(id, item.id, options),
         subscribe: (listener, options) => {
           const observation = observeBackgroundWork();
           // Bumped by every delivery so a list answered after a newer update is dropped.

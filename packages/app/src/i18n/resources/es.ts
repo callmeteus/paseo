@@ -616,6 +616,11 @@ export const es: TranslationResources = {
       shell: "Consola",
       monitor: "Monitor",
       other: "Otro trabajo",
+      output: "Salida de la consola",
+      outputLoading: "Cargando salida…",
+      outputEmpty: "Aún no hay salida.",
+      outputError: "No se pudo cargar la salida.",
+      outputTruncated: "Mostrando solo el final de una salida más larga.",
     },
     todo: {
       title: "Tareas",

@@ -20,6 +20,7 @@ test("retries a failed observation and receives subsequent updates", async () =>
     getLastServerInfoMessage: () => ({ features: { agentBackgroundWork: true } }),
     stopAgentBackgroundWork: async () => {},
     listAgentBackgroundWork: async () => [item],
+    getAgentBackgroundWorkOutput: async () => ({ output: "ready", truncated: false }),
     observeAgentBackgroundWork: () => ({
       subscribe: (observer: Observer) => {
         observers.push(observer);
@@ -72,6 +73,7 @@ test("starts observing after the same client reconnects", async () => {
       connected ? { features: { agentBackgroundWork: true } } : null,
     stopAgentBackgroundWork: async () => {},
     listAgentBackgroundWork: async () => [item],
+    getAgentBackgroundWorkOutput: async () => ({ output: "ready", truncated: false }),
     observeAgentBackgroundWork: () => ({
       subscribe: (observer: { snapshot(): void }) => {
         snapshot = observer.snapshot;

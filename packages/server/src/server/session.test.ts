@@ -6502,6 +6502,41 @@ test("answers an agent background work list request", async () => {
   });
 });
 
+test("answers an agent background work output request", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    permissions: ["workspace.read"],
+    agentManager: {
+      waitForAgentClose: vi.fn().mockResolvedValue(undefined),
+      getAgent: vi.fn(() => ({ id: "agent-a" })),
+      getAgentBackgroundWorkOutput: vi.fn(async () => ({
+        output: "waiting for deploy\n",
+        truncated: false,
+      })),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.background_work.get_output.request",
+    agentId: "agent-a",
+    itemId: "bash-1",
+    requestId: "output-1",
+  });
+
+  expect(messages).toContainEqual({
+    type: "agent.background_work.get_output.response",
+    payload: {
+      requestId: "output-1",
+      agentId: "agent-a",
+      itemId: "bash-1",
+      output: "waiting for deploy\n",
+      truncated: false,
+      error: null,
+    },
+  });
+});
+
 const heartbeatBackgroundWork = {
   id: "heartbeat:heartbeat-a",
   kind: "heartbeat",

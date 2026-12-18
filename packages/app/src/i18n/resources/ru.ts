@@ -615,6 +615,11 @@ export const ru: TranslationResources = {
       shell: "Оболочка",
       monitor: "Монитор",
       other: "Другая задача",
+      output: "Вывод консоли",
+      outputLoading: "Загрузка вывода…",
+      outputEmpty: "Вывода пока нет.",
+      outputError: "Не удалось загрузить вывод.",
+      outputTruncated: "Показан только конец более длинного вывода.",
     },
     todo: {
       title: "Задачи",

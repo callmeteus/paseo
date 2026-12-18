@@ -5,10 +5,18 @@ import { createBackgroundWorkModel } from "./model";
 
 interface BackgroundWorkClient {
   getLastServerInfoMessage(): {
-    features?: { agentBackgroundWork?: boolean; agentBackgroundWorkStop?: boolean } | null;
+    features?: {
+      agentBackgroundWork?: boolean;
+      agentBackgroundWorkStop?: boolean;
+      agentBackgroundWorkOutput?: boolean;
+    } | null;
   } | null;
   stopAgentBackgroundWork(agentId: string, item: PaseoAgentBackgroundWorkItem): Promise<void>;
   listAgentBackgroundWork(agentId: string): Promise<PaseoAgentBackgroundWorkItem[]>;
+  getAgentBackgroundWorkOutput(
+    agentId: string,
+    itemId: string,
+  ): Promise<{ output: string; truncated: boolean }>;
   observeAgentBackgroundWork(): {
     subscribe(observer: {
       snapshot(): void;
@@ -52,6 +60,10 @@ export function createHostBackgroundWorkModel(
     list: () => {
       if (!client) return Promise.reject(new Error("Host disconnected"));
       return client.listAgentBackgroundWork(agentId).then(controls);
+    },
+    getOutput: (item) => {
+      if (!client) return Promise.reject(new Error("Host disconnected"));
+      return client.getAgentBackgroundWorkOutput(agentId, item.id);
     },
     observe: ({ snapshot, update, disconnected, failed }) => {
       let release: (() => void) | undefined;

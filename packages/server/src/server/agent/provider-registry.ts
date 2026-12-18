@@ -505,6 +505,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     observeSessionTitle: inner.observeSessionTitle?.bind(inner),
     interrupt: () => inner.interrupt(),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
+    getBackgroundWorkOutput: inner.getBackgroundWorkOutput?.bind(inner),
     close: () => inner.close(),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
     listCommands: inner.listCommands?.bind(inner),

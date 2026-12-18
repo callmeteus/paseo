@@ -92,6 +92,7 @@ import {
   type AgentSteerOptions,
   type AgentRunResult,
   type AgentSession,
+  type AgentBackgroundWorkOutput,
   type AgentSessionConfig,
   type McpServerConfig,
   type SteerResult,
@@ -2305,6 +2306,24 @@ export class AgentManager {
     if (!session?.stopBackgroundWork) throw new Error("Background work cannot be stopped");
     const providerItemId = this.backgroundWork.authorizeProviderStop(agentId, itemId, stopToken);
     await session.stopBackgroundWork(providerItemId);
+  }
+
+  async getAgentBackgroundWorkOutput({
+    agentId,
+    itemId,
+  }: {
+    agentId: string;
+    itemId: string;
+  }): Promise<AgentBackgroundWorkOutput> {
+    if (isDaemonBackgroundWorkItem({ id: itemId })) {
+      throw new Error("Output is not available for this background task");
+    }
+    this.requirePublicAgent(agentId);
+    await this.sessionEventTails.get(agentId)?.catch(() => undefined);
+    const { session } = this.requirePublicAgent(agentId);
+    if (!session?.getBackgroundWorkOutput) throw new Error("Background work output is unavailable");
+    const providerItemId = this.backgroundWork.resolveProviderItem(agentId, itemId);
+    return session.getBackgroundWorkOutput(providerItemId);
   }
 
   getAgentBackgroundWorkSummary(agentId: string) {
