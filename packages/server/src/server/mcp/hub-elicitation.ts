@@ -8,8 +8,9 @@
  * provider awaits it exactly like a local card.
  *
  * Registration happens when the session that created the agent is a Hub
- * session. Providers ask through {@link hubElicitationRouter}; an agent with no
- * registration keeps the local card.
+ * session: `hub.execute` without local owner authority such as
+ * `workspace.write`. Providers ask through {@link hubElicitationRouter}; an
+ * agent with no registration keeps the local card.
  */
 
 /** How long the daemon waits for the Hub before declining on its own. */

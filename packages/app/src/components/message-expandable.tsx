@@ -36,6 +36,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PlanCard } from "./plan-card";
 import { ToolCallDetailsContent } from "./tool-call-details";
 import { McpAppFrame } from "./mcp-app-frame";
+import { mcpAppHasRenderableResult } from "./mcp-app-protocol";
 import { useToolCallSheet } from "./tool-call-sheet";
 import {
   ensureWebToolCallShimmerKeyframes,
@@ -1248,6 +1249,16 @@ function readMcpAppResult(metadata: Record<string, unknown> | undefined): unknow
   return metadata?.mcpAppResult;
 }
 
+function shouldRenderMcpApp(
+  html: string | null,
+  status: ToolCallProps["status"],
+  result: unknown,
+): boolean {
+  if (!html) return false;
+  if (status === "running" || status === "executing") return true;
+  return mcpAppHasRenderableResult(result);
+}
+
 export const ToolCall = memo(function ToolCall({
   agentMessage,
   serverId,
@@ -1302,6 +1313,7 @@ export const ToolCall = memo(function ToolCall({
 
   const { input: mcpAppInput } = readUnknownDetail(effectiveDetail);
   const mcpAppResult = readMcpAppResult(metadata) ?? readUnknownDetail(effectiveDetail).result;
+  const showMcpApp = shouldRenderMcpApp(mcpAppHtml, status, mcpAppResult);
 
   const targetAgentTitle = useTargetAgentTitle({ serverId, toolName, detail: effectiveDetail });
   const presentation = useMemo(
@@ -1393,7 +1405,7 @@ export const ToolCall = memo(function ToolCall({
         </Text>
       );
     }
-    if (mcpAppHtml) {
+    if (showMcpApp && mcpAppHtml) {
       return (
         <View style={expandableBadgeStylesheet.mcpAppFrame}>
           <McpAppFrame
@@ -1417,6 +1429,7 @@ export const ToolCall = memo(function ToolCall({
   }, [
     shouldRenderInline,
     thinkingBody,
+    showMcpApp,
     mcpAppHtml,
     mcpAppInput,
     mcpAppResult,
@@ -1445,12 +1458,12 @@ export const ToolCall = memo(function ToolCall({
       label={labelOverride ?? presentation.displayName}
       secondaryLabel={secondaryLabelOverride ?? presentation.summary}
       icon={presentation.icon}
-      isExpanded={isToolCallExpanded(Boolean(mcpAppHtml), shouldRenderInline, isExpanded)}
-      onToggle={!mcpAppHtml && presentation.canOpenDetails ? handleToggle : undefined}
+      isExpanded={isToolCallExpanded(showMcpApp, shouldRenderInline, isExpanded)}
+      onToggle={!showMcpApp && presentation.canOpenDetails ? handleToggle : undefined}
       onOpenFile={handleOpenFile}
       onStop={onStop}
       renderDetails={
-        mcpAppHtml || (presentation.canOpenDetails && shouldRenderInline)
+        showMcpApp || (presentation.canOpenDetails && shouldRenderInline)
           ? renderDetails
           : undefined
       }

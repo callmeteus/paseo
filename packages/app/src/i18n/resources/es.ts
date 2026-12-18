@@ -457,6 +457,7 @@ export const es: TranslationResources = {
       implement: "Implementar",
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
+      responseFailed: "No se pudo enviar esta aprobación. Inténtalo de nuevo.",
     },
   },
   agentPanel: {

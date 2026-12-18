@@ -60,7 +60,11 @@ import {
 } from "@/types/stream";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
-import { isElicitationExpiredMessage, permissionErrorText } from "@/components/elicitation-expired";
+import {
+  isElicitationExpiredMessage,
+  isMissingPermissionMessage,
+  permissionErrorText,
+} from "@/components/elicitation-expired";
 import type { PendingPermission } from "@/types/shared";
 import type {
   AgentCapabilityFlags,
@@ -1859,6 +1863,55 @@ function PermissionActionButton({
   );
 }
 
+function applyPermissionResponseFailure(input: {
+  message: string;
+  permissionKey: string;
+  serverId: string;
+  setPendingPermissions: (
+    serverId: string,
+    updater: (current: Map<string, PendingPermission>) => Map<string, PendingPermission>,
+  ) => void;
+}): void {
+  if (isMissingPermissionMessage(input.message)) {
+    input.setPendingPermissions(input.serverId, (current) => {
+      if (!current.has(input.permissionKey)) return current;
+      const next = new Map(current);
+      next.delete(input.permissionKey);
+      return next;
+    });
+    return;
+  }
+  if (!isElicitationExpiredMessage(input.message)) return;
+  input.setPendingPermissions(input.serverId, (current) => {
+    const next = new Map(current);
+    const pending = next.get(input.permissionKey);
+    if (!pending || pending.expired) return current;
+    next.set(input.permissionKey, { ...pending, expired: true });
+    return next;
+  });
+}
+
+function permissionCardFailureText(
+  mutation: {
+    isError: boolean;
+    variables?: { requestId: string };
+    error: unknown;
+  },
+  requestId: string,
+  fallback: string,
+): string | null {
+  if (!mutation.isError || mutation.variables?.requestId !== requestId) return null;
+  return permissionErrorText(mutation.error) || fallback;
+}
+
+function permissionCardTitle(
+  request: PendingPermission["request"],
+  t: (key: string) => string,
+): string {
+  if (request.kind === "plan") return t("agentStream.permission.plan");
+  return request.title ?? request.name ?? t("agentStream.permission.required");
+}
+
 function PermissionRequestCard({
   permission,
   client,
@@ -1874,9 +1927,7 @@ function PermissionRequestCard({
 
   const { request } = permission;
   const isPlanRequest = request.kind === "plan";
-  const title = isPlanRequest
-    ? t("agentStream.permission.plan")
-    : (request.title ?? request.name ?? t("agentStream.permission.required"));
+  const title = permissionCardTitle(request, t);
   const description = request.description ?? "";
   const resolvedToolCallDetail = useMemo(
     () =>
@@ -1929,6 +1980,8 @@ function PermissionRequestCard({
     return undefined;
   }, [request]);
 
+  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
+
   const permissionMutation = useMutation({
     mutationFn: async (input: {
       agentId: string;
@@ -1947,14 +2000,15 @@ function PermissionRequestCard({
     },
     onError: (error, variables) => {
       if (variables.requestId !== permission.request.id) return;
-      if (!isElicitationExpiredMessage(permissionErrorText(error))) return;
-      setPendingPermissions(serverId, (current) => {
-        const next = new Map(current);
-        const pending = next.get(permission.key);
-        if (!pending || pending.expired) return current;
-        next.set(permission.key, { ...pending, expired: true });
-        return next;
+      applyPermissionResponseFailure({
+        message: permissionErrorText(error),
+        permissionKey: permission.key,
+        serverId,
+        setPendingPermissions,
       });
+    },
+    onSettled: () => {
+      setRespondingActionId(null);
     },
   });
   const {
@@ -1962,8 +2016,6 @@ function PermissionRequestCard({
     mutateAsync: respondToPermission,
     isPending: isResponding,
   } = permissionMutation;
-
-  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
 
   useEffect(() => {
     resetPermissionMutation();
@@ -2046,7 +2098,7 @@ function PermissionRequestCard({
       <View style={optionsContainerStyle}>
         {resolvedActions.map((action) => {
           const isPrimary = action.variant === "primary";
-          const isRespondingAction = respondingActionId === action.id;
+          const isRespondingAction = isResponding && respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
           let testID: string;
           if (action.behavior === "deny") testID = "permission-request-deny";
@@ -2085,6 +2137,12 @@ function PermissionRequestCard({
     );
   }
 
+  const failureText = permissionCardFailureText(
+    permissionMutation,
+    permission.request.id,
+    t("agentStream.permission.responseFailed"),
+  );
+
   return (
     <View style={permissionStyles.container}>
       <Text style={permissionStyles.title}>{title}</Text>
@@ -2102,6 +2160,12 @@ function PermissionRequestCard({
 
       {!isPlanRequest ? (
         <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
+      ) : null}
+
+      {failureText ? (
+        <Text testID="permission-request-error" style={permissionStyles.error}>
+          {failureText}
+        </Text>
       ) : null}
 
       {footer}
@@ -2208,6 +2272,11 @@ const permissionStyles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     lineHeight: 20,
     color: theme.colors.foregroundMuted,
+  },
+  error: {
+    fontSize: theme.fontSize.sm,
+    lineHeight: 18,
+    color: theme.colors.statusDanger,
   },
   section: {
     gap: theme.spacing[2],

@@ -449,6 +449,7 @@ export const zhCN: TranslationResources = {
       implement: "实施",
       question: "你想如何继续？",
       proposedPlan: "建议计划",
+      responseFailed: "未能发送这次批准，请重试。",
     },
   },
   agentPanel: {

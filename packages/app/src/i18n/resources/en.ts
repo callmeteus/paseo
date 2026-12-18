@@ -451,6 +451,7 @@ export const en = {
       implement: "Implement",
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
+      responseFailed: "Could not send this approval. Try again.",
     },
   },
   agentPanel: {

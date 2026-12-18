@@ -457,6 +457,7 @@ export const ja: TranslationResources = {
       implement: "実装",
       question: "どのように続けますか？",
       proposedPlan: "提案されたプラン",
+      responseFailed: "この承認を送信できませんでした。もう一度お試しください。",
     },
   },
   agentPanel: {

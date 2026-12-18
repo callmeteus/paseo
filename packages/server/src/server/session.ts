@@ -7153,19 +7153,33 @@ export class Session {
     }
   }
 
-  /** True when this socket belongs to a Hub execution client. */
+  /**
+   * True when this socket belongs to a Hub execution client.
+   *
+   * Local owner sessions also hold `hub.execute`, because owner authority is
+   * every daemon permission. Those sessions still have a person watching the
+   * chat, so they keep the question card. A Hub grant is `hub.execute` without
+   * `workspace.write`.
+   */
   private isHubExecutionSession(): boolean {
-    return this.authorization.allowsPermission("hub.execute");
+    return (
+      this.authorization.allowsPermission("hub.execute") &&
+      !this.authorization.allowsPermission("workspace.write")
+    );
   }
 
   /**
    * Sends this agent's MCP elicitations to the Hub that created it, instead of
-   * leaving a question card on a daemon nobody is watching.
+   * leaving a question card on a daemon nobody is watching. A local session
+   * takes the card back so a chat the person is watching can answer it.
    *
-   * @param agentId - Agent this Hub session created or resumed
+   * @param agentId - Agent this session created or resumed
    */
   private adoptHubElicitation(agentId: string): void {
-    if (!this.isHubExecutionSession()) return;
+    if (!this.isHubExecutionSession()) {
+      hubElicitationRouter.unregisterAgent(agentId);
+      return;
+    }
     hubElicitationRouter.register(agentId, this.sessionId, {
       ask: (prompt) => this.askHubElicitation(agentId, prompt),
       cancel: (reason) => this.declineHubElicitations(agentId, reason),

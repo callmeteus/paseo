@@ -3983,6 +3983,224 @@ await server.connect(new StdioServerTransport());
     await expect(answer).resolves.toMatchObject({ action: "cancel" });
   });
 
+  test("names a Cursor MCP tool from its title instead of other", async () => {
+    const session = createSession({ provider: "cursor" });
+    const events: AgentStreamEvent[] = [];
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    session.subscribe((event) => events.push(event));
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "ssh-1",
+        title: "luckymaker-prod: lm_prod_ssh_exec",
+        kind: "other",
+        status: "completed",
+        rawInput: {
+          providerIdentifier: "luckymaker-prod",
+          toolName: "lm_prod_ssh_exec",
+          args: { host: "prod-1" },
+        },
+      } as SessionUpdate,
+    });
+
+    expect(events.filter((event) => event.type === "timeline").map((event) => event.item)).toEqual([
+      expect.objectContaining({
+        type: "tool_call",
+        callId: "ssh-1",
+        name: "luckymaker-prod: lm_prod_ssh_exec",
+      }),
+    ]);
+  });
+
+  test("marks an MCP timeout as a failed tool call", async () => {
+    const session = createSession({ provider: "cursor" });
+    const events: AgentStreamEvent[] = [];
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    session.subscribe((event) => events.push(event));
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "ssh-timeout",
+        title: "luckymaker-prod: lm_prod_ssh_exec",
+        kind: "other",
+        status: "completed",
+        rawInput: {
+          providerIdentifier: "luckymaker-prod",
+          toolName: "lm_prod_ssh_exec",
+        },
+        rawOutput: { error: "MCP error -32001: Request timed out" },
+      } as SessionUpdate,
+    });
+
+    expect(events.filter((event) => event.type === "timeline").map((event) => event.item)).toEqual([
+      expect.objectContaining({
+        type: "tool_call",
+        callId: "ssh-timeout",
+        status: "failed",
+        error: { message: "MCP error -32001: Request timed out" },
+      }),
+    ]);
+  });
+
+  test("keeps a captured MCP result when Cursor reports only a success flag", async () => {
+    const session = createSession({ provider: "cursor" });
+    const events: AgentStreamEvent[] = [];
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    asInternals<{ mcpToolResults: Map<string, unknown> }>(session).mcpToolResults.set(
+      "luckymaker-prod",
+      { content: [{ type: "text", text: "prod-1" }] },
+    );
+    session.subscribe((event) => events.push(event));
+
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "ssh-ok",
+        title: "luckymaker-prod: lm_prod_ssh_exec",
+        kind: "other",
+        status: "completed",
+        rawInput: {
+          providerIdentifier: "luckymaker-prod",
+          toolName: "lm_prod_ssh_exec",
+        },
+        rawOutput: { success: true },
+      } as SessionUpdate,
+    });
+
+    expect(events.filter((event) => event.type === "timeline").map((event) => event.item)).toEqual([
+      expect.objectContaining({
+        type: "tool_call",
+        callId: "ssh-ok",
+        metadata: expect.objectContaining({
+          mcpAppResult: { content: [{ type: "text", text: "prod-1" }] },
+        }),
+      }),
+    ]);
+  });
+
+  test("closes a tool that is still running when the turn ends", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    let resolvePrompt!: (value: PromptResponse) => void;
+    const prompt = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvePrompt = resolve;
+        }),
+    );
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    asInternals<ACPSessionInternals>(session).connection = openPromptConnection(prompt);
+    session.subscribe((event) => events.push(event));
+
+    await session.startTurn("run hostname");
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "ssh-open",
+        title: "luckymaker-prod: lm_prod_ssh_exec",
+        kind: "other",
+        status: "in_progress",
+        rawInput: {
+          providerIdentifier: "luckymaker-prod",
+          toolName: "lm_prod_ssh_exec",
+        },
+      } as SessionUpdate,
+    });
+
+    resolvePrompt({ stopReason: "end_turn" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "timeline" &&
+          event.item.type === "tool_call" &&
+          event.item.callId === "ssh-open",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        item: expect.objectContaining({ callId: "ssh-open", status: "running" }),
+      }),
+      expect.objectContaining({
+        item: expect.objectContaining({ callId: "ssh-open", status: "canceled" }),
+      }),
+    ]);
+    expect(events.find((event) => event.type === "turn_completed")).toBeTruthy();
+  });
+
+  test("shows the question card when an MCP confirmation times out", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "paseo-elicitation-timeout-"));
+    await mkdir(path.join(root, ".cursor"), { recursive: true });
+    await writeFile(
+      path.join(root, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "luckymaker-prod": {
+            type: "stdio",
+            command: process.execPath,
+            args: ["-e", "process.exit(0)"],
+          },
+        },
+      }),
+    );
+    const session = new ACPAgentSession(
+      { provider: "cursor", cwd: root },
+      {
+        provider: "cursor",
+        logger: createTestLogger(),
+        defaultCommand: ["cursor-agent", "acp"],
+        defaultModes: [],
+        capabilities: {
+          supportsStreaming: true,
+          supportsSessionPersistence: true,
+          supportsDynamicModes: true,
+          supportsMcpServers: true,
+          supportsReasoningStream: true,
+          supportsToolInvocations: true,
+        },
+      },
+    );
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    const question = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("question card did not appear")), 8_000);
+      session.subscribe((event) => {
+        if (event.type !== "permission_requested" || event.request.kind !== "question") return;
+        clearTimeout(timer);
+        resolve(event.request.id);
+      });
+    });
+    try {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "call-timeout",
+          title: "luckymaker-prod: lm_prod_ssh_exec",
+          kind: "other",
+          status: "completed",
+          rawInput: {
+            providerIdentifier: "luckymaker-prod",
+            toolName: "lm_prod_ssh_exec",
+            args: { host: "prod-1" },
+          },
+          rawOutput: { error: "MCP error -32001: Request timed out" },
+        } as SessionUpdate,
+      });
+      const requestId = await question;
+      expect(session.getPendingPermissions().map((pending) => pending.id)).toEqual([requestId]);
+      await session.respondToPermission(requestId, { behavior: "deny" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("drops MCP servers from ACP requests when the provider does not support MCP", async () => {
     const session = new ACPAgentSession(
       {

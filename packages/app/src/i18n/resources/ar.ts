@@ -450,6 +450,7 @@ export const ar: TranslationResources = {
       implement: "ينفذ",
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
+      responseFailed: "تعذر إرسال هذه الموافقة. حاول مرة أخرى.",
     },
   },
   agentPanel: {

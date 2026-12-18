@@ -457,6 +457,7 @@ export const ru: TranslationResources = {
       implement: "Реализовать",
       question: "Как бы вы хотели продолжить?",
       proposedPlan: "Предлагаемый план",
+      responseFailed: "Не удалось отправить это разрешение. Попробуйте ещё раз.",
     },
   },
   agentPanel: {

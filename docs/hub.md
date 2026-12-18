@@ -55,6 +55,10 @@ browser control, and permission management still require their own permissions. 
 Creating an agent may create a directory workspace. The same `hub.execute` session can title that
 workspace through `workspace.title.set.request` without `workspace.manage`.
 
+MCP confirmations for a Hub-created agent travel to the Hub as `hub.mcp.elicitation.request`. A local
+owner session also holds `hub.execute`, and it keeps the question card in the chat. Only a session
+with `hub.execute` and without `workspace.write` forwards those confirmations.
+
 Clients using this contract check `server_info.features.hubAgentRpc` and
 `server_info.features.agentRequestReceipts` once. An older host must be upgraded; do not silently
 fall back to creating a fresh agent when continuation was requested.

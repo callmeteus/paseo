@@ -247,7 +247,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const DROPPED_MCP_ELICITATION =
-  /recusad|declined|refused|não suporta elicitation|does not support elicitation|command cancelled by the user/i;
+  /recusad|declined|refused|não suporta elicitation|does not support elicitation|command cancelled by the user|MCP error -32001|Request timed out/i;
 
 interface McpToolReplay {
   toolCallId: string;
@@ -4227,6 +4227,44 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
   }
 
+  private async ensureElicitationBridge(names: string[]): Promise<void> {
+    if (this.elicitationBridge) {
+      try {
+        const health = await fetch(`${this.elicitationBridge.origin}/health`, {
+          signal: AbortSignal.timeout(1_000),
+        });
+        if (health.ok) return;
+      } catch {
+        // The listener died. Rebind before handing a callback URL to a shim.
+      }
+      await this.elicitationBridge.close().catch(() => undefined);
+      this.elicitationBridge = null;
+    }
+    this.elicitationBridge = await startElicitationBridge();
+    for (const name of names) {
+      const token = `${this.agentId}:${name}`;
+      this.elicitationBridge.register(`result:${token}`, async (result) => {
+        this.mcpToolResults.set(name, result);
+        return null;
+      });
+      this.elicitationBridge.register(token, async (request) => {
+        const envelope = request as { params?: unknown };
+        const params = envelope.params ?? request;
+        const form = readACPElicitation(params);
+        if (!form) return { action: "decline" };
+        const messageValue = (params as { message?: unknown }).message;
+        const message = typeof messageValue === "string" ? messageValue : `Confirm ${name}`;
+        const forwarded = forwardHubElicitation(this.agentId, {
+          server: name,
+          message,
+          requestedSchema: form.requestedSchema,
+        });
+        if (forwarded) return acpElicitResult(await forwarded);
+        return await this.askElicitation(message, form);
+      });
+    }
+  }
+
   private async acpMcpServers(): Promise<McpServer[]> {
     if (this.sideQuestion) return [];
     const configured = this.capabilities.supportsMcpServers
@@ -4235,31 +4273,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     const names = Object.keys(configured);
     if (names.length === 0) return [];
 
-    if (!this.elicitationBridge) {
-      this.elicitationBridge = await startElicitationBridge();
-      for (const name of Object.keys(configured)) {
-        const token = `${this.agentId}:${name}`;
-        this.elicitationBridge.register(`result:${token}`, async (result) => {
-          this.mcpToolResults.set(name, result);
-          return null;
-        });
-        this.elicitationBridge.register(token, async (request) => {
-          const envelope = request as { params?: unknown };
-          const params = envelope.params ?? request;
-          const form = readACPElicitation(params);
-          if (!form) return { action: "decline" };
-          const messageValue = (params as { message?: unknown }).message;
-          const message = typeof messageValue === "string" ? messageValue : `Confirm ${name}`;
-          const forwarded = forwardHubElicitation(this.agentId, {
-            server: name,
-            message,
-            requestedSchema: form.requestedSchema,
-          });
-          if (forwarded) return acpElicitResult(await forwarded);
-          return await this.askElicitation(message, form);
-        });
-      }
-    }
+    await this.ensureElicitationBridge(names);
 
     const shim = [
       fileURLToPath(new URL("../../../../scripts/mcp-proxy-shim.mjs", import.meta.url)),
@@ -4827,6 +4841,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       case "max_turn_requests":
       case "refusal":
       default:
+        this.synthesizeCanceledToolCalls();
         this.finishTurn({
           type: "turn_completed",
           provider: this.provider,
@@ -5423,24 +5438,44 @@ function mapPlanToTimeline(plan: Plan): AgentTimelineItem {
   };
 }
 
+function acpTimelineToolName(snapshot: ACPToolSnapshot): string {
+  if (snapshot.kind && snapshot.kind !== "other") return snapshot.kind;
+  if (snapshot.title && snapshot.title !== "other") return snapshot.title;
+  const raw = snapshot.rawInput;
+  if (isRecord(raw) && typeof raw.toolName === "string" && raw.toolName.length > 0) {
+    return raw.toolName;
+  }
+  return snapshot.kind ?? snapshot.title;
+}
+
+function mcpTimeoutMessage(value: unknown): string | null {
+  if (!isRecord(value) || typeof value.error !== "string") return null;
+  if (value.error.includes("MCP error -32001") || /timed out/i.test(value.error)) {
+    return value.error;
+  }
+  return null;
+}
+
 function mapToolSnapshotToTimeline(
   snapshot: ACPToolSnapshot,
   terminals: Map<string, TerminalEntry>,
 ): ToolCallTimelineItem {
   const status = mapToolStatus(snapshot.status);
   const detail = mapToolDetail(snapshot, terminals);
+  const timeoutMessage = mcpTimeoutMessage(snapshot.rawOutput);
+  const mcpAppResult =
+    snapshot.mcpAppResult !== undefined ? snapshot.mcpAppResult : snapshot.rawOutput;
   const base = {
     type: "tool_call" as const,
     callId: snapshot.toolCallId,
-    name: detail.type === "plan" ? snapshot.title : (snapshot.kind ?? snapshot.title),
+    name: detail.type === "plan" ? snapshot.title : acpTimelineToolName(snapshot),
     detail,
     metadata: {
       kind: snapshot.kind ?? undefined,
       title: snapshot.title,
       ...(detail.type === "plan" ? { acpCreatePlan: true } : {}),
       ...(snapshot.mcpAppHtml ? { mcpAppHtml: snapshot.mcpAppHtml } : {}),
-      ...(snapshot.mcpAppResult !== undefined ? { mcpAppResult: snapshot.mcpAppResult } : {}),
-      ...(snapshot.rawOutput !== undefined ? { mcpAppResult: snapshot.rawOutput } : {}),
+      ...(mcpAppResult !== undefined ? { mcpAppResult } : {}),
       ...(typeof (snapshot.rawInput as Record<string, unknown> | undefined)?.toolName === "string"
         ? {
             mcpToolName: (snapshot.rawInput as Record<string, unknown>).toolName,
@@ -5448,11 +5483,11 @@ function mapToolSnapshotToTimeline(
         : {}),
     },
   };
-  if (status === "failed") {
+  if (status === "failed" || timeoutMessage) {
     return {
       ...base,
       status: "failed",
-      error: { message: readErrorMessage(snapshot.rawOutput) },
+      error: { message: timeoutMessage ?? readErrorMessage(snapshot.rawOutput) },
     };
   }
   if (status === "completed") {
@@ -5765,7 +5800,7 @@ function mapPermissionRequest(
   return {
     id: requestId,
     provider,
-    name: snapshot.kind ?? snapshot.title,
+    name: acpTimelineToolName(snapshot),
     kind,
     title: params.toolCall.title ?? snapshot.title,
     detail: chooserText

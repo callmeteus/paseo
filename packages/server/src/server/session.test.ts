@@ -45,6 +45,7 @@ import {
   writeTerminalCleanupRecord,
 } from "../terminal/terminal-worker-record.js";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.js";
+import { hubElicitationRouter } from "./mcp/hub-elicitation.js";
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import { StructuredAgentFallbackError } from "./agent/agent-response-loop.js";
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
@@ -7185,4 +7186,88 @@ describe("sidebar.layout", () => {
     });
     rmSync(home, { recursive: true, force: true });
   });
+});
+
+test("keeps MCP confirmations on a local owner chat instead of sending them to the Hub", async () => {
+  hubElicitationRouter.reset();
+  const agentId = "a8123daf-d9d4-4c00-9516-5da10a9d5758";
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    permissions: OWNER_PERMISSIONS,
+    agentManager: {
+      getAgent: () => ({ id: agentId, provider: "cursor" }),
+      waitForAgentClose: async () => {},
+      hasInFlightRun: () => false,
+      applyPendingChatMode: async () => {},
+      planGoalTurn: async () => null,
+      planSkillTurn: async () => null,
+      planMaestroTurn: async () => null,
+      planWorkflowTurn: () => null,
+      planCursorRulesTurn: () => null,
+      tryRunOutOfBand: async () => false,
+      reloadStalePluginSession: async () => {},
+      streamAgent: async function* () {},
+      replaceAgentRun: async function* () {},
+    },
+  });
+
+  await session.handleMessage({
+    type: "send_agent_message_request",
+    requestId: "owner-send",
+    agentId,
+    text: "continue",
+  });
+
+  expect(messages).toContainEqual(
+    expect.objectContaining({
+      type: "send_agent_message_response",
+      payload: expect.objectContaining({ requestId: "owner-send", agentId }),
+    }),
+  );
+  expect(hubElicitationRouter.has(agentId)).toBe(false);
+  await session.cleanup();
+  hubElicitationRouter.reset();
+});
+
+test("sends MCP confirmations to the Hub for a hub.execute session", async () => {
+  hubElicitationRouter.reset();
+  const agentId = "hub-agent-1";
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    permissions: ["hub.execute"],
+    agentManager: {
+      getAgent: () => ({ id: agentId, provider: "cursor" }),
+      waitForAgentClose: async () => {},
+      hasInFlightRun: () => false,
+      applyPendingChatMode: async () => {},
+      planGoalTurn: async () => null,
+      planSkillTurn: async () => null,
+      planMaestroTurn: async () => null,
+      planWorkflowTurn: () => null,
+      planCursorRulesTurn: () => null,
+      tryRunOutOfBand: async () => false,
+      reloadStalePluginSession: async () => {},
+      streamAgent: async function* () {},
+      replaceAgentRun: async function* () {},
+    },
+  });
+
+  await session.handleMessage({
+    type: "send_agent_message_request",
+    requestId: "hub-send",
+    agentId,
+    text: "continue",
+  });
+
+  expect(messages).toContainEqual(
+    expect.objectContaining({
+      type: "send_agent_message_response",
+      payload: expect.objectContaining({ requestId: "hub-send", agentId }),
+    }),
+  );
+  expect(hubElicitationRouter.has(agentId)).toBe(true);
+  await session.cleanup();
+  hubElicitationRouter.reset();
 });

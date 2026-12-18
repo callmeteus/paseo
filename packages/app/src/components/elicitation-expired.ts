@@ -8,6 +8,15 @@ export function isElicitationExpiredMessage(message: string | null | undefined):
   );
 }
 
+/** True when the daemon no longer has this ordinary permission request. */
+export function isMissingPermissionMessage(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    message.includes("No pending permission request with id '") &&
+    !message.includes("No pending permission request with id 'elicit-")
+  );
+}
+
 /** The daemon's own error text, without the transport wrapper when one is present. */
 export function permissionErrorText(error: unknown): string {
   if (error && typeof error === "object" && "userMessage" in error) {

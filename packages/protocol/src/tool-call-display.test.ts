@@ -21,6 +21,26 @@ describe("shared tool-call display mapping", () => {
     });
   });
 
+  it("titles an Other MCP tool from its metadata title", () => {
+    const display = buildToolCallDisplayModel({
+      name: "other",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { host: "prod-1" },
+        output: { error: "MCP error -32001: Request timed out" },
+      },
+      metadata: {
+        kind: "other",
+        title: "luckymaker-prod: lm_prod_ssh_exec",
+        mcpToolName: "lm_prod_ssh_exec",
+      },
+    });
+
+    expect(display.displayName).toBe("luckymaker-prod: lm_prod_ssh_exec");
+  });
+
   it("does not infer summaries from unknown raw detail", () => {
     const display = buildToolCallDisplayModel({
       name: "exec_command",

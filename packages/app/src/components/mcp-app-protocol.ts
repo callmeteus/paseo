@@ -38,3 +38,18 @@ export function mcpAppHostMessages(
     },
   ];
 }
+
+/**
+ * True when an MCP app can draw the tool result. Cursor often stores only
+ * `{ success: true }` or a timeout error, and the HTML then shows an empty body.
+ */
+export function mcpAppHasRenderableResult(result: unknown): boolean {
+  if (result == null) return false;
+  if (typeof result === "string") return result.trim().length > 0;
+  if (typeof result !== "object" || Array.isArray(result)) return true;
+  const record = result as Record<string, unknown>;
+  if (Array.isArray(record.content) && record.content.length > 0) return true;
+  const keys = Object.keys(record);
+  if (keys.length === 1 && (keys[0] === "success" || keys[0] === "error")) return false;
+  return keys.length > 0;
+}

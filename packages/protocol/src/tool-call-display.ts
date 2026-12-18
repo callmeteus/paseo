@@ -34,6 +34,14 @@ function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+function genericAcpTitle(input: ToolCallDisplayInput): string | undefined {
+  if (input.name.trim().toLowerCase() !== "other") return undefined;
+  if (!isRecord(input.metadata)) return undefined;
+  const title = readString(input.metadata.title);
+  if (title && title.trim().toLowerCase() !== "other") return title;
+  return readString(input.metadata.mcpToolName);
+}
+
 function humanizeToolName(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) {
@@ -184,6 +192,7 @@ export function buildToolCallDisplayModel(input: ToolCallDisplayInput): ToolCall
   const displayName =
     unknownDetailOverride.displayName ??
     canonicalDisplay.displayName ??
+    genericAcpTitle(input) ??
     humanizeToolName(input.name);
   const summary = unknownDetailOverride.summary ?? canonicalDisplay.summary;
 

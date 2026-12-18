@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mcpAppHostMessages } from "./mcp-app-protocol";
+import { mcpAppHasRenderableResult, mcpAppHostMessages } from "./mcp-app-protocol";
 
 describe("mcpAppHostMessages", () => {
   it("answers ui/initialize with the tool call the host already has", () => {
@@ -38,5 +38,13 @@ describe("mcpAppHostMessages", () => {
     expect(
       mcpAppHostMessages({ hello: true }, { name: "x", input: null, result: null }),
     ).toBeNull();
+  });
+});
+
+describe("mcpAppHasRenderableResult", () => {
+  it("rejects a thin success flag and a timeout error object", () => {
+    expect(mcpAppHasRenderableResult({ success: true })).toBe(false);
+    expect(mcpAppHasRenderableResult({ error: "MCP error -32001: Request timed out" })).toBe(false);
+    expect(mcpAppHasRenderableResult({ content: [{ type: "text", text: "prod-1" }] })).toBe(true);
   });
 });

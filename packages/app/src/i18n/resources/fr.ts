@@ -462,6 +462,7 @@ export const fr: TranslationResources = {
       implement: "Implémenter",
       question: "Comment souhaitez-vous procéder ?",
       proposedPlan: "Plan proposé",
+      responseFailed: "Impossible d’envoyer cette approbation. Réessayez.",
     },
   },
   agentPanel: {
