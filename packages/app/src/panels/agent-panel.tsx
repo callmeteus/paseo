@@ -23,7 +23,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { useAddSelectionToSideChat } from "@/side-chat/use-add-selection";
-import { openSideChat } from "@/side-chat/open";
+import { openSideChatFromAgent } from "@/side-chat/open";
 import { runPaseoUpdate } from "@/paseo-update/run";
 import { usePortingActivity } from "@/composer/agent-controls/porting-activity";
 import { CHAT_COLUMN_RAIL_DATASET, ChatColumnRailSurface } from "@/chat-rail";
@@ -1228,6 +1228,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const { addSelection: handleAddSelectionToSideChat } = useAddSelectionToSideChat({
     serverId,
     workspaceId,
+    sourceAgentId: agentId,
   });
   const parentCallout = parentAgentId ? (
     <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
@@ -1814,11 +1815,14 @@ function ActiveAgentComposer({
       }
 
       if (command.kind === "open-side-chat") {
-        openSideChat({
+        await openSideChatFromAgent({
+          client: runtimeClient,
           serverId,
           workspaceId,
+          sourceAgentId: agentId,
           isCompact: isCompactFormFactor,
           draftText: command.argument?.trim(),
+          missingAttachmentMessage: t("message.actions.forkFailed"),
         });
         return;
       }
@@ -1871,7 +1875,9 @@ function ActiveAgentComposer({
       hideWorkspaceAgent,
       isCompactFormFactor,
       retargetCurrentTab,
+      runtimeClient,
       serverId,
+      t,
       tabId,
       unpinWorkspaceAgent,
       workspaceId,
