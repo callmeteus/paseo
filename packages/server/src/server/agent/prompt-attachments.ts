@@ -243,3 +243,24 @@ export function buildAgentBranchNameSeed(
   }
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
+
+/** Untagged prompt and attachment text a generated chat title must still name. */
+export function buildAgentNamingSource(
+  firstAgentContext: { prompt?: string; attachments?: readonly AgentAttachment[] } | undefined,
+): string | undefined {
+  if (!firstAgentContext) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  const prompt = promptTextForTitle(firstAgentContext.prompt ?? "").trim();
+  if (prompt) {
+    parts.push(prompt);
+  }
+  for (const attachment of firstAgentContext.attachments ?? []) {
+    const rendered = renderPromptAttachmentAsText(attachment).trim();
+    if (rendered) {
+      parts.push(rendered);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
+}

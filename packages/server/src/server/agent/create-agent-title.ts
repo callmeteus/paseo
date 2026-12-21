@@ -7,6 +7,27 @@ import { workflowInstructionCorpus } from "./workflow-modes.js";
 const MAX_INITIAL_AGENT_TITLE_CHARS = Math.min(60, MAX_EXPLICIT_AGENT_TITLE_CHARS);
 const WORKFLOW_BLOCK = /<paseo-workflow>\n[\s\S]*?\n<\/paseo-workflow>\s*/g;
 const GOAL_BLOCK = /<paseo-goal>\n([\s\S]*?)\n<\/paseo-goal>\s*/g;
+const CURSOR_RULES_BLOCK = /<cursor-rules>[\s\S]*?<\/cursor-rules>\s*/g;
+const TITLE_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "that",
+  "this",
+  "uma",
+  "para",
+  "com",
+  "que",
+  "por",
+  "dos",
+  "das",
+  "nos",
+  "nas",
+  "pelo",
+  "pela",
+]);
 
 let instructionCorpus: string | null = null;
 
@@ -29,6 +50,45 @@ export function isInstructionDerivedTitle(title: string): boolean {
   return instructionText().includes(normalized);
 }
 
+function foldTitleText(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function significantTitleTokens(value: string): Set<string> {
+  const tokens = foldTitleText(value)
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 0);
+  return new Set(
+    tokens.filter(
+      (token) => (token.length >= 3 || /\d/.test(token)) && !TITLE_STOPWORDS.has(token),
+    ),
+  );
+}
+
+/**
+ * True when a generated or provider title still names the user's task.
+ * Project rules and workspace files can leak into a naming model; a title
+ * that shares no content word with the prompt is that leak, not the chat.
+ */
+export function isGroundedChatTitle(title: string, source: string): boolean {
+  const sourceTokens = significantTitleTokens(source);
+  const foldedTitle = foldTitleText(title);
+  const foldedSource = foldTitleText(source).trim();
+  if (sourceTokens.size === 0) {
+    return (
+      foldedSource.length > 0 &&
+      (foldedTitle.includes(foldedSource) || foldedSource.includes(foldedTitle.trim()))
+    );
+  }
+  const titleTokens = significantTitleTokens(title);
+  for (const token of sourceTokens) {
+    if (titleTokens.has(token) || foldedTitle.includes(token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function goalObjective(body: string): string | null {
   const line = body
     .split(/\r?\n/)
@@ -47,7 +107,8 @@ export function promptTextForTitle(prompt: string): string {
   // Chips are stored as serialized atoms in the submitted text. Decode them so
   // a leading paste chip names the chat from its body instead of its JSON.
   const decoded = expandInlineChips(prompt, "prompt");
-  const withoutWorkflow = decoded.replace(WORKFLOW_BLOCK, "");
+  const withoutCursorRules = decoded.replace(CURSOR_RULES_BLOCK, "");
+  const withoutWorkflow = withoutCursorRules.replace(WORKFLOW_BLOCK, "");
   const withoutGoal = withoutWorkflow.replace(GOAL_BLOCK, (_match, body: string) => {
     const objective = goalObjective(body);
     if (objective) objectives.push(objective);

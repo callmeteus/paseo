@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 
+import { formatPasteChipLabel, serializeInlineChip } from "@getpaseo/protocol/inline-chip";
+
 import {
   buildAgentBranchNameSeed,
   buildAgentPrompt,
   renderPromptAttachmentAsText,
   submittedPromptMedia,
 } from "./prompt-attachments.js";
+
+const GITOPS_PASTE = [
+  "Módulo",
+  "GitOps de tenants:x: Sync Git de tenants falhou em luckymaker-tenants@master",
+  "Failed to connect to github.com:443 after 19 ms: Could not connect to server",
+].join("\n");
 
 describe("prompt attachments", () => {
   it("places fork history before the new user prompt", () => {
@@ -169,6 +177,36 @@ describe("prompt attachments", () => {
         "MIME: text/plain",
         "Size: 11 bytes",
       ].join("\n"),
+    );
+  });
+
+  it("drops Cursor project rules from the naming seed and keeps the task", () => {
+    expect(
+      buildAgentBranchNameSeed({
+        prompt: [
+          "<cursor-rules>",
+          "Follow these Cursor project rules.",
+          "",
+          "Rule file: /repo/.cursor/rules/cve-report.mdc",
+          "# CVE report",
+          "</cursor-rules>",
+          "",
+          GITOPS_PASTE,
+        ].join("\n"),
+      }),
+    ).toBe(`<user-prompt>\n${GITOPS_PASTE}\n</user-prompt>`);
+  });
+
+  it("puts the paste chip body in the naming seed, not the chip label", () => {
+    const chip = serializeInlineChip({
+      id: "paste:a9bf5da2-6707-42eb-aff7-05c8e3545655",
+      kind: "paste",
+      label: formatPasteChipLabel({ body: GITOPS_PASTE }),
+      body: GITOPS_PASTE,
+    });
+
+    expect(buildAgentBranchNameSeed({ prompt: chip })).toBe(
+      `<user-prompt>\n${GITOPS_PASTE}\n</user-prompt>`,
     );
   });
 

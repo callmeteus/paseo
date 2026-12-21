@@ -4,10 +4,18 @@ import { formatPasteChipLabel, serializeInlineChip } from "@getpaseo/protocol/in
 import {
   applyGeneratedChatTitle,
   deriveInitialAgentTitle,
+  isGroundedChatTitle,
   isInstructionDerivedTitle,
+  promptTextForTitle,
   resolveCreateAgentTitles,
   selectWorkspaceSessionTitle,
 } from "./agent/create-agent-title.js";
+
+const GITOPS_PASTE = [
+  "Módulo",
+  "GitOps de tenants:x: Sync Git de tenants falhou em luckymaker-tenants@master",
+  "Failed to connect to github.com:443 after 19 ms: Could not connect to server",
+].join("\n");
 
 describe("resolveCreateAgentTitles", () => {
   test("derives a provisional title from prompt when explicit title is absent", () => {
@@ -70,6 +78,35 @@ describe("resolveCreateAgentTitles", () => {
     expect(isInstructionDerivedTitle("You are in Paseo Plan mode.")).toBe(true);
     expect(isInstructionDerivedTitle("Start working toward this goal now.")).toBe(true);
     expect(isInstructionDerivedTitle("Fix the login redirect")).toBe(false);
+  });
+
+  test("names the user's task, not a Cursor project rule wrapped around it", () => {
+    const wrapped = [
+      "<cursor-rules>",
+      "Follow these Cursor project rules.",
+      "",
+      "Rule file: /repo/.cursor/rules/cve-report.mdc",
+      "# CVE report",
+      "When the user sends a CVE, write the assessment.",
+      "</cursor-rules>",
+      "",
+      GITOPS_PASTE,
+    ].join("\n");
+
+    expect(promptTextForTitle(wrapped)).toBe(GITOPS_PASTE);
+    expect(deriveInitialAgentTitle(wrapped)).toBe("Módulo");
+  });
+
+  test("reads a paste chip body, including a Slack alert whose first line is Módulo", () => {
+    const chip = serializeInlineChip({
+      id: "paste:a9bf5da2-6707-42eb-aff7-05c8e3545655",
+      kind: "paste",
+      label: formatPasteChipLabel({ body: GITOPS_PASTE }),
+      body: GITOPS_PASTE,
+    });
+
+    expect(promptTextForTitle(chip)).toBe(GITOPS_PASTE);
+    expect(deriveInitialAgentTitle(chip)).toBe("Módulo");
   });
 
   test("returns null values when prompt and title are empty", () => {
@@ -202,6 +239,20 @@ describe("applyGeneratedChatTitle", () => {
       { id: "reporter", title: "Dados da viagem para a Feira" },
       { id: "other", title: "Pesquisas Diárias" },
     ]);
+  });
+});
+
+describe("isGroundedChatTitle", () => {
+  test("keeps a title that names the same task as the prompt", () => {
+    expect(isGroundedChatTitle("Fix login flow", "Fix the login flow")).toBe(true);
+    expect(isGroundedChatTitle("Módulo", "Módulo")).toBe(true);
+    expect(isGroundedChatTitle("Corrige o login", "Fix the login redirect")).toBe(true);
+  });
+
+  test("rejects a title taken from a project rule the prompt never mentioned", () => {
+    expect(isGroundedChatTitle("CVE Vulnerability Assessor", GITOPS_PASTE)).toBe(false);
+    expect(isGroundedChatTitle("Sync Git de tenants falhou", GITOPS_PASTE)).toBe(true);
+    expect(isGroundedChatTitle("CVE Report Agent", "Reinicia o Otel somente")).toBe(false);
   });
 });
 
