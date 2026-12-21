@@ -3,10 +3,12 @@ import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 
 import {
   applyGeneratedChatTitle,
+  isGroundedChatTitle,
   isInstructionDerivedTitle,
   resolveFirstAgentPromptTitle,
   type ChatTitleTarget,
 } from "./agent/create-agent-title.js";
+import { buildAgentNamingSource } from "./agent/prompt-attachments.js";
 import type { AgentManager } from "./agent/agent-manager.js";
 import type { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
@@ -63,6 +65,8 @@ export class WorkspaceAutoName {
   private readonly readWorkspace: WorkspaceAutoNameOptions["readWorkspace"];
   /** Prompt prefix captured when the workspace was scheduled, so a later provider title can replace it. */
   private readonly promptTitles = new Map<string, string>();
+  /** Opening prompt and attachments a later provider title still has to name. */
+  private readonly namingSources = new Map<string, string>();
   /** Last title this flow wrote. A side still showing it follows the next title. */
   private readonly previousTitles = new Map<string, string>();
 
@@ -240,6 +244,9 @@ export class WorkspaceAutoName {
     if (!observed || isInstructionDerivedTitle(observed)) {
       return;
     }
+    if (!this.isObservedTitleGrounded(input.workspaceId, input.agentTitle, observed)) {
+      return;
+    }
     if (!input.workspaceId) {
       await this.writeAgentTitles(
         [{ id: input.agentId, title: input.agentTitle }],
@@ -342,6 +349,25 @@ export class WorkspaceAutoName {
     if (promptTitle) {
       this.promptTitles.set(workspaceId, promptTitle);
     }
+    const namingSource = buildAgentNamingSource(firstAgentContext);
+    if (namingSource) {
+      this.namingSources.set(workspaceId, namingSource);
+    }
+  }
+
+  private isObservedTitleGrounded(
+    workspaceId: string | null,
+    agentTitle: string | null,
+    observedTitle: string,
+  ): boolean {
+    const source =
+      (workspaceId ? this.namingSources.get(workspaceId) : undefined) ??
+      (workspaceId ? this.promptTitles.get(workspaceId) : undefined) ??
+      agentTitle;
+    if (!source) {
+      return true;
+    }
+    return isGroundedChatTitle(observedTitle, source);
   }
 
   private rememberWrittenTitle(

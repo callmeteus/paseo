@@ -139,6 +139,69 @@ test("auto-name gives the workspace and the OpenCode agent the same title", asyn
     "Shorter login fix",
     "Shorter login fix",
   ]);
+
+  await autoName.applyObservedSessionTitle({
+    workspaceId: workspace.workspaceId,
+    agentId: "opencode",
+    agentTitle: "Shorter login fix",
+    observedTitle: "CVE Vulnerability Assessor",
+  });
+
+  expect(workspace.title).toBe("Shorter login fix");
+});
+
+test("a provider title that ignores the opening prompt does not rename the chat", async () => {
+  const prompt = [
+    "Módulo",
+    "GitOps de tenants:x: Sync Git de tenants falhou em luckymaker-tenants@master",
+    "Failed to connect to github.com:443 after 19 ms: Could not connect to server",
+  ].join("\n");
+  let workspace = createPersistedWorkspaceRecord({
+    workspaceId: "workspace-prompt-title",
+    projectId: "project-prompt-title",
+    cwd: "/workspace",
+    kind: "directory",
+    displayName: "workspace",
+    title: "Módulo",
+    createdAt: "2026-08-08T00:00:00.000Z",
+    updatedAt: "2026-08-08T00:00:00.000Z",
+  });
+  const autoName = new WorkspaceAutoName({
+    agentManager: {
+      setTitle: async () => {},
+    } as AgentManager,
+    workspaceRegistry: {
+      update: async (_workspaceId, updater) => {
+        workspace = updater(workspace);
+        return workspace;
+      },
+    },
+    workspaceGitService: {} as WorkspaceGitService,
+    providerSnapshotManager: {} as ProviderSnapshotManager,
+    readDaemonConfig: () => ({}),
+    gitMutation: { notifyGitMutation: async () => {} },
+    emitWorkspaceUpdateForCwd: async () => {},
+    emitWorkspaceUpdateForWorkspaceId: async () => {},
+    logger: pino({ level: "silent" }),
+    generateWorkspaceName: async () => null,
+    listWorkspaceAgentTitles: async () => [{ id: "cursor", title: "Módulo" }],
+    readWorkspace: async () => workspace,
+  });
+
+  autoName.scheduleForDirectory({
+    workspaceId: workspace.workspaceId,
+    cwd: workspace.cwd,
+    firstAgentContext: { prompt },
+  });
+
+  await autoName.applyObservedSessionTitle({
+    workspaceId: workspace.workspaceId,
+    agentId: "cursor",
+    agentTitle: "Módulo",
+    observedTitle: "CVE Vulnerability Assessor",
+  });
+
+  expect(workspace.title).toBe("Módulo");
 });
 
 test("a provider title names a workspace that is still the git branch", async () => {
