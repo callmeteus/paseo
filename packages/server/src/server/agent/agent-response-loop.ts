@@ -74,6 +74,8 @@ export interface StructuredAgentGenerationOptions<T> {
   agentConfig: AgentSessionConfig;
   agentId?: string;
   persistSession?: boolean;
+  /** Skip the Paseo tool catalog, project instructions, and workflow prompt. */
+  paseoTools?: "none";
   prompt: string;
   schema: z.ZodType<T> | JsonSchema;
   maxRetries?: number;
@@ -92,6 +94,8 @@ export interface StructuredAgentGenerationWithFallbackOptions<T> {
     "provider" | "cwd" | "model" | "thinkingOptionId"
   >;
   persistSession?: boolean;
+  /** Skip the Paseo tool catalog, project instructions, and workflow prompt. */
+  paseoTools?: "none";
   maxRetries?: number;
   schemaName?: string;
   logger?: StructuredGenerationLogger;
@@ -361,6 +365,7 @@ export async function generateStructuredAgentResponse<T>(
     agentConfig,
     agentId,
     persistSession,
+    paseoTools,
     prompt,
     schema,
     maxRetries,
@@ -373,6 +378,7 @@ export async function generateStructuredAgentResponse<T>(
   const agent = await manager.createAgent(agentConfig, agentId, {
     persistSession,
     workspaceId: undefined,
+    ...(paseoTools ? { paseoTools } : {}),
   });
   const abortRun = () => {
     void manager.cancelAgentRun(agent.id).catch(() => undefined);
@@ -435,6 +441,7 @@ export async function generateStructuredAgentResponseWithFallback<T>(
     providers,
     agentConfigOverrides,
     persistSession,
+    paseoTools,
     maxRetries,
     schemaName,
     logger,
@@ -479,6 +486,7 @@ export async function generateStructuredAgentResponseWithFallback<T>(
         maxRetries,
         schemaName,
         persistSession,
+        ...(paseoTools ? { paseoTools } : {}),
         agentConfig: {
           ...agentConfigOverrides,
           provider: candidate.provider,
