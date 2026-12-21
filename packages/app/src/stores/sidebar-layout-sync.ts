@@ -6,6 +6,7 @@ import {
   isNewerSidebarLayout,
   sidebarLayoutContentEqual,
   sidebarLayoutHasContent,
+  sidebarLayoutUpdatedAtMs,
 } from "./sidebar-layout";
 import { useHostTabOrderStore } from "./host-tab-order-store";
 import { useSidebarOrderStore } from "./sidebar-order-store";
@@ -29,9 +30,18 @@ export function startSidebarLayoutSync(listClients: CapableClients): void {
   listCapableClients = listClients;
   if (started) return;
   started = true;
-  lastPushed = captureSidebarLayout();
-  useSidebarOrderStore.subscribe(onLocalLayoutChange);
-  useHostTabOrderStore.subscribe(onLocalLayoutChange);
+  // Persist hydration rewrites the order stores with the saved layout. Subscribing
+  // before it fires the listener for that rewrite, which stamps `layoutUpdatedAt`
+  // with now and pushes a possibly stale local layout over a newer shared one —
+  // the reason every session entry could reorder the sidebar. Capture the baseline
+  // and subscribe only after both persisted stores have hydrated, so a real user
+  // edit is the only thing that can stamp and push.
+  void waitForLocalPersist().then(() => {
+    lastPushed = captureSidebarLayout();
+    useSidebarOrderStore.subscribe(onLocalLayoutChange);
+    useHostTabOrderStore.subscribe(onLocalLayoutChange);
+    return undefined;
+  });
 }
 
 export async function hydrateSidebarLayoutFromHost(client: DaemonClient): Promise<void> {
@@ -49,12 +59,24 @@ export async function hydrateSidebarLayoutFromHost(client: DaemonClient): Promis
     await pushLayoutToHosts(remote);
     return;
   }
-  if (sidebarLayoutHasContent(local) || local.updatedAt) {
+  if (
+    (sidebarLayoutHasContent(local) || local.updatedAt) &&
+    !sidebarLayoutContentEqual(local, remote)
+  ) {
     await pushLayoutToHosts(stampLocalLayout(local));
   }
 }
 
 export function applyRemoteSidebarLayout(layout: SidebarLayout): void {
+  // A change event can carry a layout older than an edit this client has not pushed
+  // yet. Applying it would wipe that edit; keep ours and let the pending push win.
+  const pending = pushTimer ? lastPushed : null;
+  if (
+    pending &&
+    sidebarLayoutUpdatedAtMs(pending.updatedAt) > sidebarLayoutUpdatedAtMs(layout.updatedAt)
+  ) {
+    return;
+  }
   if (pushTimer) {
     clearTimeout(pushTimer);
     pushTimer = null;

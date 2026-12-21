@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { SidebarLayout } from "@getpaseo/protocol/messages";
 import { applySidebarLayout } from "./sidebar-layout";
-import { hydrateSidebarLayoutFromHost, startSidebarLayoutSync } from "./sidebar-layout-sync";
+import {
+  applyRemoteSidebarLayout,
+  hydrateSidebarLayoutFromHost,
+  startSidebarLayoutSync,
+} from "./sidebar-layout-sync";
 import { useHostTabOrderStore } from "./host-tab-order-store";
 import { useSidebarOrderStore } from "./sidebar-order-store";
 
@@ -71,5 +75,53 @@ describe("sidebar layout sync", () => {
     expect(useSidebarOrderStore.getState().projectOrder).toEqual(["remote-project"]);
     expect(useHostTabOrderStore.getState().order).toEqual(["srv_remote"]);
     expect(sets[0]).toEqual(REMOTE);
+  });
+});
+
+describe("sidebar layout sync guards", () => {
+  beforeEach(async () => {
+    await useSidebarOrderStore.persist.rehydrate();
+    await useHostTabOrderStore.persist.rehydrate();
+    useSidebarOrderStore.setState({
+      projectOrder: [],
+      pinnedWorkspaceOrder: [],
+      workspaceOrderByProject: {},
+      layoutUpdatedAt: null,
+    });
+    useHostTabOrderStore.setState({ order: [] });
+  });
+
+  it("keeps a pending newer local edit when an older remote change event arrives", async () => {
+    const sets: SidebarLayout[] = [];
+    const client = fakeClient({ remote: null, sets });
+    startSidebarLayoutSync(() => [{ serverId: "srv", client }]);
+    // The subscription attaches after persist hydration; settle it before editing.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    applySidebarLayout(LOCAL);
+    expect(useSidebarOrderStore.getState().projectOrder).toEqual(["local-project"]);
+
+    // An older layout arriving from another client must not wipe the unpushed edit.
+    applyRemoteSidebarLayout({ ...REMOTE, updatedAt: "2020-01-01T00:00:00.000Z" });
+    expect(useSidebarOrderStore.getState().projectOrder).toEqual(["local-project"]);
+    expect(useHostTabOrderStore.getState().order).toEqual(["srv_local"]);
+
+    // A genuinely newer layout still applies.
+    applyRemoteSidebarLayout(REMOTE);
+    expect(useSidebarOrderStore.getState().projectOrder).toEqual(["remote-project"]);
+  });
+
+  it("does not restamp and push when local content already matches the remote", async () => {
+    const sets: SidebarLayout[] = [];
+    // Same content as local, but the remote stamp is older, so the remote is not
+    // "newer" and the hydrate falls to the push-local branch.
+    const client = fakeClient({
+      remote: { ...LOCAL, updatedAt: "2026-11-01T00:00:00.000Z" },
+      sets,
+    });
+
+    await hydrateSidebarLayoutFromHost(client);
+
+    expect(sets).toHaveLength(0);
   });
 });
