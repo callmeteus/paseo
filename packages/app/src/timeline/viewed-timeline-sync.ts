@@ -369,6 +369,16 @@ function applyAuthoritativeTimelineResponse(input: {
  */
 export const FRESHNESS_CHECK_QUIET_MS = 500;
 
+/**
+ * A reconnect freshness check with no answer for this long re-asks the daemon: the
+ * subscription was likely lost over a half-open socket and only a new `observe` can fix it.
+ * Without this, one hung subscription holds the chat on "Reconectando" forever.
+ */
+export const FRESHNESS_CHECK_STALE_MS = 10_000;
+
+/** After this many unanswered re-asks, the chat reports a sync error with a retry button. */
+export const FRESHNESS_CHECK_STALE_ATTEMPTS = 2;
+
 export type TimelineFreshness = "current" | "behind";
 
 /** The empty after page the daemon would have returned for a cursor already at the head. */
@@ -654,8 +664,11 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       reason: FreshnessCheckReason;
       quiet: boolean;
       timer: ReturnType<typeof setTimeout> | null;
+      staleTimer: ReturnType<typeof setTimeout> | null;
     }
   >();
+  // Consecutive unanswered checks per chat. A settled answer resets it.
+  const freshnessCheckStaleAttempts = new Map<string, number>();
   const listeners = new Set<() => void>();
   let active = true;
   let connected = false;
@@ -724,9 +737,37 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     ports.onCatchUpOwed(agentId);
   };
 
+  // Only reachable from a stale timer, so the forward reference to reconcileMembership is
+  // safe: the const is assigned before any timer can fire.
+  const handleFreshnessCheckTimeout = (agentId: string) => {
+    if (!freshnessChecks.delete(agentId)) return;
+    const attempts = (freshnessCheckStaleAttempts.get(agentId) ?? 0) + 1;
+    freshnessCheckStaleAttempts.set(agentId, attempts);
+    if (attempts < FRESHNESS_CHECK_STALE_ATTEMPTS && connected && isDesired(agentId)) {
+      // One immediate re-ask over a fresh subscription. `membershipNeedsRetry` is what makes
+      // reconcileMembership re-observe instead of returning early on a settled membership.
+      membershipNeedsRetry = true;
+      membershipGeneration += 1;
+      void reconcileMembership();
+      notifyListeners();
+      return;
+    }
+    setVisibilityCatchUpError([agentId], new Error("Timeline freshness check timed out"));
+  };
+
   const startFreshnessCheck = (agentId: string, reason: FreshnessCheckReason = "open") => {
     if (freshnessChecks.has(agentId)) return;
-    freshnessChecks.set(agentId, { reason, quiet: true, timer: null });
+    const check: {
+      reason: FreshnessCheckReason;
+      quiet: boolean;
+      timer: ReturnType<typeof setTimeout> | null;
+      staleTimer: ReturnType<typeof setTimeout> | null;
+    } = { reason, quiet: true, timer: null, staleTimer: null };
+    freshnessChecks.set(agentId, check);
+    check.staleTimer = setTimeout(
+      () => handleFreshnessCheckTimeout(agentId),
+      FRESHNESS_CHECK_STALE_MS,
+    );
   };
 
   // The delay measures the daemon's answer, so it starts when the question is sent. On a cold
@@ -747,6 +788,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const check = freshnessChecks.get(agentId);
     if (!check) return;
     if (check.timer) clearTimeout(check.timer);
+    if (check.staleTimer) clearTimeout(check.staleTimer);
     freshnessChecks.delete(agentId);
   };
 
@@ -960,6 +1002,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   ) => {
     for (const agentId of checked) {
       endFreshnessCheck(agentId);
+      freshnessCheckStaleAttempts.delete(agentId);
       // A gap found during the check still needs its fetch; "current" only speaks for the cursor.
       if (timelines?.[agentId] === "current" && !pendingCatchUps.has(agentId)) {
         completeCurrentCatchUp(agentId);

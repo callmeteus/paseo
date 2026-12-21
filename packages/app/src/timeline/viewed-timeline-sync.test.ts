@@ -6,6 +6,7 @@ import {
   consumeForcedTimelineTailReplacement,
   createViewedTimelineSync,
   FRESHNESS_CHECK_QUIET_MS,
+  FRESHNESS_CHECK_STALE_MS,
   type TimelineResponsePayload,
   type ViewedTimelineStatus,
   type ViewedTimelineSyncPorts,
@@ -1815,4 +1816,39 @@ test("without the daemon capability nothing changes: no cursors, no checking, fe
   expect((await world.nextFetch("agent-a")).request.direction).toBe("after");
   world.expectNoPendingMembership();
   world.sync.dispose();
+});
+
+test("a hung reconnect freshness check re-asks once, then reports a sync error", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = new TimelineWorld(undefined, true);
+    world.cursors.set("a-visible", { epoch: "epoch-a", endSeq: 5 });
+    world.show("panes", ["a-visible"]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ "a-visible": "current" });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("ready"));
+
+    // Reconnect. The subscription re-ask never gets an answer.
+    world.sync.setConnected(false);
+    world.sync.setConnected(true);
+    await world.nextMembership();
+    expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("reattaching");
+
+    // First stale timeout: one immediate re-ask over a fresh subscription.
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_STALE_MS + 1);
+    const retried = await world.nextMembership();
+    // The re-ask runs as a plain freshness check, so the pill flips to "checking"
+    // instead of staying on "reattaching" forever.
+    expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("checking");
+
+    // Second stale timeout: the chat stops claiming "Reconectando" and shows the retry error.
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_STALE_MS + 1);
+    expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("error");
+
+    // A settled answer clears the error again.
+    retried.succeed({ "a-visible": "current" });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("ready"));
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -425,6 +425,26 @@ export function selectAgentSentMessages(
   return messages;
 }
 
+/**
+ * Whether the agent's loaded timeline already contains this client message id as a sent
+ * prompt. A queue item whose id is already in the timeline was sent once and its queue
+ * row is a ghost; the drain purges it instead of re-submitting.
+ */
+export function selectAgentTimelineHasClientMessage(
+  session: SessionState | undefined,
+  agentId: string,
+  clientMessageId: string,
+): boolean {
+  if (!session) return false;
+  const tail = session.agentStreamTail.get(agentId);
+  const head = session.agentStreamHead.get(agentId);
+  if (!tail && !head) return false;
+  const items = [...(tail ?? []), ...(head ?? [])];
+  return items.some(
+    (item) => item.kind === "user_message" && item.clientMessageId === clientMessageId,
+  );
+}
+
 export function selectAgentTurnPresentation(
   session: SessionState | undefined,
   agentId: string,

@@ -65,6 +65,7 @@ import { readDesktopManagedLocalCredential } from "@/desktop/daemon/local-creden
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import {
   useSessionStore,
+  selectAgentTimelineHasClientMessage,
   toDaemonServerInfo,
   type Agent,
   type WorkspaceDescriptor,
@@ -2030,6 +2031,7 @@ export class HostRuntimeStore {
   private lastConnectionStatusByServer = new Map<string, HostRuntimeConnectionStatus>();
   private connectionStatusStartedAtByServer = new Map<string, number>();
   private queuedAgentDrainInFlight = new Set<string>();
+  private queuedDrainInitializeRetries = new Map<string, ReturnType<typeof setTimeout>>();
   /** Epoch of the last successful queue hydration, so a restarted daemon refetches. */
   private messageQueuesHydratedEpochs = new Map<string, number>();
   private messageQueueHydrationInFlight = new Set<string>();
@@ -3108,6 +3110,12 @@ export class HostRuntimeStore {
   private clearHostReplica(serverId: string): void {
     useSessionStore.getState().clearSession(serverId);
     useWorkspaceSetupStore.getState().clearServer(serverId);
+    for (const [key, timer] of this.queuedDrainInitializeRetries) {
+      if (key.startsWith(`${serverId}:`)) {
+        clearTimeout(timer);
+        this.queuedDrainInitializeRetries.delete(key);
+      }
+    }
     this.messageQueuesHydratedEpochs.delete(serverId);
     this.messageQueueHydrationInFlight.delete(serverId);
     this.sidebarLayoutHydratedEpochs.delete(serverId);
@@ -3347,14 +3355,56 @@ export class HostRuntimeStore {
     return this.hostMirrorClientId;
   }
 
+  private scheduleQueueDrainAfterInitialize(serverId: string, agentId: string): void {
+    const key = `${serverId}:${agentId}`;
+    if (this.queuedDrainInitializeRetries.has(key)) return;
+    const timer = setTimeout(() => {
+      this.queuedDrainInitializeRetries.delete(key);
+      const session = useSessionStore.getState().sessions[serverId];
+      if (!session) return;
+      if (session.initializingAgents.get(agentId) === true) {
+        this.scheduleQueueDrainAfterInitialize(serverId, agentId);
+        return;
+      }
+      this.drainQueuedAgentMessage(serverId, agentId);
+    }, 2_000);
+    this.queuedDrainInitializeRetries.set(key, timer);
+  }
+
   drainQueuedAgentMessage(serverId: string, agentId: string): void {
     const drainKey = `${serverId}:${agentId}`;
     if (this.queuedAgentDrainInFlight.has(drainKey)) return;
     const store = useSessionStore.getState();
     const session = store.sessions[serverId];
-    const queue = session?.queuedMessages.get(agentId);
     const client = session?.client;
-    if (!client || !queue?.length || session.initializingAgents.get(agentId) === true) {
+    let queue = session?.queuedMessages.get(agentId);
+    if (!client || !queue?.length) {
+      return;
+    }
+    // Purge queue rows whose message the timeline already shows as sent. A failed
+    // daemon-side queue retirement leaves those ghosts, and hydration after a reload
+    // resurrects them forever because nothing re-drains them.
+    const ghosts = queue.filter((item) =>
+      selectAgentTimelineHasClientMessage(session, agentId, item.id),
+    );
+    if (ghosts.length > 0) {
+      for (const ghost of ghosts) {
+        useSessionStore.getState().markQueuedMessageRemoved(serverId, agentId, ghost.id);
+      }
+      console.warn("[HostRuntime] dropped queued messages already present in the timeline", {
+        serverId,
+        agentId,
+        messageIds: ghosts.map((ghost) => ghost.id),
+      });
+      this.persistQueuedAgentMessage(serverId, agentId, client);
+      queue = useSessionStore.getState().sessions[serverId]?.queuedMessages.get(agentId);
+      if (!queue?.length) return;
+      return this.drainQueuedAgentMessage(serverId, agentId);
+    }
+    if (session.initializingAgents.get(agentId) === true) {
+      // A drain during initialization used to be dropped with no later trigger: the agent
+      // is already idle, so no idle transition ever fires. Retry until it initializes.
+      this.scheduleQueueDrainAfterInitialize(serverId, agentId);
       return;
     }
     this.queuedAgentDrainInFlight.add(drainKey);
