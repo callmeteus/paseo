@@ -7103,6 +7103,49 @@ describe("ACP session/load invariant — cwd and mcpServers always passed", () =
     });
   });
 
+  test("does not publish replayed tool calls as canceled when later turns end", async () => {
+    let session!: ACPAgentSession;
+    const loadSession = async () => {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "replay-0-35",
+          title: "luckymaker-prod: lm_prod_exec",
+          kind: "other",
+          status: "pending",
+          rawInput: { providerIdentifier: "luckymaker-prod", toolName: "lm_prod_exec" },
+        } as SessionUpdate,
+      });
+      return { sessionId: "session-1", modes: null, models: null, configOptions: [] };
+    };
+    ({ session } = makeTestSession({
+      capabilities: { loadSession: true },
+      handle: { sessionId: "session-1", provider: "claude-acp" },
+      loadSession,
+    }));
+    await session.initializeResumedSession();
+
+    const events: AgentStreamEvent[] = [];
+    let completedTurns = 0;
+    session.subscribe((event) => {
+      events.push(event);
+      if (event.type === "turn_completed") completedTurns += 1;
+    });
+    asInternals<ACPSessionInternals>(session).connection = {
+      prompt: vi.fn().mockResolvedValue({ stopReason: "end_turn" }),
+    };
+    await session.startTurn("first");
+    await vi.waitFor(() => expect(completedTurns).toBe(1));
+    await session.startTurn("second");
+    await vi.waitFor(() => expect(completedTurns).toBe(2));
+
+    const toolCalls = events.filter(
+      (event) => event.type === "timeline" && event.item.type === "tool_call",
+    );
+    expect(toolCalls).toEqual([]);
+  });
+
   test("preserves assistant message IDs from loadSession replay", async () => {
     let session!: ACPAgentSession;
     const loadSession = async () => {

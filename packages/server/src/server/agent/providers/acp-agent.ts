@@ -2514,6 +2514,10 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         );
       } finally {
         this.replayingHistory = false;
+        // Replayed history lands in persistedHistory. Its tool snapshots must not
+        // stay live: Cursor replays MCP calls without a completion update, so
+        // every later turn end would publish them again as canceled calls.
+        if (replaying) this.toolCalls.clear();
       }
 
       if (!resumed) {
@@ -5088,9 +5092,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   private synthesizeCanceledToolCalls(): void {
-    for (const snapshot of this.toolCalls.values()) {
+    for (const [toolCallId, snapshot] of this.toolCalls) {
       const mapped = mapToolSnapshotToTimeline(snapshot, this.terminalEntries);
       if (mapped.status === "running") {
+        // Cancel once. A snapshot left in the map would be canceled again at
+        // the end of every later turn.
+        this.toolCalls.delete(toolCallId);
         this.pushEvent(
           this.wrapTimeline({
             ...mapped,
