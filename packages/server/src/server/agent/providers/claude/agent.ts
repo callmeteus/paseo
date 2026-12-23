@@ -2525,6 +2525,14 @@ class ClaudeAgentSession implements AgentSession {
   private readonly harnessEnvironment: Record<string, string>;
   private readonly usageSessionKey = randomUUID();
   private childProcess: ChildProcess | null = null;
+  /**
+   * Every Claude process this session spawned that has not exited yet. A session drives one
+   * process at a time, so any entry other than `childProcess` lost its query and nothing else
+   * will ever end its stdin. Tracking them here lets the next spawn and `close()` reap it.
+   */
+  private readonly liveChildren = new Set<ChildProcess>();
+  /** The launch in flight, shared so concurrent callers do not each spawn a process. */
+  private queryLaunch: Promise<Query> | null = null;
   private input: AsyncMessageInput<SDKUserMessage> | null = null;
   /** The exact SDK query/input pair that owns the current foreground turn. */
   private activeForegroundQuery: Query | null = null;
@@ -3454,19 +3462,25 @@ class ClaudeAgentSession implements AgentSession {
     // Terminate the entire process tree (claude + MCP children) to prevent
     // orphan accumulation. The SDK's internal cleanup may only kill the
     // direct child process.
-    if (this.childProcess) {
-      const result = await terminateWithTreeKill(this.childProcess, {
-        gracefulTimeoutMs: 2_000,
-        forceTimeoutMs: 2_000,
-      });
-      if (result === "kill-timeout") {
-        this.logger.warn(
-          { pid: this.childProcess.pid, agentId: this.agentId },
-          "Claude process tree did not report exit after SIGKILL",
-        );
-      }
-      this.childProcess = null;
-    }
+    // Every tracked process goes, not only the current one: a process whose
+    // query was dropped is still alive and would otherwise outlive the session.
+    const children = new Set(this.liveChildren);
+    if (this.childProcess) children.add(this.childProcess);
+    this.childProcess = null;
+    await Promise.all(
+      [...children].map(async (child) => {
+        const result = await terminateWithTreeKill(child, {
+          gracefulTimeoutMs: 2_000,
+          forceTimeoutMs: 2_000,
+        });
+        if (result === "kill-timeout") {
+          this.logger.warn(
+            { pid: child.pid, agentId: this.agentId },
+            "Claude process tree did not report exit after SIGKILL",
+          );
+        }
+      }),
+    );
     if (this.persistSession === false && this.claudeSessionId) {
       // Claude Code currently ignores --no-session-persistence outside --print mode
       // (see `claude --help`), so the SDK's persistSession=false is silently dropped
@@ -3888,6 +3902,32 @@ class ClaudeAgentSession implements AgentSession {
     return { kind: "fresh-session" };
   }
 
+  /**
+   * Makes `child` the session's process and reaps any other process it spawned that is
+   * still alive. Those lost their query somewhere (a dropped handle, an overwritten launch);
+   * their stdin stays open, so without this they idle forever holding memory.
+   */
+  private adoptChildProcess(child: ChildProcess): void {
+    const stale = [...this.liveChildren];
+    this.liveChildren.add(child);
+    child.once("exit", () => this.liveChildren.delete(child));
+    this.childProcess = child;
+    child.once("exit", (code, signal) => this.handleRuntimeExit(child, code, signal));
+
+    for (const orphan of stale) {
+      this.logger.warn(
+        { agentId: this.agentId, pid: orphan.pid, replacementPid: child.pid },
+        "Killing a Claude process this session no longer owns",
+      );
+      void terminateWithTreeKill(orphan, {
+        gracefulTimeoutMs: 2_000,
+        forceTimeoutMs: 2_000,
+      }).catch(() => {
+        /* process may already be dead */
+      });
+    }
+  }
+
   private async retireQuery(): Promise<void> {
     const oldQuery = this.query;
     if (!oldQuery) return;
@@ -3924,7 +3964,22 @@ class ClaudeAgentSession implements AgentSession {
     }
   }
 
-  private async ensureQuery(launchMode: PermissionMode = this.currentMode): Promise<Query> {
+  /**
+   * Returns the session's query, launching one when needed. Concurrent callers share the
+   * launch in flight: the app lists commands and sets the model while a chat opens, and
+   * each call would otherwise pass the "no query yet" check during the awaits below, spawn
+   * its own Claude process and overwrite the handles of the one before it.
+   */
+  private ensureQuery(launchMode: PermissionMode = this.currentMode): Promise<Query> {
+    if (this.queryLaunch) return this.queryLaunch;
+    const launch = this.launchQuery(launchMode).finally(() => {
+      if (this.queryLaunch === launch) this.queryLaunch = null;
+    });
+    this.queryLaunch = launch;
+    return launch;
+  }
+
+  private async launchQuery(launchMode: PermissionMode): Promise<Query> {
     await this.ensureHistoryReady();
     // Controls use the running turn's query. Pending launch settings take effect
     // after that turn finishes, when its active query handle has been cleared.
@@ -3964,10 +4019,7 @@ class ClaudeAgentSession implements AgentSession {
         runtimeSettings: this.runtimeSettings,
         launchEnv: this.launchEnv,
         queryFactory: this.queryFactory,
-        onChildProcess: (child) => {
-          this.childProcess = child;
-          child.once("exit", (code, signal) => this.handleRuntimeExit(child, code, signal));
-        },
+        onChildProcess: (child) => this.adoptChildProcess(child),
       },
     );
     this.queryStarting = false;
