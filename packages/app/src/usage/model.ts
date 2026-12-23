@@ -227,33 +227,50 @@ export interface UsageHost {
   supportsUsage: boolean;
 }
 
-/** Where usage looks for its host: the user's saved pick, then the workspace they are in. */
+/** Where usage looks for its host: the user's saved pick, then the host they are looking at. */
 export interface UsageHostChoice {
   pickedServerId: string | null;
   activeServerId: string | null;
   hosts: readonly UsageHost[];
+  /**
+   * The active host when the pick was made. A later active host drops the pick so switching
+   * host tabs reads the host now in focus. Omitted when the caller has no pick session.
+   */
+  pickAnchorServerId?: string | null;
+}
+
+/** A pick applies until the user looks at a different host. */
+function usagePickApplies(choice: UsageHostChoice): boolean {
+  if (!choice.pickedServerId) return false;
+  if (!choice.pickAnchorServerId || !choice.activeServerId) return true;
+  return choice.pickAnchorServerId === choice.activeServerId;
+}
+
+function pickedUsageServerId(choice: UsageHostChoice): string | null {
+  return usagePickApplies(choice) ? choice.pickedServerId : null;
 }
 
 /**
- * The host the sidebar Usage row reads: the picked host, else the active workspace's host, else the
- * first host. Each only while it is connected and reports usage.
+ * The host the sidebar Usage row reads: the picked host, else the active host, else the first
+ * host. Each only while it is connected and reports usage. A pick made on another host is ignored.
  */
 export function resolveUsageHostId(choice: UsageHostChoice): string | null {
   const reporting = choice.hosts.filter((host) => host.isConnected && host.supportsUsage);
   const find = (serverId: string | null) => reporting.find((host) => host.serverId === serverId);
   return (
-    (find(choice.pickedServerId) ?? find(choice.activeServerId) ?? reporting[0])?.serverId ?? null
+    (find(pickedUsageServerId(choice)) ?? find(choice.activeServerId) ?? reporting[0])?.serverId ??
+    null
   );
 }
 
 /**
  * The host the Usage modal shows: the picked host while it is connected, even one that cannot
  * report usage so the modal says to update it; else the sidebar row's host; else the first
- * connected host.
+ * connected host. A pick made on another host is ignored.
  */
 export function resolveUsageModalHostId(choice: UsageHostChoice): string | null {
   const connected = choice.hosts.filter((host) => host.isConnected);
-  const picked = connected.find((host) => host.serverId === choice.pickedServerId);
+  const picked = connected.find((host) => host.serverId === pickedUsageServerId(choice));
   return picked?.serverId ?? resolveUsageHostId(choice) ?? connected[0]?.serverId ?? null;
 }
 

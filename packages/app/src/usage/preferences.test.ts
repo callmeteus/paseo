@@ -4,6 +4,7 @@ import {
   isUsagePinned,
   restoreMissingUnifiedPins,
   setUsageDisplayAs,
+  clearUsageHost,
   setUsageHost,
   toggleUsagePin,
   unifiedUsagePin,
@@ -56,6 +57,15 @@ describe("usage preferences", () => {
       ...DEFAULT_USAGE_PREFERENCES,
       pins: [codexWeekly],
       serverId: "server",
+    });
+  });
+
+  it("forgets the picked host without touching pins", () => {
+    expect(
+      clearUsageHost({ ...DEFAULT_USAGE_PREFERENCES, pins: [codexWeekly], serverId: "server" }),
+    ).toEqual({
+      ...DEFAULT_USAGE_PREFERENCES,
+      pins: [codexWeekly],
     });
   });
 

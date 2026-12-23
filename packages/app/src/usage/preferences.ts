@@ -145,6 +145,10 @@ export function setUsageHost(preferences: UsagePreferences, serverId: string): U
   return { ...preferences, serverId };
 }
 
+export function clearUsageHost(preferences: UsagePreferences): UsagePreferences {
+  return { ...preferences, serverId: null };
+}
+
 /** Reports the user has not arranged: by provider, then account, then ID. */
 function compareByDefaultOrder(a: UsageReportEntry, b: UsageReportEntry): number {
   return (

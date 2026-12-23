@@ -10,8 +10,10 @@ import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon
 import { openSettingsSection } from "../support/helpers/settings";
 import { gate } from "../support/helpers/context-window";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { seedSidebarFooterPreferences } from "../support/helpers/sidebar-nav-settings";
+import { selectSidebarHostTabsGrouping } from "../support/helpers/sidebar";
 import {
   installUsageReportsFixture,
   type UsageListRequest,
@@ -428,6 +430,53 @@ test.describe("usage modal", () => {
       ).toBeVisible({ timeout: 30_000 });
     } finally {
       await secondary.close().catch(() => undefined);
+    }
+  });
+
+  test("switching host tabs updates the sidebar usage source", async ({ page }) => {
+    test.setTimeout(420_000);
+    const primaryServerId = getServerId();
+    const workspace = await seedWorkspace({ repoPrefix: "usage-host-tabs-" });
+    const secondary = await startIsolatedHostDaemon(
+      `srv_usage_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+    );
+    try {
+      await installUsageReportsFixture(page, { lists: [[weeklyReport("alpha", 31)]] });
+      await installUsageReportsFixture(page, {
+        port: secondary.port,
+        lists: [[weeklyReport("beta", 12)]],
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        serverId: secondary.serverId,
+        label: "Secondary box",
+        port: secondary.port,
+      });
+      // The display menu lives in the Workspaces header, which an empty sidebar omits.
+      await expect(page.getByTestId("sidebar-display-preferences-menu")).toBeVisible({
+        timeout: 30_000,
+      });
+      await selectSidebarHostTabsGrouping(page);
+      await expect(page.getByTestId("host-tabs-row")).toBeVisible();
+
+      await page.getByTestId(`host-tab-${primaryServerId}`).click();
+      await expectPinnedUsage(page, ["31% Weekly"]);
+
+      await page.getByTestId(`host-tab-${secondary.serverId}`).click();
+      await expectPinnedUsage(page, ["12% Weekly"]);
+
+      await openUsageFromItem(page);
+      await pickUsageHost(page, primaryServerId);
+      await closeUsage(page);
+      await expectPinnedUsage(page, ["31% Weekly"]);
+
+      await page.getByTestId(`host-tab-${primaryServerId}`).click();
+      await page.getByTestId(`host-tab-${secondary.serverId}`).click();
+      await expectPinnedUsage(page, ["12% Weekly"]);
+    } finally {
+      await secondary.close().catch(() => undefined);
+      await workspace.cleanup().catch(() => undefined);
     }
   });
 

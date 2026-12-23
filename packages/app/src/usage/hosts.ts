@@ -1,31 +1,54 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useActiveHostServerId } from "@/hooks/use-active-host-server-id";
 import { useAppSettings } from "@/hooks/use-settings";
-import {
-  useActiveWorkspaceSelection,
-  useLastWorkspaceSelection,
-} from "@/stores/navigation-active-workspace-store";
 import {
   resolveUsageHostId,
   resolveUsageModalHostId,
   type UsageHost,
   type UsageHostChoice,
 } from "./model";
-import { setUsageHost } from "./preferences";
+import { clearUsageHost, setUsageHost } from "./preferences";
 import { useUsageHosts } from "./queries";
 
-/** The active workspace's host; off a workspace route, the last workspace visited. */
-function useActiveServerId(): string | null {
-  const active = useActiveWorkspaceSelection();
-  const last = useLastWorkspaceSelection();
-  return active?.serverId ?? last?.serverId ?? null;
-}
-
 function useUsageHostChoice(): UsageHostChoice {
-  const { settings } = useAppSettings();
+  const { settings, updateSettings } = useAppSettings();
+  const activeServerId = useActiveHostServerId();
+  const hosts = useUsageHosts();
+  const pickedServerId = settings.usage.serverId;
+  const [pickAnchorServerId, setPickAnchorServerId] = useState<string | null>(activeServerId);
+  const [droppedPickId, setDroppedPickId] = useState<string | null>(null);
+
+  if (activeServerId && !pickAnchorServerId) {
+    setPickAnchorServerId(activeServerId);
+  }
+
+  const activeHostChanged = Boolean(
+    pickAnchorServerId && activeServerId && pickAnchorServerId !== activeServerId,
+  );
+  if (activeHostChanged) {
+    setPickAnchorServerId(activeServerId);
+    if (pickedServerId) setDroppedPickId(pickedServerId);
+  }
+  if (droppedPickId && pickedServerId !== droppedPickId) {
+    setDroppedPickId(null);
+  }
+
+  useEffect(() => {
+    if (!droppedPickId) return;
+    void updateSettings((current) => {
+      if (current.usage.serverId !== droppedPickId) return {};
+      return { usage: clearUsageHost(current.usage) };
+    });
+  }, [droppedPickId, updateSettings]);
+
+  const stalePick = Boolean(
+    activeHostChanged || (droppedPickId && pickedServerId === droppedPickId),
+  );
   return {
-    pickedServerId: settings.usage.serverId,
-    activeServerId: useActiveServerId(),
-    hosts: useUsageHosts(),
+    pickedServerId: stalePick ? null : pickedServerId,
+    activeServerId,
+    pickAnchorServerId: stalePick ? activeServerId : pickAnchorServerId,
+    hosts,
   };
 }
 

@@ -126,6 +126,28 @@ describe("resolveUsageHostId", () => {
     expect(choose("a", "b")).toBe("a");
   });
 
+  it("keeps a pick made on the current host", () => {
+    expect(
+      resolveUsageHostId({
+        pickedServerId: "a",
+        activeServerId: "b",
+        pickAnchorServerId: "b",
+        hosts,
+      }),
+    ).toBe("a");
+  });
+
+  it("reads the new active host after a host switch, even if another host was picked", () => {
+    expect(
+      resolveUsageHostId({
+        pickedServerId: "a",
+        activeServerId: "b",
+        pickAnchorServerId: "a",
+        hosts,
+      }),
+    ).toBe("b");
+  });
+
   it("reads the active workspace's host when nothing usable is picked", () => {
     expect(choose(null, "b")).toBe("b");
     expect(choose("offline", "b")).toBe("b");
@@ -157,6 +179,17 @@ describe("resolveUsageModalHostId", () => {
     expect(resolveUsageModalHostId({ pickedServerId: "offline", activeServerId: "b", hosts })).toBe(
       "b",
     );
+  });
+
+  it("shows the new active host after a host switch, even if another host was picked", () => {
+    expect(
+      resolveUsageModalHostId({
+        pickedServerId: "a",
+        activeServerId: "b",
+        pickAnchorServerId: "a",
+        hosts,
+      }),
+    ).toBe("b");
   });
 
   it("otherwise shows the host the sidebar row reads", () => {
