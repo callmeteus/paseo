@@ -1568,6 +1568,24 @@ export const zhCN: TranslationResources = {
         menu: "主机操作",
         rename: "重命名主机",
         color: "颜色",
+        mute: {
+          menu: "通知",
+          resume: "恢复通知",
+          durations: {
+            900000: "15 分钟",
+            3600000: "1 小时",
+            10800000: "3 小时",
+            28800000: "8 小时",
+            86400000: "24 小时",
+            indefinite: "无限期",
+          },
+          value: {
+            off: "开启",
+            indefinite: "已静音",
+            remainingMinutes: "剩余 {{minutes}} 分钟",
+            remainingHours: "剩余 {{hours}} 小时",
+          },
+        },
         remove: "移除主机",
       },
       confirmations: {

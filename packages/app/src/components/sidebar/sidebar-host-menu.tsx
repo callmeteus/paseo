@@ -24,6 +24,14 @@ import { useDaemonStatus } from "@/desktop/hooks/use-daemon-status";
 import { useDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import type { HostColor } from "@/hosts/appearance";
+import { useHosts } from "@/runtime/host-runtime";
+import {
+  HOST_MUTE_DURATIONS,
+  hostMuteRemaining,
+  isHostNotificationsMuted,
+  nextHostMute,
+  type HostMuteDuration,
+} from "@/hosts/host-notifications";
 import {
   HOST_REMOVE_REMOVES_WORKSPACES,
   formatHostRemoveMessage,
@@ -40,6 +48,7 @@ import { ICON_SIZE } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
 const COLOR_PAGE_ID = "color";
+const MUTE_PAGE_ID = "mute";
 
 type HostMenuTriggerProps = Omit<ComponentProps<typeof ContextMenuTrigger>, "children">;
 
@@ -63,7 +72,13 @@ export function SidebarHostContextMenu({
 >) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { renameHost, setHostColor, removeHost } = useHostMutations();
+  const { renameHost, setHostColor, setHostNotificationsMute, removeHost } = useHostMutations();
+  const hosts = useHosts();
+  const host = useMemo(
+    () => hosts.find((candidate) => candidate.serverId === serverId) ?? null,
+    [hosts, serverId],
+  );
+  const isMuted = host ? isHostNotificationsMuted(host, Date.now()) : false;
   const { updateSettings } = useDesktopSettings();
   const { data: daemonStatusData, setStatus } = useDaemonStatus();
   const isLocalDaemon = useIsLocalDaemon(serverId);
@@ -89,6 +104,22 @@ export function SidebarHostContextMenu({
       });
     },
     [color, serverId, setHostColor, t, toast],
+  );
+
+  const handleMute = useCallback(
+    (duration: HostMuteDuration | "resume") => {
+      if (!host) return;
+      const next = nextHostMute({
+        current: host.notifications,
+        duration,
+        now: Date.now(),
+      });
+      if (next === null) return;
+      void setHostNotificationsMute(serverId, next).catch(() => {
+        toast.error(t("common.errors.unableToSave"));
+      });
+    },
+    [host, serverId, setHostNotificationsMute, t, toast],
   );
 
   const handleRemove = useCallback(() => {
@@ -150,11 +181,17 @@ export function SidebarHostContextMenu({
         title: t("sidebar.host.actions.color"),
         content: <HostColorPage serverId={serverId} color={color} onChange={handleColor} />,
       },
+      {
+        id: MUTE_PAGE_ID,
+        title: t("sidebar.host.actions.mute.menu"),
+        content: <HostMutePage muted={isMuted} onChange={handleMute} />,
+      },
     ],
-    [color, handleColor, serverId, t],
+    [color, handleColor, handleMute, isMuted, serverId, t],
   );
 
   const colorLabel = t(`settings.host.appearance.color.options.${color}`);
+  const muteLabel = formatMuteRemaining(host ? hostMuteRemaining(host, Date.now()) : null, t);
 
   function renderRow(row: HostContextMenuRow): ReactElement {
     switch (row) {
@@ -179,6 +216,17 @@ export function SidebarHostContextMenu({
             testID={`sidebar-host-menu-color-${serverId}`}
           >
             {t("sidebar.host.actions.color")}
+          </MenuSubTrigger>
+        );
+      case "mute":
+        return (
+          <MenuSubTrigger
+            key={row}
+            id={MUTE_PAGE_ID}
+            value={isMuted ? muteLabel : t("sidebar.host.actions.mute.value.off")}
+            testID={`sidebar-host-menu-mute-${serverId}`}
+          >
+            {t("sidebar.host.actions.mute.menu")}
           </MenuSubTrigger>
         );
       case "remove":
@@ -245,6 +293,74 @@ function HostColorPage({
       ))}
     </>
   );
+}
+
+/**
+ * Duration options for the mute submenu. While muted, a resume row sits on
+ * top. "Indefinitely" is destructive because only the user turns it off.
+ */
+function HostMutePage({
+  muted,
+  onChange,
+}: {
+  muted: boolean;
+  onChange: (duration: HostMuteDuration | "resume") => void;
+}): ReactElement {
+  return (
+    <>
+      {muted ? <HostMuteResumeMenuItem onChange={onChange} /> : null}
+      {muted ? <ContextMenuSeparator /> : null}
+      {HOST_MUTE_DURATIONS.map((duration) => (
+        <HostMuteDurationMenuItem key={duration} duration={duration} onChange={onChange} />
+      ))}
+    </>
+  );
+}
+
+function HostMuteResumeMenuItem({
+  onChange,
+}: {
+  onChange: (duration: HostMuteDuration | "resume") => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleSelect = useCallback(() => onChange("resume"), [onChange]);
+  return (
+    <ContextMenuItem testID="sidebar-host-menu-mute-resume" onSelect={handleSelect}>
+      {t("sidebar.host.actions.mute.resume")}
+    </ContextMenuItem>
+  );
+}
+
+function HostMuteDurationMenuItem({
+  duration,
+  onChange,
+}: {
+  duration: HostMuteDuration;
+  onChange: (duration: HostMuteDuration | "resume") => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleSelect = useCallback(() => onChange(duration), [duration, onChange]);
+  return (
+    <ContextMenuItem
+      testID={`sidebar-host-menu-mute-${duration}`}
+      destructive={duration === "indefinite"}
+      onSelect={handleSelect}
+    >
+      {t(`sidebar.host.actions.mute.durations.${duration}`)}
+    </ContextMenuItem>
+  );
+}
+
+function formatMuteRemaining(
+  minutes: number | null,
+  t: (key: string, values?: Record<string, unknown>) => string,
+): string {
+  if (minutes === null) return t("sidebar.host.actions.mute.value.indefinite");
+  return minutes < 60
+    ? t("sidebar.host.actions.mute.value.remainingMinutes", { minutes })
+    : t("sidebar.host.actions.mute.value.remainingHours", {
+        hours: Math.ceil(minutes / 60),
+      });
 }
 
 function HostColorMenuItem({

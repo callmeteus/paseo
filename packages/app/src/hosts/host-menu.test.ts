@@ -14,14 +14,14 @@ import {
 } from "./host-menu";
 
 describe("host context menu", () => {
-  it("offers rename, color and remove, in that order", () => {
-    expect(HOST_CONTEXT_MENU_ACTIONS).toEqual(["rename", "color", "remove"]);
+  it("offers rename, color, mute and remove, in that order", () => {
+    expect(HOST_CONTEXT_MENU_ACTIONS).toEqual(["rename", "color", "mute", "remove"]);
   });
 
   it("draws those actions, with a separator before remove", () => {
     const rows = hostContextMenuRows();
     expect(rows.filter((row) => row !== "separator")).toEqual([...HOST_CONTEXT_MENU_ACTIONS]);
-    expect(rows).toEqual(["rename", "color", "separator", "remove"]);
+    expect(rows).toEqual(["rename", "color", "mute", "separator", "remove"]);
   });
 
   it("offers the host colors the profile already stores", () => {

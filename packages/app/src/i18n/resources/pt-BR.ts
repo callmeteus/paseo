@@ -1613,6 +1613,24 @@ export const ptBR: TranslationResources = {
         menu: "Ações do host",
         rename: "Renomear host",
         color: "Cor",
+        mute: {
+          menu: "Notificações",
+          resume: "Retomar notificações",
+          durations: {
+            900000: "15 minutos",
+            3600000: "1 hora",
+            10800000: "3 horas",
+            28800000: "8 horas",
+            86400000: "24 horas",
+            indefinite: "Indefinitamente",
+          },
+          value: {
+            off: "Ativo",
+            indefinite: "Silenciado",
+            remainingMinutes: "Restam {{minutes}} min",
+            remainingHours: "Restam {{hours}} h",
+          },
+        },
         remove: "Remover host",
       },
       confirmations: {

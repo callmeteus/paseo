@@ -1597,6 +1597,24 @@ export const ja: TranslationResources = {
         menu: "ホストの操作",
         rename: "ホストの名前を変更",
         color: "色",
+        mute: {
+          menu: "通知",
+          resume: "通知を再開",
+          durations: {
+            900000: "15分",
+            3600000: "1時間",
+            10800000: "3時間",
+            28800000: "8時間",
+            86400000: "24時間",
+            indefinite: "無期限",
+          },
+          value: {
+            off: "オン",
+            indefinite: "ミュート中",
+            remainingMinutes: "残り{{minutes}}分",
+            remainingHours: "残り{{hours}}時間",
+          },
+        },
         remove: "ホストを削除",
       },
       confirmations: {

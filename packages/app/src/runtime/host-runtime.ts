@@ -2656,6 +2656,25 @@ export class HostRuntimeStore {
     }));
   }
 
+  /**
+   * Writes the host's notification mute. `null` clears it; a duration value
+   * is the epoch ms deadline. `muteUntil: null` is muted until resumed.
+   */
+  async setHostNotificationsMute(
+    serverId: string,
+    mute: { muteUntil: number | null } | null,
+  ): Promise<void> {
+    await this.updateHost(serverId, (host) => {
+      if (mute === null) {
+        if (host.notifications === undefined) return host;
+        const { notifications: _removed, ...rest } = host;
+        return rest;
+      }
+      if (host.notifications && host.notifications.muteUntil === mute.muteUntil) return host;
+      return { ...host, notifications: mute };
+    });
+  }
+
   private updateHostAppearance(
     serverId: string,
     apply: (host: HostProfile) => HostProfile,
@@ -3912,6 +3931,10 @@ export interface HostMutations {
   setHostPassword: (serverId: string, password: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
   setHostBadgeDisplay: (serverId: string, badgeDisplay: HostBadgeDisplay) => Promise<void>;
+  setHostNotificationsMute: (
+    serverId: string,
+    mute: { muteUntil: number | null } | null,
+  ) => Promise<void>;
   removeHost: (serverId: string) => Promise<void>;
   removeConnection: (serverId: string, connectionId: string) => Promise<void>;
 }
@@ -3929,6 +3952,7 @@ export function useHostMutations(): HostMutations {
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),
       setHostBadgeDisplay: (serverId, badgeDisplay) =>
         store.setHostBadgeDisplay(serverId, badgeDisplay),
+      setHostNotificationsMute: (serverId, mute) => store.setHostNotificationsMute(serverId, mute),
       removeHost: (serverId) => store.removeHost(serverId),
       removeConnection: (serverId, connectionId) => store.removeConnection(serverId, connectionId),
     }),

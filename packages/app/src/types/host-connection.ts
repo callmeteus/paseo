@@ -17,6 +17,8 @@ import {
   type HostAppearance,
   defaultHostAppearance,
   HostAppearanceSchema,
+  type HostNotificationMute,
+  HostNotificationMuteSchema,
 } from "@/hosts/appearance";
 import { z } from "zod";
 
@@ -78,6 +80,7 @@ export interface HostProfile {
   password?: string;
   label: string;
   appearance: HostAppearance;
+  notifications?: HostNotificationMute;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
   preferredConnectionId: string | null;
@@ -521,6 +524,7 @@ const StoredHostProfileSchema = z.strictObject({
   password: z.string().optional(),
   label: z.string().optional(),
   appearance: HostAppearanceSchema.optional(),
+  notifications: HostNotificationMuteSchema.optional(),
   lifecycle: z.strictObject({}).optional(),
   // Read one by one, so a connection kind another build wrote skips only that connection.
   connections: z.array(z.unknown()).min(1),
@@ -642,6 +646,7 @@ function readStoredHost(entry: unknown): StoredHostRead | null {
       ...(password ? { password } : {}),
       label,
       appearance: record.appearance ?? defaultHostAppearance(),
+      ...(record.notifications ? { notifications: record.notifications } : {}),
       lifecycle: defaultLifecycle(),
       connections,
       preferredConnectionId,

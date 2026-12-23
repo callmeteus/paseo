@@ -1578,6 +1578,24 @@ export const ar: TranslationResources = {
         menu: "إجراءات المضيف",
         rename: "إعادة تسمية المضيف",
         color: "اللون",
+        mute: {
+          menu: "الإشعارات",
+          resume: "استئناف الإشعارات",
+          durations: {
+            900000: "15 دقيقة",
+            3600000: "ساعة واحدة",
+            10800000: "3 ساعات",
+            28800000: "8 ساعات",
+            86400000: "24 ساعة",
+            indefinite: "بشكل غير محدد",
+          },
+          value: {
+            off: "نشط",
+            indefinite: "مكتوم",
+            remainingMinutes: "تبقى {{minutes}} د",
+            remainingHours: "تبقى {{hours}} س",
+          },
+        },
         remove: "إزالة المضيف",
       },
       confirmations: {

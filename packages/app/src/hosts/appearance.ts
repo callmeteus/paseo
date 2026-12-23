@@ -34,6 +34,18 @@ export function normalizeStoredHostAppearance(value: unknown): HostAppearance {
   return result.success ? result.data : defaultHostAppearance();
 }
 
+/**
+ * Per-device host notification mute. `muteUntil` is epoch ms, `null` is muted
+ * until resumed. The daemon is not involved.
+ */
+export interface HostNotificationMute {
+  muteUntil: number | null;
+}
+
+export const HostNotificationMuteSchema: z.ZodType<HostNotificationMute> = z.strictObject({
+  muteUntil: z.number().nullable(),
+});
+
 export function resolveHostBadgeDisplay(input: {
   appearance: HostAppearance;
   isLocalHost: boolean;

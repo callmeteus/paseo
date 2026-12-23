@@ -1602,6 +1602,24 @@ export const ru: TranslationResources = {
         menu: "Действия хоста",
         rename: "Переименовать хост",
         color: "Цвет",
+        mute: {
+          menu: "Уведомления",
+          resume: "Возобновить уведомления",
+          durations: {
+            900000: "15 минут",
+            3600000: "1 час",
+            10800000: "3 часа",
+            28800000: "8 часов",
+            86400000: "24 часа",
+            indefinite: "Бессрочно",
+          },
+          value: {
+            off: "Включены",
+            indefinite: "Отключены",
+            remainingMinutes: "Осталось {{minutes}} мин",
+            remainingHours: "Осталось {{hours}} ч",
+          },
+        },
         remove: "Удалить хост",
       },
       confirmations: {

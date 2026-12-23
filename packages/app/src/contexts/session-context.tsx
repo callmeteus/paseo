@@ -32,6 +32,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { useLimitResumeRunner } from "@/agent-stream/limit-resume-run";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { isHostNotificationsMuted } from "@/hosts/host-notifications";
 import { restoreDroppedPrompt } from "@/composer/recover-dropped-prompt";
 import { hydrateQueuedMessages } from "@/composer/queue-persistence";
 import { mergeQueuedMessages } from "@/composer/queue-merge";
@@ -77,6 +78,17 @@ export type {
   ExplorerEntryKind,
   AgentFileExplorerState,
 } from "@/stores/session-store";
+
+/**
+ * Host mute is read at send time, not through a hook, so the attention
+ * callback's `[serverId]` closure never serves a stale mute state.
+ */
+function isHostMutedByServerId(serverId: string): boolean {
+  const host = getHostRuntimeStore()
+    .getHosts()
+    .find((candidate) => candidate.serverId === serverId);
+  return host ? isHostNotificationsMuted(host, Date.now()) : false;
+}
 
 const messageQueueApplyTails = new Map<string, Promise<void>>();
 
@@ -355,6 +367,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         permissionRequest,
       });
       if (!notification) {
+        return;
+      }
+
+      if (isHostMutedByServerId(serverId)) {
         return;
       }
 
@@ -815,6 +831,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         return;
       }
       if (!message.payload.shouldNotify) {
+        return;
+      }
+      if (isHostMutedByServerId(message.payload.serverId ?? serverId)) {
         return;
       }
       void sendOsNotification({

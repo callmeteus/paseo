@@ -1618,6 +1618,24 @@ export const fr: TranslationResources = {
         menu: "Actions de l’hôte",
         rename: "Renommer l’hôte",
         color: "Couleur",
+        mute: {
+          menu: "Notifications",
+          resume: "Reprendre les notifications",
+          durations: {
+            900000: "15 minutes",
+            3600000: "1 heure",
+            10800000: "3 heures",
+            28800000: "8 heures",
+            86400000: "24 heures",
+            indefinite: "Indéfiniment",
+          },
+          value: {
+            off: "Actives",
+            indefinite: "Coupées",
+            remainingMinutes: "{{minutes}} min restantes",
+            remainingHours: "{{hours}} h restantes",
+          },
+        },
         remove: "Retirer l’hôte",
       },
       confirmations: {

@@ -1592,6 +1592,24 @@ export const en = {
         menu: "Host actions",
         rename: "Rename host",
         color: "Color",
+        mute: {
+          menu: "Notifications",
+          resume: "Resume notifications",
+          durations: {
+            900000: "15 minutes",
+            3600000: "1 hour",
+            10800000: "3 hours",
+            28800000: "8 hours",
+            86400000: "24 hours",
+            indefinite: "Indefinitely",
+          },
+          value: {
+            off: "On",
+            indefinite: "Muted",
+            remainingMinutes: "{{minutes}} min left",
+            remainingHours: "{{hours}} h left",
+          },
+        },
         remove: "Remove host",
       },
       confirmations: {

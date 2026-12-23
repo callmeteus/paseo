@@ -4,9 +4,10 @@ import { identityForeground } from "@/styles/identity-colors";
 /**
  * Rows of the host header's context menu, in the order they are drawn.
  * Rename writes `HostProfile.label`, color writes `HostProfile.appearance.color`,
- * and remove goes through `removeHost`. Nothing here has a store of its own.
+ * mute writes `HostProfile.notifications`, and remove goes through `removeHost`.
+ * Nothing here has a store of its own.
  */
-export const HOST_CONTEXT_MENU_ACTIONS = ["rename", "color", "remove"] as const;
+export const HOST_CONTEXT_MENU_ACTIONS = ["rename", "color", "mute", "remove"] as const;
 
 export type HostContextMenuAction = (typeof HOST_CONTEXT_MENU_ACTIONS)[number];
 

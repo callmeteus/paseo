@@ -1620,6 +1620,24 @@ export const es: TranslationResources = {
         menu: "Acciones del host",
         rename: "Renombrar host",
         color: "Color",
+        mute: {
+          menu: "Notificaciones",
+          resume: "Reanudar notificaciones",
+          durations: {
+            900000: "15 minutos",
+            3600000: "1 hora",
+            10800000: "3 horas",
+            28800000: "8 horas",
+            86400000: "24 horas",
+            indefinite: "Indefinidamente",
+          },
+          value: {
+            off: "Activo",
+            indefinite: "Silenciado",
+            remainingMinutes: "Quedan {{minutes}} min",
+            remainingHours: "Quedan {{hours}} h",
+          },
+        },
         remove: "Quitar host",
       },
       confirmations: {

@@ -1589,6 +1589,24 @@ export const ko: TranslationResources = {
         menu: "호스트 작업",
         rename: "호스트 이름 바꾸기",
         color: "색",
+        mute: {
+          menu: "알림",
+          resume: "알림 재개",
+          durations: {
+            900000: "15분",
+            3600000: "1시간",
+            10800000: "3시간",
+            28800000: "8시간",
+            86400000: "24시간",
+            indefinite: "무기한",
+          },
+          value: {
+            off: "켜짐",
+            indefinite: "음소거됨",
+            remainingMinutes: "{{minutes}}분 남음",
+            remainingHours: "{{hours}}시간 남음",
+          },
+        },
         remove: "호스트 제거",
       },
       confirmations: {
