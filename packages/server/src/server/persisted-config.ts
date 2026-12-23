@@ -656,6 +656,80 @@ export function readPersistedConfig(
   return parseConfigFile(configPath, raw);
 }
 
+/**
+ * Windows editors and scripts sometimes read config.json as ANSI (cp1252) and save it
+ * back as UTF-8. One pass turns "acessível" into "acessÃ­vel"; stacking the same mistake
+ * again produces "acessÃƒÂ­vel". Rebuilding the UTF-8 bytes through the cp1252 table inverts
+ * both. The attempt is safe on every string: it only fires when the string re-encodes
+ * through cp1252 and the bytes decode as valid UTF-8 into a different string. Accented
+ * text that is not mojibake fails the round trip (its cp1252 bytes are not valid UTF-8),
+ * text outside the cp1252 table (emoji, Cyrillic) cannot re-encode, and ASCII is unchanged.
+ */
+const MAX_MOJIBAKE_REPAIR_PASSES = 2;
+
+const cp1252Decoder = new TextDecoder("windows-1252");
+/** Reverse of cp1252Decoder: character to its cp1252 byte. Chars outside the table are absent. */
+const cp1252BytesByChar = new Map<string, number>();
+for (let byte = 0x00; byte <= 0xff; byte += 1) {
+  cp1252BytesByChar.set(cp1252Decoder.decode(Uint8Array.of(byte)), byte);
+}
+
+function repairMojibakeText(value: string): string {
+  let current = value;
+  for (let pass = 0; pass < MAX_MOJIBAKE_REPAIR_PASSES; pass += 1) {
+    const bytes = new Uint8Array(current.length);
+    let mapped = true;
+    for (let index = 0; index < current.length; index += 1) {
+      const byte = cp1252BytesByChar.get(current[index]);
+      if (byte === undefined) {
+        mapped = false;
+        break;
+      }
+      bytes[index] = byte;
+    }
+    if (!mapped) break;
+    // Buffer.toString emits U+FFFD for invalid sequences; treating that as "not mojibake"
+    // keeps clean text (whose cp1252 bytes rarely form valid UTF-8) from being damaged.
+    const decoded = Buffer.from(bytes).toString("utf8");
+    if (decoded === current || decoded.includes("\uFFFD")) break;
+    current = decoded;
+  }
+  return current;
+}
+
+interface MojibakeRepairResult {
+  value: unknown;
+  changed: boolean;
+}
+
+function repairMojibakeStrings(value: unknown): MojibakeRepairResult {
+  if (typeof value === "string") {
+    const repaired = repairMojibakeText(value);
+    return repaired === value ? { value, changed: false } : { value: repaired, changed: true };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const result = repairMojibakeStrings(item);
+      changed = changed || result.changed;
+      return result.value;
+    });
+    return changed ? { value: items, changed: true } : { value, changed: false };
+  }
+  if (value !== null && typeof value === "object") {
+    let changed = false;
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const repairedKey = repairMojibakeStrings(key);
+      const repairedItem = repairMojibakeStrings(item);
+      changed = changed || repairedKey.changed || repairedItem.changed;
+      output[repairedKey.value as string] = repairedItem.value;
+    }
+    return changed ? { value: output, changed: true } : { value, changed: false };
+  }
+  return { value, changed: false };
+}
+
 function parseConfigFile(configPath: string, raw: string, logger?: LoggerLike): PersistedConfig {
   let parsed: unknown;
   try {
@@ -665,6 +739,15 @@ function parseConfigFile(configPath: string, raw: string, logger?: LoggerLike): 
     throw new Error(`[Config] Invalid JSON in ${configPath}: ${message}`, {
       cause: err,
     });
+  }
+
+  const repairedText = repairMojibakeStrings(parsed);
+  if (repairedText.changed) {
+    const message =
+      "Repaired text in config.json that was corrupted by a Windows ANSI (cp1252) edit; the next config save persists the repair";
+    if (logger?.warn) logger.warn(message);
+    else console.warn(message);
+    parsed = repairedText.value;
   }
 
   const result = PersistedConfigSchema.safeParse(normalizeSpeechProviderConfig(parsed, logger));

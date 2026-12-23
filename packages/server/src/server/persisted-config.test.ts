@@ -801,6 +801,79 @@ describe("config.json saved with a UTF-8 byte order mark", () => {
   });
 });
 
+describe("config.json text corrupted by a Windows ANSI (cp1252) edit", () => {
+  // A Windows script reads the file as ANSI and saves it as UTF-8; each pass stacks.
+  const corruptThroughAnsi = (text: string, passes: number): string => {
+    const ansi = new TextDecoder("windows-1252");
+    let current = text;
+    for (let index = 0; index < passes; index += 1) {
+      current = ansi.decode(Buffer.from(current, "utf8"));
+    }
+    return current;
+  };
+  const cleanInstruction =
+    "Sempre ao subir alguma coisa em modo dev, permita que seja acessível também pelo Tailscale. Isso é obrigatório.";
+
+  const readAppendSystemPrompt = (home: string): string | undefined => {
+    const config = readPersistedConfig(home);
+    return config.daemon?.appendSystemPrompt;
+  };
+
+  test("repairs text a single ANSI pass corrupted", () => {
+    const home = createTempHome();
+    try {
+      writeFileSync(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          daemon: { appendSystemPrompt: corruptThroughAnsi(cleanInstruction, 1) },
+        }),
+      );
+
+      expect(readAppendSystemPrompt(home)).toBe(cleanInstruction);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("repairs text the ANSI mistake was applied to twice", () => {
+    const home = createTempHome();
+    try {
+      writeFileSync(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          daemon: { appendSystemPrompt: corruptThroughAnsi(cleanInstruction, 2) },
+        }),
+      );
+
+      expect(readAppendSystemPrompt(home)).toBe(cleanInstruction);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("leaves clean accented text, emoji, and ASCII unchanged", () => {
+    const home = createTempHome();
+    try {
+      const emojiLabel = "Tarefa 🎉 concluída";
+      writeFileSync(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          daemon: { appendSystemPrompt: cleanInstruction, selfLabel: emojiLabel },
+        }),
+      );
+      const config = readPersistedConfig(home);
+
+      expect(config.daemon?.appendSystemPrompt).toBe(cleanInstruction);
+      expect(config.daemon?.selfLabel).toBe(emojiLabel);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("readPersistedConfig with an unreadable config.json", () => {
   test("names the file when it is not valid JSON", () => {
     const home = createTempHome();
