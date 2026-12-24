@@ -351,8 +351,11 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseOtherTabs: vi.fn(),
     });
 
-    const labels = entries.filter((entry) => entry.kind === "item").map((entry) => entry.label);
+    const labels = entries.flatMap((entry) =>
+      entry.kind === "item" || entry.kind === "file-download" ? [entry.label] : [],
+    );
     expect(labels[0]).toBe("Copy file path");
+    expect(labels[1]).toBe("Download");
     expect(labels).not.toContain("Copy resume command");
     expect(labels).not.toContain("Copy agent id");
     expect(labels).not.toContain("Rename");
@@ -367,7 +370,14 @@ describe("buildWorkspaceTabMenuEntries", () => {
     }
     copyFilePathEntry.onSelect();
     expect(onCopyFilePath).toHaveBeenCalledWith("/some/path.ts");
-    expect(entries[1]).toEqual({ kind: "file-panel-open-with", key: "file-panel-open-with" });
+    expect(entries[1]).toEqual({
+      kind: "file-download",
+      key: "file-download",
+      path: "/some/path.ts",
+      label: "Download",
+      testID: "workspace-tab-context-file_abc-download-file",
+    });
+    expect(entries[2]).toEqual({ kind: "file-panel-open-with", key: "file-panel-open-with" });
   });
 
   it("uses a Changes close id for the working diff tab", () => {

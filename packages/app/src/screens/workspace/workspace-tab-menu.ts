@@ -14,6 +14,7 @@ export interface WorkspaceTabMenuLabels {
   copyAgentId: string;
   copyTerminalId: string;
   copyFilePath: string;
+  downloadFile: string;
   rename: string;
   moveToWorkspace: string;
   promoteToWorkspace: string;
@@ -39,6 +40,7 @@ export const DEFAULT_WORKSPACE_TAB_MENU_LABELS: WorkspaceTabMenuLabels = {
   copyAgentId: i18n.t("workspace.tabs.menu.copyAgentId"),
   copyTerminalId: i18n.t("workspace.tabs.menu.copyTerminalId"),
   copyFilePath: i18n.t("workspace.tabs.menu.copyFilePath"),
+  downloadFile: i18n.t("workspace.fileActions.download"),
   rename: i18n.t("workspace.tabs.menu.rename"),
   moveToWorkspace: i18n.t("workspace.tabs.menu.moveToWorkspace"),
   promoteToWorkspace: i18n.t("workspace.tabs.menu.promoteToWorkspace"),
@@ -96,6 +98,14 @@ export type WorkspaceTabMenuEntry =
   | {
       /** Opens the folder that contains a file tab's file. */
       kind: "file-open-directory";
+      key: string;
+      path: string;
+      label: string;
+      testID: string;
+    }
+  | {
+      /** Downloads a file tab's file to this device. */
+      kind: "file-download";
       key: string;
       path: string;
       label: string;
@@ -289,6 +299,13 @@ export function buildWorkspaceTabMenuEntries(
       onSelect: () => {
         void onCopyFilePath(filePath);
       },
+    });
+    entries.push({
+      kind: "file-download",
+      key: "file-download",
+      path: filePath,
+      label: labels.downloadFile,
+      testID: `${menuTestIDBase}-download-file`,
     });
     entries.push({ kind: "file-panel-open-with", key: "file-panel-open-with" });
     entries.push({

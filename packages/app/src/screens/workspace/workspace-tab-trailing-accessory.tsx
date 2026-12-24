@@ -27,6 +27,7 @@ import {
 import type { FilePanelOpenWithMenu } from "@/file-panels";
 import type { WorkspaceTabMenuEntry } from "@/screens/workspace/workspace-tab-menu";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
+import { DownloadFileMenuItem } from "@/workspace/download-file/menu-item";
 import { parentDirectory } from "@/add-project-flow/options";
 import type { Theme } from "@/styles/theme";
 
@@ -147,6 +148,19 @@ export function MobileTabTrailingAccessory({
           if (entry.kind === "separator") return <DropdownMenuSeparator key={entry.key} />;
           if (entry.kind === "file-panel-open-with") {
             return <Fragment key={entry.key}>{openWith?.trigger}</Fragment>;
+          }
+          if (entry.kind === "file-download") {
+            return (
+              <DownloadFileMenuItem
+                key={entry.key}
+                surface="dropdown"
+                path={entry.path}
+                serverId={serverId}
+                workspaceId={workspaceId}
+                label={entry.label}
+                testID={entry.testID}
+              />
+            );
           }
           if (entry.kind === "file-open-directory") {
             return (

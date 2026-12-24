@@ -54,6 +54,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/component
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
+import { DownloadFileMenuItem } from "@/workspace/download-file/menu-item";
 import { parentDirectory } from "@/add-project-flow/options";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
@@ -989,6 +990,19 @@ function TabChip({
             if (entry.kind === "file-panel-open-with") {
               return <Fragment key={entry.key}>{openWith.trigger}</Fragment>;
             }
+            if (entry.kind === "file-download") {
+              return (
+                <DownloadFileMenuItem
+                  key={entry.key}
+                  surface="context"
+                  path={entry.path}
+                  serverId={serverId}
+                  workspaceId={workspaceId}
+                  label={entry.label}
+                  testID={entry.testID}
+                />
+              );
+            }
             if (entry.kind === "file-open-directory") {
               return (
                 <OpenInFileManagerMenuItem
@@ -1233,6 +1247,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       copyAgentId: t("workspace.tabs.menu.copyAgentId"),
       copyTerminalId: t("workspace.tabs.menu.copyTerminalId"),
       copyFilePath: t("workspace.tabs.menu.copyFilePath"),
+      downloadFile: t("workspace.fileActions.download"),
       rename: t("workspace.tabs.menu.rename"),
       moveToWorkspace: t("workspace.tabs.menu.moveToWorkspace"),
       promoteToWorkspace: t("workspace.tabs.menu.promoteToWorkspace"),
