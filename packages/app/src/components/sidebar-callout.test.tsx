@@ -147,6 +147,34 @@ describe("SidebarCallout", () => {
     );
   });
 
+  it("shows a spinner on a loading action", () => {
+    act(() => {
+      root?.render(
+        <SidebarCallout
+          title="Installing update"
+          description="Installing and restarting..."
+          actions={[
+            {
+              label: "Installing...",
+              onPress: vi.fn(),
+              variant: "primary",
+              disabled: true,
+              loading: true,
+            },
+          ]}
+          testID="callout"
+        />,
+      );
+    });
+
+    const button = container?.querySelector(
+      '[data-testid="callout-action-0"]',
+    ) as HTMLElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.textContent).toContain("Installing...");
+    expect(container?.querySelector('[data-testid="callout-action-0-spinner"]')).not.toBeNull();
+  });
+
   it("renders no action row when no actions are provided", () => {
     act(() => {
       root?.render(<SidebarCallout description="Copied" testID="callout" />);

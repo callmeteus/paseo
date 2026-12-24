@@ -33,6 +33,7 @@ function materializeActions(
     onPress: handlers[action.role],
     variant: action.variant,
     disabled: action.disabled,
+    loading: action.loading,
   }));
 }
 

@@ -13,6 +13,7 @@ export interface UpdateCalloutActionDescriptor {
   label: string;
   variant?: "primary" | "secondary";
   disabled?: boolean;
+  loading?: boolean;
 }
 
 export interface UpdateCalloutDescriptor {
@@ -84,6 +85,7 @@ export function resolveUpdateCalloutDescriptor(
         : i18n.t("desktop.updates.callout.installAndRestart"),
       variant: "primary",
       disabled: isInstalling,
+      ...(isInstalling ? { loading: true } : {}),
     });
   }
 

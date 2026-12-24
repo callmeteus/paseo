@@ -3,6 +3,7 @@ import { useCallback, useMemo, type ReactNode } from "react";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
 export type SidebarCalloutActionVariant = "primary" | "secondary";
 
@@ -11,6 +12,8 @@ export interface SidebarCalloutAction {
   onPress: () => void;
   variant?: SidebarCalloutActionVariant;
   disabled?: boolean;
+  /** Shows a spinner in place of the action's idle affordance and marks it busy. */
+  loading?: boolean;
   testID?: string;
 }
 
@@ -115,6 +118,7 @@ function SidebarCalloutActionButton({
   action: SidebarCalloutAction;
   testID?: string;
 }) {
+  const { theme } = useUnistyles();
   const isPrimary = action.variant === "primary";
   const labelStyle = useMemo(
     () => [styles.actionLabel, isPrimary ? styles.actionLabelPrimary : styles.actionLabelSecondary],
@@ -129,14 +133,30 @@ function SidebarCalloutActionButton({
     ],
     [action.disabled, isPrimary],
   );
+  const accessibilityState = useMemo(
+    () => ({
+      disabled: Boolean(action.disabled || action.loading),
+      busy: Boolean(action.loading),
+    }),
+    [action.disabled, action.loading],
+  );
   return (
     <Pressable
       onPress={action.onPress}
-      disabled={action.disabled}
+      disabled={action.disabled || action.loading}
       testID={testID}
       accessibilityRole="button"
+      accessibilityState={accessibilityState}
       style={pressableStyle}
     >
+      {action.loading ? (
+        <View testID={testID ? `${testID}-spinner` : undefined} style={styles.actionSpinner}>
+          <LoadingSpinner
+            size="small"
+            color={isPrimary ? theme.colors.surface0 : theme.colors.foreground}
+          />
+        </View>
+      ) : null}
       <Text style={labelStyle} numberOfLines={1}>
         {action.label}
       </Text>
@@ -202,10 +222,16 @@ const styles = StyleSheet.create((theme) => ({
   },
   actionButton: {
     width: "100%",
+    flexDirection: "row",
+    gap: theme.spacing[2],
     paddingVertical: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
     borderRadius: theme.borderRadius.md,
     borderWidth: theme.borderWidth[1],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionSpinner: {
     alignItems: "center",
     justifyContent: "center",
   },

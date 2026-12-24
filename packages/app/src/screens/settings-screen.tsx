@@ -791,6 +791,7 @@ function DesktopAppUpdateRow() {
           </Button>
           <Button
             variant="default"
+            loading={isInstalling}
             onPress={handleInstallUpdate}
             disabled={isChecking || isInstalling || !isUpdateReady}
           >

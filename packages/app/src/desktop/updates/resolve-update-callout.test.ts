@@ -71,7 +71,13 @@ describe("resolveUpdateCalloutDescriptor", () => {
     expect(descriptor?.variant).toBe("default");
     expect(descriptor?.actions).toEqual([
       { role: "changelog", label: "What's new" },
-      { role: "install", label: "Installing...", variant: "primary", disabled: true },
+      {
+        role: "install",
+        label: "Installing...",
+        variant: "primary",
+        disabled: true,
+        loading: true,
+      },
     ]);
     expect(descriptor?.dismissalKey).toBe("desktop-update:installing:1.2.3");
   });
