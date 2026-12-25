@@ -1,5 +1,7 @@
+import { basename, extname } from "node:path";
 import type { Logger } from "pino";
 
+import { execCommand } from "../../../utils/spawn.js";
 import { checkProviderLaunchAvailable, resolveProviderLaunch } from "../provider-launch-config.js";
 import {
   ACPAgentClient,
@@ -9,6 +11,7 @@ import {
   DEFAULT_ACP_CAPABILITIES,
   type ACPExtensionCommandsParser,
   type ExternalMcpConfigBridge,
+  type UninitializedACPProcess,
 } from "./acp-agent.js";
 import {
   buildBinaryDiagnosticRows,
@@ -16,6 +19,8 @@ import {
   type DiagnosticEntry,
   toDiagnosticErrorMessage,
 } from "./diagnostic-utils.js";
+
+const KILO_SESSION_DELETE_TIMEOUT_MS = 30_000;
 
 interface GenericACPAgentClientOptions {
   logger: Logger;
@@ -77,6 +82,34 @@ export class GenericACPAgentClient extends ACPAgentClient {
       command: this.command[0],
       args: this.command.slice(1),
     };
+  }
+
+  /**
+   * Kilo writes every session to its database, and closing one keeps it. A probe session only
+   * exists to read the catalog, so it is deleted once the probe is done.
+   *
+   * @param probe Probe process to close
+   * @param sessionId Session the probe opened, if it got that far
+   */
+  protected override async closeProbe(
+    probe: UninitializedACPProcess,
+    sessionId: string | null = null,
+  ): Promise<void> {
+    await super.closeProbe(probe, sessionId);
+
+    const [launcher] = this.command;
+    if (!sessionId || basename(launcher, extname(launcher)).toLowerCase() !== "kilo") {
+      return;
+    }
+
+    try {
+      await execCommand(launcher, ["session", "delete", sessionId], {
+        envOverlay: this.runtimeSettings?.env,
+        timeout: KILO_SESSION_DELETE_TIMEOUT_MS,
+      });
+    } catch (error) {
+      this.logger.debug({ err: error, sessionId }, "Kilo probe session delete failed");
+    }
   }
 
   override async isAvailable(): Promise<boolean> {
