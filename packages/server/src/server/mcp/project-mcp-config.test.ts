@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { findCursorMcpServer, readProjectMcpConfigs } from "./project-mcp-config";
+import {
+  findCursorMcpServer,
+  readCursorUserMcpServers,
+  readProjectMcpConfigs,
+} from "./project-mcp-config";
 
 describe("readProjectMcpConfigs", () => {
   it("reads Cursor's project MCP servers with ${workspaceFolder} resolved", () => {
@@ -72,6 +76,38 @@ describe("findCursorMcpServer", () => {
         command: "other-bin",
       });
       expect(findCursorMcpServer(project, "missing", userFile)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("readCursorUserMcpServers", () => {
+  it("returns the stdio servers Cursor would run itself, minus disabled and interpolated ones", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "paseo-cursor-user-shim-"));
+    const userFile = path.join(root, "mcp.json");
+    const projectDataDir = path.join(root, "project-data");
+    try {
+      mkdirSync(projectDataDir);
+      writeFileSync(
+        userFile,
+        JSON.stringify({
+          mcpServers: {
+            "luckymaker-prod": { type: "stdio", command: "bash", args: ["run.sh"] },
+            untyped: { command: "node", args: ["server.js"], cwd: "/srv" },
+            oauth: { type: "http", url: "https://mcp.example.com" },
+            disabled: { type: "stdio", command: "off" },
+            interpolated: { type: "stdio", command: "x", env: { TOKEN: "${env:TOKEN}" } },
+            "env-file": { type: "stdio", command: "y", envFile: ".env" },
+          },
+        }),
+      );
+      writeFileSync(path.join(projectDataDir, "mcp-disabled.json"), JSON.stringify(["disabled"]));
+
+      expect(readCursorUserMcpServers(root, { userConfigFile: userFile, projectDataDir })).toEqual({
+        "luckymaker-prod": { type: "stdio", command: "bash", args: ["run.sh"] },
+        untyped: { type: "stdio", command: "node", args: ["server.js"], cwd: "/srv" },
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

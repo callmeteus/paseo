@@ -36,6 +36,7 @@ function transport() {
     return new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
+      ...(config.cwd ? { cwd: config.cwd } : {}),
       env: config.env ? { ...process.env, ...config.env } : process.env,
     });
   }
@@ -84,10 +85,13 @@ let openConfirmations = 0;
 
 function armBudget(call) {
   call.startedAt = Date.now();
-  call.timer = setTimeout(() => {
-    call.timer = undefined;
-    call.controller.abort(new Error(`tool call exceeded ${CALL_TIMEOUT_MS} ms`));
-  }, Math.max(1, call.remainingMs));
+  call.timer = setTimeout(
+    () => {
+      call.timer = undefined;
+      call.controller.abort(new Error(`tool call exceeded ${CALL_TIMEOUT_MS} ms`));
+    },
+    Math.max(1, call.remainingMs),
+  );
 }
 
 function disarmBudget(call) {

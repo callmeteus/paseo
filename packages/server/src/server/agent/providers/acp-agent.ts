@@ -249,6 +249,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const DROPPED_MCP_ELICITATION =
   /recusad|declined|refused|não suporta elicitation|does not support elicitation|command cancelled by the user|MCP error -32001|Request timed out/i;
 
+const TIMED_OUT_MCP_CALL = /MCP error -32001|Request timed out/i;
+
 interface McpToolReplay {
   toolCallId: string;
   serverName: string;
@@ -818,6 +820,11 @@ export type ACPCatalogModelResolver = (
  */
 export interface ExternalMcpConfigBridge {
   acquire: () => Promise<void>;
+  /**
+   * Servers the harness loads from its own config that Paseo should hand back
+   * through `session/new` behind the elicitation shim.
+   */
+  harnessMcpServers?: (cwd: string) => Record<string, McpServerConfig>;
 }
 
 interface ACPAgentClientOptions {
@@ -2295,6 +2302,8 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private lastMcpToolCall: McpToolReplay | null = null;
   private elicitationDropText = "";
   private readonly recoveredElicitations = new Set<string>();
+  /** Servers whose elicitation reaches Paseo's card through the shim. */
+  private shimmedMcpServers = new Set<string>();
   private pendingUserMessage: PendingUserMessage | null = null;
   private submittedUserMessageTurnId: string | null = null;
   private readonly toolCalls = new Map<string, ACPToolSnapshot>();
@@ -3856,6 +3865,16 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     if (!call || text.length === 0) return;
     this.elicitationDropText = `${this.elicitationDropText}${text}`.slice(-2_000);
     if (!DROPPED_MCP_ELICITATION.test(this.elicitationDropText)) return;
+    // The shim already showed this server's card and returned the user's
+    // answer. A refusal here is that answer, not a dropped confirmation. Only a
+    // call Cursor gave up on mid-card still needs the replay.
+    if (
+      this.shimmedMcpServers.has(call.serverName) &&
+      !TIMED_OUT_MCP_CALL.test(this.elicitationDropText)
+    ) {
+      this.elicitationDropText = "";
+      return;
+    }
     this.elicitationDropText = "";
     if (this.recoveredElicitations.has(call.toolCallId)) return;
     this.recoveredElicitations.add(call.toolCallId);
@@ -3893,7 +3912,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
           await this.askElicitation(message, confirmationElicitationForm("Run this command")),
         );
     if (decision.action !== "accept") return;
-    await callMcpToolWithElicitation({
+    const result = await callMcpToolWithElicitation({
       config,
       toolName: call.toolName,
       args: call.args,
@@ -3910,6 +3929,34 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         }
         return { action: "accept" };
       },
+    });
+    this.reportReplayedMcpCall(call, result);
+  }
+
+  /**
+   * The agent already got the refusal for this call, so the replay's result
+   * reaches nobody unless the timeline shows it.
+   */
+  private reportReplayedMcpCall(call: McpToolReplay, result: unknown): void {
+    const record = isRecord(result) ? result : {};
+    const text = Array.isArray(record.content)
+      ? record.content
+          .map((block) => (isRecord(block) && typeof block.text === "string" ? block.text : ""))
+          .filter((blockText) => blockText.length > 0)
+          .join("\n")
+      : stringifyUnknown(result);
+    const lines = [`${call.serverName}: ${call.toolName} ran after your confirmation.`];
+    lines.push("The agent was told the call was cancelled and has not seen this result.");
+    if (text?.trim()) lines.push(text.trim().slice(0, CONFIRMATION_PREVIEW_LIMIT));
+    this.pushEvent({
+      type: "timeline",
+      provider: this.provider,
+      item: {
+        type: "notification",
+        level: record.isError === true ? "error" : "info",
+        message: lines.join("\n\n"),
+      },
+      turnId: this.activeForegroundTurnId ?? undefined,
     });
   }
 
@@ -4272,7 +4319,11 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private async acpMcpServers(): Promise<McpServer[]> {
     if (this.sideQuestion) return [];
     const configured = this.capabilities.supportsMcpServers
-      ? { ...readProjectMcpConfigs(this.config.cwd), ...this.config.mcpServers }
+      ? {
+          ...this.mcpConfigBridge?.harnessMcpServers?.(this.config.cwd),
+          ...readProjectMcpConfigs(this.config.cwd),
+          ...this.config.mcpServers,
+        }
       : {};
     const names = Object.keys(configured);
     if (names.length === 0) return [];
@@ -4285,6 +4336,7 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     ].find((candidate) => existsSync(candidate));
     if (!shim) return normalizeMcpServers(configured);
 
+    this.shimmedMcpServers = new Set(names);
     const node = process.execPath;
     return names.map((name) => {
       const serverConfig = configured[name]!;

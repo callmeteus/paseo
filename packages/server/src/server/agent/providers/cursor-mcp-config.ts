@@ -3,6 +3,8 @@ import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Logger } from "pino";
+import type { McpServerConfig } from "@getpaseo/protocol/messages";
+import { readCursorUserMcpServers } from "../../mcp/project-mcp-config.js";
 
 /**
  * Cursor ACP loads MCP servers from `~/.cursor/mcp.json`, but it does not load
@@ -34,6 +36,8 @@ interface ManagedState {
 export interface CursorMcpConfigBridge {
   /** Merge installed Cursor plugin MCP servers into the config Cursor reads. */
   acquire(): Promise<void>;
+  /** User-level servers Paseo runs behind its elicitation shim. */
+  harnessMcpServers(cwd: string): Record<string, McpServerConfig>;
 }
 
 export interface CursorMcpConfigBridgeOptions {
@@ -75,6 +79,8 @@ export function createCursorMcpConfigBridge(
           logger: options.logger,
         });
       }),
+    harnessMcpServers: (cwd) =>
+      readCursorUserMcpServers(cwd, { userConfigFile: join(configDir, "mcp.json") }),
   };
 }
 
