@@ -6767,6 +6767,59 @@ test("runAgent persists finished attention and idle status without an external s
   expect(persisted?.attentionTimestamp).toEqual(expect.any(String));
 });
 
+// Claude clears its active turn before notifying (a subscriber may start the next turn inside the
+// notification), so its terminal event carries no turnId. runAgent must still see the turn end.
+class TerminalWithoutTurnIdSession extends TestAgentSession {
+  override async startTurn(): Promise<{ turnId: string }> {
+    const turnId = `turn-${randomUUID()}`;
+    setTimeout(() => {
+      this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+      this.pushEvent({
+        type: "timeline",
+        provider: this.provider,
+        turnId,
+        item: { type: "assistant_message", text: "done" },
+      });
+      this.pushEvent({ type: "turn_completed", provider: this.provider });
+    }, 0);
+    return { turnId };
+  }
+}
+
+class TerminalWithoutTurnIdClient extends TestAgentClient {
+  override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+    this.createdConfigs.push(config);
+    return new TerminalWithoutTurnIdSession(config);
+  }
+}
+
+test("runAgent ends when the provider's terminal event carries no turnId", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-terminal-no-turn-id-"));
+  onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));
+  const manager = new AgentManager({
+    clients: { codex: new TerminalWithoutTurnIdClient() },
+    registry: new AgentStorage(join(workdir, "agents"), logger),
+    logger,
+  });
+  const snapshot = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Internal generation" },
+    undefined,
+    { workspaceId: undefined },
+  );
+
+  // Before the fix the terminal reached no waiter: runAgent never returned, and every
+  // structured generation (titles, next message suggestions) kept its provider process alive.
+  const result = await Promise.race([
+    manager.runAgent(snapshot.id, "say done"),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("runAgent did not return")), 2_000),
+    ),
+  ]);
+
+  expect(result.finalText).toBe("done");
+  expect(manager.getAgent(snapshot.id)?.lifecycle).toBe("idle");
+});
+
 test("notifyUser false keeps a finished agent out of user attention", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-silent-finish-"));
   onTestFinished(() => rmSync(workdir, { recursive: true, force: true }));

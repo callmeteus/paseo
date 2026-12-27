@@ -7111,8 +7111,15 @@ export class AgentManager {
       this.publishBackgroundWork(agent.id, items);
       return;
     }
-    // Resolve notice membership before selecting the foreground run's waiters.
-    if (event.type === "timeline" && event.item.type === "notification") {
+    // Resolve notice and terminal membership before selecting the foreground run's waiters.
+    // Claude clears its active turn before it notifies the terminal event, so that event arrives
+    // without a turnId. Matched raw, it reached no waiter: runAgent never returned, and every
+    // structured generation (chat titles, next message suggestions) kept its request pending and
+    // its provider process alive (49 leaked `claude` processes, ~12 GB, in one afternoon).
+    if (
+      (event.type === "timeline" && event.item.type === "notification") ||
+      isTurnTerminalEvent(event)
+    ) {
       event = attachManagedTurnIdentity(agent, event, false).event;
     }
     const turnId = getAgentStreamEventTurnId(event);
