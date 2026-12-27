@@ -11,6 +11,7 @@ import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protoco
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { OverviewSummary } from "@/tool-calls/detail-level/overview/model";
 import { extractTaskEntriesFromToolCall } from "../utils/tool-call-parsers";
+import { isTurnBoundary } from "@/agent-stream/turn-membership";
 
 /**
  * Simple hash function for deterministic ID generation
@@ -520,8 +521,31 @@ function replaceTimelineIdentityItem(
   const index = findExistingTimelineIdentityIndex(items, identity);
   const existing = items[index];
   if (index < 0 || !existing || existing.kind !== "plugin") return null;
+  return placePluginUpdate(items, index, retained);
+}
+
+function startsTurnAfter(items: readonly StreamItem[], index: number): boolean {
+  for (let next = index + 1; next < items.length; next++) {
+    if (isTurnBoundary(items[next - 1] ?? null, items[next] ?? null)) return true;
+  }
+  return false;
+}
+
+/**
+ * Mirrors the daemon projection (relocatePluginEntry in timeline-projection.ts): a plugin card
+ * updated after a later turn began moves to the end instead of being rewritten where it first
+ * appeared, so the live view and the next fetched page put the card in the same place.
+ */
+function placePluginUpdate(
+  items: StreamItem[],
+  index: number,
+  updated: PluginTimelineStreamItem,
+): StreamItem[] {
+  if (startsTurnAfter(items, index)) {
+    return [...items.slice(0, index), ...items.slice(index + 1), updated];
+  }
   const next = [...items];
-  next[index] = retained;
+  next[index] = updated;
   return next;
 }
 
@@ -1491,9 +1515,7 @@ function appendPluginTimelineItem(
   if (existingIndex < 0) return [...state, nextItem];
   const existing = state[existingIndex];
   if (!existing || existing.kind !== "plugin") return state;
-  const next = [...state];
-  next[existingIndex] = { ...nextItem, id: existing.id };
-  return next;
+  return placePluginUpdate(state, existingIndex, { ...nextItem, id: existing.id });
 }
 
 function appendTodoList(

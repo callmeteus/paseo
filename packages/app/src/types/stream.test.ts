@@ -158,6 +158,38 @@ describe("plugin timeline rows", () => {
       data: { status: "complete" },
     });
   });
+  it("moves a plugin row updated after a later prompt to the end, as the daemon pages it", () => {
+    const pluginEvent = (status: string) => ({
+      type: "timeline" as const,
+      provider: "codex" as const,
+      item: {
+        type: "plugin" as const,
+        id: "review-1",
+        pluginId: "review",
+        kind: "review",
+        version: 1,
+        data: { status },
+      },
+    });
+    const first = reduceStreamUpdate([], pluginEvent("running"), new Date(1));
+    const withPrompt = reduceStreamUpdate(
+      first,
+      {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: "next", messageId: "prompt-2" },
+      },
+      new Date(2),
+    );
+    const updated = reduceStreamUpdate(withPrompt, pluginEvent("complete"), new Date(3));
+
+    expect(updated.map((item) => item.kind)).toEqual(["user_message", "plugin"]);
+    expect(updated.at(-1)).toMatchObject({
+      kind: "plugin",
+      id: "review/review-1",
+      data: { status: "complete" },
+    });
+  });
 });
 
 describe("user message identity", () => {
