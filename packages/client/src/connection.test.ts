@@ -143,7 +143,14 @@ test("a plain client advertises every protocol capability and no browser host", 
     const ready = h.client.connect();
     h.open();
     await ready;
-    const { browserHost: _browser, ...protocolCapabilities } = CLIENT_CAPS;
+    // Host-owned: browser hosting needs a host resource, and on-demand tool call detail and MCP App
+    // HTML references need a UI that fetches what was left out, so the CLI and plugins keep it.
+    const {
+      browserHost: _browser,
+      toolCallDetailOnDemand: _toolCallDetail,
+      mcpAppHtmlRefs: _mcpAppHtmlRefs,
+      ...protocolCapabilities
+    } = CLIENT_CAPS;
     // Every new capability needs a deliberate default or a host-owned exception.
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0].capabilities).toEqual(

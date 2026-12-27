@@ -172,7 +172,9 @@ import { buildStoredAgentPayload, toAgentPayload } from "./agent/agent-projectio
 import {
   assertPluginTimelineDataSize,
   assertPluginTimelineKind,
+  previewToolCallForPage,
 } from "./agent/agent-timeline-content.js";
+import { lookupMcpAppHtml, rememberMcpAppHtml } from "./agent/mcp-app-html-store.js";
 import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import { clearSideChat, readSideChat } from "./agent/side-chat-store.js";
@@ -1774,6 +1776,7 @@ export class Session {
       type: "agent_stream",
       payload: this.buildAgentStreamPayload(event, serializedEvent),
     };
+    const messageFor = this.mcpAppHtmlRefMessages(message);
     for (const subscription of this.timelineSubscriptions.values()) {
       const source = subscription.owner.source;
       if (!subscription.agentIds.has(event.agentId)) continue;
@@ -1788,7 +1791,7 @@ export class Session {
         !this.supportsTimelineItem(serializedEvent.item, source)
       )
         continue;
-      subscription.owner.emit(message);
+      subscription.owner.emit(messageFor(source));
     }
     // COMPAT(ownedSubscriptions): added in v0.8.0, remove implicit timeline delivery after 2027-03-09.
     for (const [source, { capabilities }] of this.clientSources) {
@@ -2610,6 +2613,39 @@ export class Session {
         "Failed to emit provider subagent workspace update",
       );
     });
+  }
+
+  /**
+   * Picks the agent_stream message for a source. Sources with `mcp_app_html_refs` get the tool
+   * call's MCP App HTML as a hash, built once per event; every other source gets the message as is.
+   */
+  private mcpAppHtmlRefMessages(
+    message: SessionOutboundMessage,
+  ): (source: object) => SessionOutboundMessage {
+    if (message.type !== "agent_stream") return () => message;
+    const event = message.payload.event;
+    if (event.type !== "timeline" || event.item.type !== "tool_call") return () => message;
+    const item = event.item;
+    const html = item.metadata?.mcpAppHtml;
+    if (typeof html !== "string") return () => message;
+    let withRef: SessionOutboundMessage | null = null;
+    return (source) => {
+      if (!this.supportsForSource(CLIENT_CAPS.mcpAppHtmlRefs, source)) return message;
+      if (!withRef) {
+        const { mcpAppHtml: _html, ...metadata } = item.metadata ?? {};
+        withRef = {
+          ...message,
+          payload: {
+            ...message.payload,
+            event: {
+              ...event,
+              item: { ...item, metadata: { ...metadata, mcpAppHtmlRef: rememberMcpAppHtml(html) } },
+            },
+          },
+        };
+      }
+      return withRef;
+    };
   }
 
   private buildAgentStreamPayload(
@@ -3573,8 +3609,24 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
-      this.dispatchAgentTimelineMessage(msg, source)
+      this.dispatchAgentTimelineMessage(msg, source) ??
+      this.dispatchAgentTimelineDetailMessage(msg, source)
     );
+  }
+
+  /** What timeline pages leave out: whole tool calls and MCP App HTML behind a reference. */
+  private dispatchAgentTimelineDetailMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.timeline.tool_call_detail.request":
+        return this.handleAgentTimelineToolCallDetailRequest(msg, source);
+      case "agent.mcp_app_html.request":
+        return this.handleAgentMcpAppHtmlRequest(msg, source);
+      default:
+        return undefined;
+    }
   }
 
   private dispatchHostServiceMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -10442,6 +10494,14 @@ export class Session {
       const entries = selectedTimeline.entries.filter((entry) =>
         this.supportsTimelineItem(entry.item, source),
       );
+      // COMPAT(toolCallDetailOnDemand): added in v0.17.0. Clients that cannot fetch a tool call
+      // on demand keep full tool call details in pages; remove the full path after 2027-06-26
+      // once every supported client advertises the capability.
+      const previewToolCalls =
+        msg.fullToolCalls !== true &&
+        (source
+          ? this.supportsForSource(CLIENT_CAPS.toolCallDetailOnDemand, source)
+          : this.supports(CLIENT_CAPS.toolCallDetailOnDemand));
 
       this.emitForSource(
         {
@@ -10465,7 +10525,7 @@ export class Session {
             entries: entries.map((entry) => {
               const payloadEntry = {
                 provider,
-                item: entry.item,
+                item: previewToolCalls ? previewToolCallForPage(entry.item) : entry.item,
                 timestamp: entry.timestamp,
                 seqStart: entry.seqStart,
                 seqEnd: entry.seqEnd,
@@ -10697,6 +10757,107 @@ export class Session {
             requestId: msg.requestId,
             query: msg.query,
             chats: [],
+            error: error instanceof Error ? error.message : String(error),
+          },
+        },
+        source,
+      );
+    }
+  }
+
+  /** Serves the MCP App HTML behind a `mcpAppHtmlRef` from a live tool call event. */
+  private async handleAgentMcpAppHtmlRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.mcp_app_html.request" }>,
+    source?: object,
+  ): Promise<void> {
+    try {
+      let html = lookupMcpAppHtml(msg.hash) ?? null;
+      if (!html) {
+        if (!this.agentManager.hasLoadedTimeline(msg.agentId)) {
+          await this.resolveTimelineSource({
+            agentId: msg.agentId,
+            direction: "tail",
+            cursor: undefined,
+            pageLimit: 1,
+          });
+        }
+        html = this.agentManager.findMcpAppHtml(msg.agentId, msg.hash);
+        if (html) rememberMcpAppHtml(html);
+      }
+      this.emitForSource(
+        {
+          type: "agent.mcp_app_html.response",
+          payload: { requestId: msg.requestId, hash: msg.hash, html, error: null },
+        },
+        source,
+      );
+    } catch (error) {
+      this.sessionLogger.error(
+        { err: error, agentId: msg.agentId },
+        "Failed to handle agent.mcp_app_html.request",
+      );
+      this.emitForSource(
+        {
+          type: "agent.mcp_app_html.response",
+          payload: {
+            requestId: msg.requestId,
+            hash: msg.hash,
+            html: null,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        },
+        source,
+      );
+    }
+  }
+
+  /**
+   * Serves the full tool call behind a timeline page preview. Pages cut tool call outputs for
+   * clients that advertise `tool_call_detail_on_demand`; the app asks here when a call is opened.
+   */
+  private async handleAgentTimelineToolCallDetailRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.timeline.tool_call_detail.request" }>,
+    source?: object,
+  ): Promise<void> {
+    try {
+      // A daemon restart since the page was fetched leaves the timeline unloaded. The page path
+      // loads it without instantiating a provider for imported chats.
+      if (!this.agentManager.hasLoadedTimeline(msg.agentId)) {
+        await this.resolveTimelineSource({
+          agentId: msg.agentId,
+          direction: "tail",
+          cursor: undefined,
+          pageLimit: 1,
+        });
+      }
+      const item = this.agentManager.findTimelineToolCall(msg.agentId, msg.callId, msg.turnId);
+      this.emitForSource(
+        {
+          type: "agent.timeline.tool_call_detail.response",
+          payload: {
+            requestId: msg.requestId,
+            agentId: msg.agentId,
+            callId: msg.callId,
+            detail: item ? item.detail : null,
+            ...(item?.metadata ? { metadata: item.metadata } : {}),
+            error: null,
+          },
+        },
+        source,
+      );
+    } catch (error) {
+      this.sessionLogger.error(
+        { err: error, agentId: msg.agentId, callId: msg.callId },
+        "Failed to handle agent.timeline.tool_call_detail.request",
+      );
+      this.emitForSource(
+        {
+          type: "agent.timeline.tool_call_detail.response",
+          payload: {
+            requestId: msg.requestId,
+            agentId: msg.agentId,
+            callId: msg.callId,
+            detail: null,
             error: error instanceof Error ? error.message : String(error),
           },
         },

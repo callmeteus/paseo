@@ -147,7 +147,18 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.pluginBinaryPayloads]: true,
   [CLIENT_CAPS.backgroundAgents]: true,
   [CLIENT_CAPS.explicitEventSubscriptions]: true,
-} satisfies Record<Exclude<ClientCapability, typeof CLIENT_CAPS.browserHost>, true>;
+} satisfies Record<
+  Exclude<
+    ClientCapability,
+    // Supplied by the caller. Browser hosting needs a host resource; on-demand tool call
+    // detail and MCP App HTML references need a UI that fetches what was left out, which the
+    // CLI and plugins lack.
+    | typeof CLIENT_CAPS.browserHost
+    | typeof CLIENT_CAPS.toolCallDetailOnDemand
+    | typeof CLIENT_CAPS.mcpAppHtmlRefs
+  >,
+  true
+>;
 
 /** Calling releases demand; ready waits for membership, or local attachment on broadcast hosts. */
 export type TimelineSubscription = (() => void) & {

@@ -615,9 +615,13 @@ function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
 ): HostRuntimeControllerDeps {
   const browserHostRegistration = getDesktopBrowserHostRegistration();
-  const appCapabilities = browserHostRegistration
-    ? { [CLIENT_CAPS.browserHost]: browserHostRegistration }
-    : {};
+  const appCapabilities = {
+    // The tool call views fetch the full call when opened (use-tool-call-full-detail) and each
+    // MCP App HTML once by its reference (use-mcp-app-html).
+    [CLIENT_CAPS.toolCallDetailOnDemand]: true,
+    [CLIENT_CAPS.mcpAppHtmlRefs]: true,
+    ...(browserHostRegistration ? { [CLIENT_CAPS.browserHost]: browserHostRegistration } : {}),
+  };
 
   return {
     createClient: ({ host, connection, clientId, runtimeGeneration }) => {

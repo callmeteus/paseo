@@ -162,6 +162,7 @@ import {
   AgentStreamCoalescer,
 } from "./agent-stream-coalescer.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
+import { hashMcpAppHtml } from "./mcp-app-html-store.js";
 import {
   AgentRunState,
   type ForegroundPromptStart,
@@ -2085,6 +2086,49 @@ export class AgentManager {
   getTimeline(id: string): AgentTimelineItem[] {
     this.requireAgent(id);
     return this.timelineStore.getItems(id).map(stripInjectedFromTimelineItem);
+  }
+
+  /** Whether this agent's timeline is in memory, so reading it loads nothing. */
+  hasLoadedTimeline(id: string): boolean {
+    return this.timelineStore.has(id);
+  }
+
+  /**
+   * MCP App HTML with this content hash from the agent's loaded timeline. Live events send a
+   * hash instead of the HTML; this answers a hash the daemon-wide store no longer holds.
+   */
+  findMcpAppHtml(id: string, hash: string): string | null {
+    if (!this.timelineStore.has(id)) return null;
+    const checked = new Set<string>();
+    for (const row of this.timelineStore.getRows(id)) {
+      const html = row.item.type === "tool_call" ? row.item.metadata?.mcpAppHtml : undefined;
+      if (typeof html !== "string" || checked.has(html)) continue;
+      checked.add(html);
+      if (hashMcpAppHtml(html) === hash) return html;
+    }
+    return null;
+  }
+
+  /**
+   * The full tool call behind a page preview (`detailPreview`), within the same content budget a
+   * timeline page used before previews. The newest row wins when a callId repeats across turns
+   * and no `turnId` narrows it. Null when the timeline is not loaded or the call is gone.
+   */
+  findTimelineToolCall(
+    id: string,
+    callId: string,
+    turnId?: string,
+  ): Extract<AgentTimelineItem, { type: "tool_call" }> | null {
+    if (!this.timelineStore.has(id)) return null;
+    const rows = this.timelineStore.getRows(id);
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const row = rows[index];
+      if (row.item.type !== "tool_call" || row.item.callId !== callId) continue;
+      if (turnId !== undefined && row.turnId !== undefined && row.turnId !== turnId) continue;
+      const item = limitAgentTimelineItemContent(stripInjectedFromTimelineItem(row.item));
+      return item.type === "tool_call" ? item : null;
+    }
+    return null;
   }
 
   /**

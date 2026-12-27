@@ -895,6 +895,7 @@ const ToolCallBasePayloadSchema = z.object({
   name: z.string(),
   detail: ToolCallDetailPayloadSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
+  detailPreview: z.boolean().optional(),
 });
 
 const ToolCallRunningPayloadSchema = ToolCallBasePayloadSchema.extend({
@@ -2549,6 +2550,8 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   projection: z.enum(["projected", "canonical"]).optional(),
   // Allow the client to merge this bounded page outside its contiguous loaded range.
   mergeWindow: z.boolean().optional(),
+  // Send whole tool calls even to a client with `tool_call_detail_on_demand` (exports).
+  fullToolCalls: z.boolean().optional(),
 });
 
 export const AgentTimelineSearchRequestMessageSchema = z.object({
@@ -2563,6 +2566,23 @@ export const AgentTimelineListPromptsRequestMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.request"),
   agentId: z.string(),
   requestId: z.string(),
+});
+
+/** The MCP App HTML behind a `metadata.mcpAppHtmlRef` hash, from the agent whose call carried it. */
+export const AgentMcpAppHtmlRequestMessageSchema = z.object({
+  type: z.literal("agent.mcp_app_html.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  hash: z.string(),
+});
+
+/** The full tool call behind a `detailPreview` row. `turnId` picks one when a callId repeats. */
+export const AgentTimelineToolCallDetailRequestMessageSchema = z.object({
+  type: z.literal("agent.timeline.tool_call_detail.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  callId: z.string(),
+  turnId: z.string().optional(),
 });
 
 export const ChatSearchRequestMessageSchema = z.object({
@@ -4503,6 +4523,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineSearchRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
+  AgentTimelineToolCallDetailRequestMessageSchema,
+  AgentMcpAppHtmlRequestMessageSchema,
   ChatSearchRequestMessageSchema,
   CursorImportListRequestMessageSchema,
   CursorImportRunRequestMessageSchema,
@@ -6139,6 +6161,31 @@ export const AgentTimelineSearchResponseMessageSchema = z.object({
       }),
     ),
     nextCursor: z.number().int().nonnegative().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMcpAppHtmlResponseMessageSchema = z.object({
+  type: z.literal("agent.mcp_app_html.response"),
+  payload: z.object({
+    requestId: z.string(),
+    hash: z.string(),
+    /** Null when neither the daemon nor the agent's timeline has HTML with this hash. */
+    html: z.string().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTimelineToolCallDetailResponseMessageSchema = z.object({
+  type: z.literal("agent.timeline.tool_call_detail.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    callId: z.string(),
+    /** Null when the call is no longer in the timeline. */
+    detail: ToolCallDetailPayloadSchema.nullable(),
+    /** The call's full metadata, including what pages leave out (MCP App HTML and result). */
+    metadata: z.record(z.string(), z.unknown()).optional(),
     error: z.string().nullable(),
   }),
 });
@@ -8981,6 +9028,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineReplacementMessageSchema,
   AgentTimelineSearchResponseMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
+  AgentTimelineToolCallDetailResponseMessageSchema,
+  AgentMcpAppHtmlResponseMessageSchema,
   ChatSearchResponseMessageSchema,
   CursorImportListResponseMessageSchema,
   CursorImportRunResponseMessageSchema,
@@ -9768,6 +9817,8 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.timelineReplacementInvalidation]: z.boolean().optional(),
       [CLIENT_CAPS.timelineNotifications]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
+      [CLIENT_CAPS.toolCallDetailOnDemand]: z.boolean().optional(),
+      [CLIENT_CAPS.mcpAppHtmlRefs]: z.boolean().optional(),
       [CLIENT_CAPS.browserHost]: BrowserAutomationHostCapabilitySchema.optional(),
     })
     .passthrough()

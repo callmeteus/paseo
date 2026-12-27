@@ -838,6 +838,11 @@ export interface AgentToolCallData {
   error: unknown;
   detail: ToolCallDetail;
   metadata?: Record<string, unknown>;
+  /**
+   * The page sent this call with its outputs cut (see previewToolCallForPage on the daemon).
+   * Opening the call fetches the whole one (use-tool-call-full-detail).
+   */
+  detailPreview?: boolean;
 }
 
 export type ToolCallPayload =
@@ -1392,8 +1397,19 @@ export function mergeAgentToolCallItem(
     mergedStatus === "failed"
       ? (data.error ?? existing.payload.data.error ?? { message: "Tool call failed" })
       : null;
-  const mergedMetadata = mergeToolCallMetadata(existing.payload.data.metadata, data.metadata);
-  const mergedDetail = mergeToolCallDetail(existing.payload.data.detail, data.detail);
+  // A page preview must not replace a whole call that already arrived live: its outputs are cut.
+  const keepWhole = data.detailPreview === true && existing.payload.data.detailPreview !== true;
+  const mergedMetadata = keepWhole
+    ? existing.payload.data.metadata
+    : mergeToolCallMetadata(existing.payload.data.metadata, data.metadata);
+  const mergedDetail = keepWhole
+    ? existing.payload.data.detail
+    : mergeToolCallDetail(existing.payload.data.detail, data.detail);
+  // A live update merged into a preview may carry only part of the call, so the row stays a
+  // preview and opening it still fetches the whole call.
+  const { detailPreview: _incomingPreview, ...incoming } = data;
+  const detailPreview =
+    !keepWhole && (existing.payload.data.detailPreview === true || data.detailPreview === true);
 
   return {
     ...existing,
@@ -1403,11 +1419,12 @@ export function mergeAgentToolCallItem(
       source: "agent",
       data: {
         ...existing.payload.data,
-        ...data,
+        ...incoming,
         status: mergedStatus,
         error: mergedError,
         detail: mergedDetail,
         metadata: mergedMetadata,
+        detailPreview: detailPreview || undefined,
       },
     },
   };
@@ -1687,6 +1704,7 @@ function reduceTimelineToolCall(
       detail: item.detail,
       metadata: item.metadata,
       ...(item.agentMessage ? { agentMessage: item.agentMessage } : {}),
+      ...(item.detailPreview === true ? { detailPreview: true } : {}),
     },
     timestamp,
     timelineCursor,

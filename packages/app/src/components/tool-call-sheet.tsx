@@ -13,6 +13,9 @@ import { SheetHeaderView, type SheetHeader } from "@/components/adaptive-modal-s
 import { ICON_SIZE } from "@/styles/theme";
 import type { ToolCallIconComponent } from "@/utils/tool-call-icon";
 import { ToolCallDetailsContent } from "./tool-call-details";
+import { ToolCallFullDetails } from "./tool-call-full-details";
+import type { ToolCallViewStatus } from "./mcp-app-detail";
+import type { ToolCallFullDetailKey } from "@/tool-calls/use-tool-call-full-detail";
 
 // ----- Types -----
 
@@ -24,6 +27,8 @@ export interface ToolCallSheetData {
   errorText?: string;
   icon: ToolCallIconComponent;
   showLoadingSkeleton?: boolean;
+  /** Set when `detail` is a page preview: the sheet fetches the whole call while it is open. */
+  fullDetail?: { fetchKey: ToolCallFullDetailKey; status: ToolCallViewStatus };
 }
 
 interface ToolCallSheetContextValue {
@@ -152,6 +157,7 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
     errorText,
     icon: IconComponent,
     showLoadingSkeleton,
+    fullDetail,
   } = data;
   const header = useMemo<SheetHeader>(
     () => ({
@@ -167,13 +173,24 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
 
       {/* Content */}
       <BottomSheetScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
-        <ToolCallDetailsContent
-          toolName={toolName}
-          detail={detail}
-          errorText={errorText}
-          fillAvailableHeight
-          showLoadingSkeleton={showLoadingSkeleton}
-        />
+        {fullDetail ? (
+          <ToolCallFullDetails
+            fetchKey={fullDetail.fetchKey}
+            toolName={toolName}
+            status={fullDetail.status}
+            previewDetail={detail}
+            errorText={errorText}
+            fillAvailableHeight
+          />
+        ) : (
+          <ToolCallDetailsContent
+            toolName={toolName}
+            detail={detail}
+            errorText={errorText}
+            fillAvailableHeight
+            showLoadingSkeleton={showLoadingSkeleton}
+          />
+        )}
       </BottomSheetScrollView>
     </View>
   );

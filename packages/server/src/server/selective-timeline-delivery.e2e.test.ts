@@ -1,6 +1,7 @@
 import type { AgentStreamEvent, AgentSessionConfig } from "./agent/agent-sdk-types.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { createPersistedWorkspaceRecord } from "./workspace-registry.js";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -185,6 +186,8 @@ async function connect(input: {
   pluginTimelineItems?: boolean;
   workspaceSetupBlocked?: boolean;
   ownedSubscriptions?: boolean;
+  toolCallDetailOnDemand?: boolean;
+  mcpAppHtmlRefs?: boolean;
 }): Promise<ConnectedClient> {
   let socket!: WebSocket;
   const client = new DaemonClient({
@@ -203,6 +206,8 @@ async function connect(input: {
         ? {}
         : { [CLIENT_CAPS.timelineNotifications]: input.timelineNotifications }),
       [CLIENT_CAPS.timelineReplacementInvalidation]: input.timelineReplacementInvalidation ?? false,
+      ...(input.toolCallDetailOnDemand ? { [CLIENT_CAPS.toolCallDetailOnDemand]: true } : {}),
+      ...(input.mcpAppHtmlRefs ? { [CLIENT_CAPS.mcpAppHtmlRefs]: true } : {}),
     },
     reconnect: { enabled: false },
   });
@@ -884,3 +889,117 @@ function rewindMessageId(
     throw new Error("Expected rewind target");
   return target.item.messageId;
 }
+
+test("pages send tool call previews to clients that fetch the full call on demand", async () => {
+  await startDaemonWithMockAgents();
+  const onDemand = await connect({
+    clientId: "tool-call-on-demand",
+    selective: true,
+    ownedSubscriptions: true,
+    toolCallDetailOnDemand: true,
+  });
+  const legacy = await connect({ clientId: "tool-call-legacy", selective: true });
+  const agent = await onDemand.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "Long tool output",
+    model: "ten-second-stream",
+  });
+  const output = "line of output\n".repeat(2_000);
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "tool_call",
+    callId: "call-long-output",
+    name: "Bash",
+    status: "completed",
+    error: null,
+    detail: { type: "shell", command: "cat big.log", output },
+  });
+  const findCall = (entries: Array<{ item: { type: string } }>) =>
+    entries.find((entry) => entry.item.type === "tool_call")?.item as
+      | { detailPreview?: boolean; detail: { type: string; command?: string; output?: string } }
+      | undefined;
+
+  const previewPage = await onDemand.client.fetchAgentTimeline(agent.id, { direction: "tail" });
+  const preview = findCall(previewPage.entries);
+  expect(preview?.detailPreview).toBe(true);
+  expect(preview?.detail.command).toBe("cat big.log");
+  expect(preview?.detail.output?.length).toBeLessThan(1_100);
+
+  const full = await onDemand.client.fetchToolCallDetail(agent.id, "call-long-output");
+  expect(full.detail).toEqual({ type: "shell", command: "cat big.log", output });
+
+  // A client without the capability keeps receiving the whole call in the page.
+  const legacyPage = await legacy.client.fetchAgentTimeline(agent.id, { direction: "tail" });
+  const whole = findCall(legacyPage.entries);
+  expect(whole?.detailPreview).toBeUndefined();
+  expect(whole?.detail.output).toBe(output);
+
+  const missing = await onDemand.client.fetchToolCallDetail(agent.id, "no-such-call");
+  expect(missing.detail).toBeNull();
+});
+
+test("live tool call events send MCP App HTML by reference to clients that fetch it once", async () => {
+  await startDaemonWithMockAgents();
+  const withRefs = await connect({
+    clientId: "mcp-html-refs",
+    selective: true,
+    ownedSubscriptions: true,
+    mcpAppHtmlRefs: true,
+  });
+  const plain = await connect({
+    clientId: "mcp-html-plain",
+    selective: true,
+    ownedSubscriptions: true,
+  });
+  const agent = await withRefs.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "MCP App calls",
+    model: "ten-second-stream",
+  });
+  const observations = [withRefs, plain].map((connected) =>
+    connected.client.observeTimeline([agent.id]),
+  );
+  await Promise.all(observations.map((observation) => observation.ready));
+  const html = `<html><body>${"app ".repeat(5_000)}</body></html>`;
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const mcpCall = (callId: string, appHtml: string) => ({
+    type: "tool_call" as const,
+    callId,
+    name: "luckymaker-prod: lm_prod_exec",
+    status: "completed" as const,
+    error: null,
+    detail: { type: "unknown" as const, input: { cmd: "uptime" }, output: "up 3 days" },
+    metadata: { mcpToolName: "lm_prod_exec", mcpAppHtml: appHtml },
+  });
+  const liveCall = (message: SessionOutboundMessage) =>
+    message.type === "agent_stream" &&
+    message.payload.agentId === agent.id &&
+    message.payload.event.type === "timeline" &&
+    message.payload.event.item.type === "tool_call";
+  const metadataOf = (message: SessionOutboundMessage) =>
+    message.type === "agent_stream" &&
+    message.payload.event.type === "timeline" &&
+    message.payload.event.item.type === "tool_call"
+      ? message.payload.event.item.metadata
+      : undefined;
+
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, mcpCall("call-1", html));
+
+  const referenced = metadataOf(await withRefs.next(liveCall, "live call with a reference"));
+  expect(referenced?.mcpAppHtml).toBeUndefined();
+  expect(referenced?.mcpAppHtmlRef).toBe(sha(html));
+  expect(referenced?.mcpToolName).toBe("lm_prod_exec");
+  const whole = metadataOf(await plain.next(liveCall, "live call with the HTML"));
+  expect(whole?.mcpAppHtml).toBe(html);
+
+  const fetched = await withRefs.client.fetchMcpAppHtml(agent.id, sha(html));
+  expect(fetched.html).toBe(html);
+
+  // A hash the daemon never stored (no capable client saw the event) comes from the timeline.
+  for (const observation of observations) await observation.release();
+  const otherHtml = `<html><body>${"other ".repeat(100)}</body></html>`;
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, mcpCall("call-2", otherHtml));
+  expect((await withRefs.client.fetchMcpAppHtml(agent.id, sha(otherHtml))).html).toBe(otherHtml);
+  expect((await withRefs.client.fetchMcpAppHtml(agent.id, sha("nothing"))).html).toBeNull();
+});

@@ -344,6 +344,11 @@ interface ToolCallBase {
   name: string;
   detail: ToolCallDetail;
   metadata?: Record<string, unknown>;
+  /**
+   * The output fields of `detail` were cut to a short preview to keep timeline pages small.
+   * Fetch the full call with `agent.timeline.tool_call_detail.request` before showing them whole.
+   */
+  detailPreview?: boolean;
 }
 
 type ToolCallRunningTimelineItem = ToolCallBase & {

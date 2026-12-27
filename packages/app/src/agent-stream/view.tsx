@@ -1110,6 +1110,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               serverId={resolvedServerId}
               metadata={data.metadata}
               agentMessage={data.agentMessage}
+              agentId={agentId}
+              callId={data.callId}
+              turnId={item.turnId}
+              detailPreview={data.detailPreview}
               isLastInSequence={isLastInSequence}
               onOpenFilePath={handleToolCallOpenFile}
               onStop={handleStopAgent}
@@ -1135,6 +1139,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         );
       },
       [
+        agentId,
         context.cwd,
         resolvedServerId,
         setInlineDetailsExpanded,

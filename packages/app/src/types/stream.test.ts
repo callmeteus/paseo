@@ -2837,3 +2837,40 @@ describe("dropLocalPromptEchoesFromHead", () => {
     expect(dropLocalPromptEchoesFromHead([positionedPrompt("client-1")], head)).toBe(head);
   });
 });
+
+describe("tool call page previews", () => {
+  const shellCall = (output: string, detailPreview?: boolean) =>
+    ({
+      type: "timeline",
+      provider: "codex",
+      turnId: "turn-1",
+      item: {
+        type: "tool_call",
+        callId: "call-1",
+        name: "Bash",
+        status: "completed",
+        error: null,
+        detail: { type: "shell", command: "cat big.log", output },
+        ...(detailPreview ? { detailPreview } : {}),
+      },
+    }) as AgentStreamEventPayload;
+  const readCall = (items: ReturnType<typeof reduceStreamUpdate>) => {
+    const call = items.find((item) => item.kind === "tool_call");
+    invariant(call?.kind === "tool_call" && call.payload.source === "agent", "expected a call");
+    return call.payload.data;
+  };
+
+  it("keeps the preview flag so opening the call fetches the whole one", () => {
+    const state = reduceStreamUpdate([], shellCall("first lines…", true), new Date(1));
+    expect(readCall(state).detailPreview).toBe(true);
+  });
+
+  it("does not let a page preview replace output that arrived whole", () => {
+    const whole = "full output\n".repeat(500);
+    const live = reduceStreamUpdate([], shellCall(whole), new Date(1));
+    const paged = reduceStreamUpdate(live, shellCall("full output…[truncated]", true), new Date(2));
+    const call = readCall(paged);
+    expect(call.detail).toEqual({ type: "shell", command: "cat big.log", output: whole });
+    expect(call.detailPreview).toBeUndefined();
+  });
+});

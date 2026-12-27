@@ -378,6 +378,8 @@ interface ToolCallBase {
   metadata?: Record<string, unknown>;
   /** Set when the row is a delivered agent message rather than a provider tool call. */
   agentMessage?: AgentMessage;
+  /** Output fields cut to a preview for a timeline page; see agent-timeline-content.ts. */
+  detailPreview?: boolean;
 }
 
 type ToolCallRunningTimelineItem = ToolCallBase & {

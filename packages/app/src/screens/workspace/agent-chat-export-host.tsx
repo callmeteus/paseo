@@ -64,5 +64,7 @@ function fetchProjectedChat(serverId: string, agentId: string) {
     direction: "tail",
     limit: 0,
     projection: "projected",
+    // The export is the whole record; chat pages only carry tool call previews.
+    fullToolCalls: true,
   });
 }

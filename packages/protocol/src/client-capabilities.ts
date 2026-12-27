@@ -56,6 +56,14 @@ export const CLIENT_CAPS = {
   // update subscriptions, because older apps auto-open a tab for every replicated root agent.
   backgroundAgents: "background_agents",
   browserHost: "browser_host",
+  // Timeline pages send tool calls with their output fields cut to a short preview
+  // (`detailPreview: true`); the client fetches the full call with
+  // `agent.timeline.tool_call_detail.request` when the user opens it.
+  toolCallDetailOnDemand: "tool_call_detail_on_demand",
+  // Live tool call events carry `metadata.mcpAppHtmlRef` (a content hash) instead of the MCP App
+  // HTML, which repeats on every call of a tool; the client fetches each HTML once with
+  // `agent.mcp_app_html.request`.
+  mcpAppHtmlRefs: "mcp_app_html_refs",
 } as const;
 
 export type ClientCapability = (typeof CLIENT_CAPS)[keyof typeof CLIENT_CAPS];

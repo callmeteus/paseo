@@ -1356,3 +1356,37 @@ it("retains semantic agent messages across disk-cache reconstruction", async () 
   await writer.flush();
   expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(value);
 });
+
+it("keeps a tool call preview a preview across disk-cache reconstruction", async () => {
+  // Without the flag a reloaded chat would show cut outputs as if they were whole.
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const value = timeline();
+  value.items = [
+    {
+      kind: "tool_call",
+      id: "preview",
+      timestamp: new Date(1),
+      timelineCursor: { epoch: "epoch-1", seq: 12 },
+      payload: {
+        source: "agent",
+        data: {
+          provider: "codex",
+          callId: "preview",
+          name: "Bash",
+          status: "completed",
+          error: null,
+          detail: {
+            type: "shell",
+            command: "cat big.log",
+            output: "first lines…[truncated 40 KB]",
+          },
+          detailPreview: true,
+        },
+      },
+    },
+  ];
+  writer.commitTimeline(SERVER_ID, "agent-1", value);
+  await writer.flush();
+  expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(value);
+});

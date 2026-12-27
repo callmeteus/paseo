@@ -466,6 +466,8 @@ function serializeAgentToolCall(data: AgentToolCallData): StoredToolCall {
     detail: data.detail,
     ...(data.metadata ? { metadata: data.metadata } : {}),
     ...(data.agentMessage ? { agentMessage: data.agentMessage } : {}),
+    // A cached preview must still fetch the whole call when opened after a reload.
+    ...(data.detailPreview ? { detailPreview: true } : {}),
   };
   switch (data.status) {
     case "running":
@@ -650,6 +652,7 @@ function deserializeBuiltinTimelineItem(
             detail: tool.detail,
             ...(tool.metadata ? { metadata: tool.metadata } : {}),
             ...(tool.agentMessage ? { agentMessage: tool.agentMessage } : {}),
+            ...(tool.detailPreview ? { detailPreview: true } : {}),
           },
         },
       };

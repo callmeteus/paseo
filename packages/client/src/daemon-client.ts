@@ -770,6 +770,8 @@ export interface FetchAgentTimelineOptions {
   limit?: number;
   projection?: FetchAgentTimelineProjection;
   mergeWindow?: boolean;
+  /** Whole tool calls even when this client takes page previews; for exports. */
+  fullToolCalls?: boolean;
   requestId?: string;
   timeout?: number;
 }
@@ -801,6 +803,16 @@ export type ChatSearchPayload = Extract<
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.list_prompts.response" }
+>["payload"];
+
+export type AgentMcpAppHtmlPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.mcp_app_html.response" }
+>["payload"];
+
+export type AgentTimelineToolCallDetailPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.timeline.tool_call_detail.response" }
 >["payload"];
 
 export type ProviderSubagentListPayload = Extract<
@@ -4288,6 +4300,7 @@ export class DaemonClient {
       ...(typeof options.limit === "number" ? { limit: options.limit } : {}),
       ...(options.projection ? { projection: options.projection } : {}),
       ...(options.mergeWindow === true ? { mergeWindow: true } : {}),
+      ...(options.fullToolCalls === true ? { fullToolCalls: true } : {}),
     });
 
     const payload = await this.sendRequest({
@@ -4383,6 +4396,67 @@ export class DaemonClient {
       options: { skipQueue: true },
       select: (response) =>
         response.type === "agent.timeline.list_prompts.response" &&
+        response.payload.requestId === requestId
+          ? response.payload
+          : null,
+    });
+    if (payload.error) {
+      throw new Error(payload.error);
+    }
+    return payload;
+  }
+
+  /** The MCP App HTML behind a tool call's `metadata.mcpAppHtmlRef`. */
+  async fetchMcpAppHtml(
+    agentId: string,
+    hash: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentMcpAppHtmlPayload> {
+    const requestId = this.createRequestId(options.requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.mcp_app_html.request",
+      requestId,
+      agentId,
+      hash,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      timeout: options.timeout,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.mcp_app_html.response" && response.payload.requestId === requestId
+          ? response.payload
+          : null,
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
+  /**
+   * The full tool call behind a timeline row marked `detailPreview`. Only daemons that sent such a
+   * row answer this, so callers ask only for rows that carry the flag.
+   */
+  async fetchToolCallDetail(
+    agentId: string,
+    callId: string,
+    options: { turnId?: string; requestId?: string; timeout?: number } = {},
+  ): Promise<AgentTimelineToolCallDetailPayload> {
+    const requestId = this.createRequestId(options.requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.timeline.tool_call_detail.request",
+      agentId,
+      requestId,
+      callId,
+      ...(options.turnId ? { turnId: options.turnId } : {}),
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      timeout: options.timeout,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.timeline.tool_call_detail.response" &&
         response.payload.requestId === requestId
           ? response.payload
           : null,

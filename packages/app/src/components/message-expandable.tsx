@@ -36,8 +36,10 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PlanCard } from "./plan-card";
 import { ToolCallDetailsContent } from "./tool-call-details";
 import { McpAppFrame } from "./mcp-app-frame";
+import { ToolCallFullDetails } from "./tool-call-full-details";
+import { useMcpAppHtml } from "./use-mcp-app-html";
+import type { ToolCallFullDetailKey } from "@/tool-calls/use-tool-call-full-detail";
 import {
-  readMcpAppHtml,
   readMcpAppResult,
   readMcpToolName,
   readUnknownDetail,
@@ -1227,6 +1229,20 @@ interface ToolCallProps {
   labelOverride?: string;
   /** Replaces the derived summary, such as a reasoning block's duration. */
   secondaryLabelOverride?: string;
+  /** Identify the call on its daemon, to fetch the whole call when the row is a preview. */
+  agentId?: string;
+  callId?: string;
+  turnId?: string;
+  /** The page sent this call with its outputs cut; opening it fetches the whole call. */
+  detailPreview?: boolean;
+}
+
+/** A preview always has more to show: the whole call is fetched when it opens. */
+function canOpenToolCallDetails(
+  hasDetails: boolean,
+  fullDetailKey: ToolCallFullDetailKey | null,
+): boolean {
+  return hasDetails || fullDetailKey !== null;
 }
 
 function isToolCallExpanded(hasMcpApp: boolean, inline: boolean, expanded: boolean): boolean {
@@ -1255,10 +1271,21 @@ export const ToolCall = memo(function ToolCall({
   maxDetailHeight = 400,
   labelOverride,
   secondaryLabelOverride,
+  agentId,
+  callId,
+  turnId,
+  detailPreview,
 }: ToolCallProps) {
   const { openToolCall } = useToolCallSheet();
+  const fullDetailKey = useMemo<ToolCallFullDetailKey | null>(
+    () =>
+      detailPreview && serverId && agentId && callId
+        ? { serverId, agentId, callId, ...(turnId ? { turnId } : {}) }
+        : null,
+    [detailPreview, serverId, agentId, callId, turnId],
+  );
   const [isExpanded, setIsExpanded] = useState(defaultExpanded ?? false);
-  const mcpAppHtml = readMcpAppHtml(metadata);
+  const mcpAppHtml = useMcpAppHtml({ serverId, agentId, metadata });
   const mcpToolName = readMcpToolName(metadata, toolName);
 
   const isMobile = useIsCompactFormFactor();
@@ -1323,6 +1350,7 @@ export const ToolCall = memo(function ToolCall({
         errorText: presentation.errorText,
         icon: presentation.icon,
         showLoadingSkeleton: presentation.isLoadingDetails,
+        ...(fullDetailKey ? { fullDetail: { fetchKey: fullDetailKey, status } } : {}),
       });
     } else {
       setIsExpanded((prev) => !prev);
@@ -1330,6 +1358,8 @@ export const ToolCall = memo(function ToolCall({
   }, [
     shouldRenderInline,
     openToolCall,
+    fullDetailKey,
+    status,
     toolName,
     presentation.detail,
     presentation.displayName,
@@ -1391,6 +1421,19 @@ export const ToolCall = memo(function ToolCall({
         </View>
       );
     }
+    if (fullDetailKey) {
+      return (
+        <ToolCallFullDetails
+          fetchKey={fullDetailKey}
+          toolName={toolName}
+          status={status}
+          previewDetail={presentation.detail}
+          errorText={presentation.errorText}
+          maxHeight={maxDetailHeight}
+          mcpAppFrameStyle={expandableBadgeStylesheet.mcpAppFrame}
+        />
+      );
+    }
     return (
       <ToolCallDetailsContent
         toolName={toolName}
@@ -1402,6 +1445,8 @@ export const ToolCall = memo(function ToolCall({
     );
   }, [
     shouldRenderInline,
+    fullDetailKey,
+    status,
     thinkingBody,
     showMcpApp,
     mcpAppHtml,
@@ -1426,6 +1471,8 @@ export const ToolCall = memo(function ToolCall({
     );
   }
 
+  const canOpenDetails = canOpenToolCallDetails(presentation.canOpenDetails, fullDetailKey);
+
   return (
     <ExpandableBadge
       testID="tool-call-badge"
@@ -1433,13 +1480,11 @@ export const ToolCall = memo(function ToolCall({
       secondaryLabel={secondaryLabelOverride ?? presentation.summary}
       icon={presentation.icon}
       isExpanded={isToolCallExpanded(showMcpApp, shouldRenderInline, isExpanded)}
-      onToggle={!showMcpApp && presentation.canOpenDetails ? handleToggle : undefined}
+      onToggle={!showMcpApp && canOpenDetails ? handleToggle : undefined}
       onOpenFile={handleOpenFile}
       onStop={onStop}
       renderDetails={
-        showMcpApp || (presentation.canOpenDetails && shouldRenderInline)
-          ? renderDetails
-          : undefined
+        showMcpApp || (canOpenDetails && shouldRenderInline) ? renderDetails : undefined
       }
       isLoading={status === "running" || status === "executing"}
       isError={status === "failed"}
@@ -1451,25 +1496,34 @@ export const ToolCall = memo(function ToolCall({
   );
 }, areToolCallPropsEqual);
 
+// Every prop that changes what the row shows. The inline-details callbacks are left out on
+// purpose: they are recreated by parents and only report state upward.
+const TOOL_CALL_COMPARED_PROPS = [
+  "toolName",
+  "serverId",
+  "agentMessage",
+  "args",
+  "result",
+  "error",
+  "status",
+  "detail",
+  "cwd",
+  "metadata",
+  "isLastInSequence",
+  "disableOuterSpacing",
+  "onOpenFilePath",
+  "onStop",
+  "defaultExpanded",
+  "forceInline",
+  "maxDetailHeight",
+  "labelOverride",
+  "secondaryLabelOverride",
+  "agentId",
+  "callId",
+  "turnId",
+  "detailPreview",
+] as const satisfies readonly (keyof ToolCallProps)[];
+
 function areToolCallPropsEqual(previous: ToolCallProps, next: ToolCallProps) {
-  if (previous.toolName !== next.toolName) return false;
-  if (previous.serverId !== next.serverId) return false;
-  if (previous.agentMessage !== next.agentMessage) return false;
-  if (previous.args !== next.args) return false;
-  if (previous.result !== next.result) return false;
-  if (previous.error !== next.error) return false;
-  if (previous.status !== next.status) return false;
-  if (previous.detail !== next.detail) return false;
-  if (previous.cwd !== next.cwd) return false;
-  if (previous.metadata !== next.metadata) return false;
-  if (previous.isLastInSequence !== next.isLastInSequence) return false;
-  if (previous.disableOuterSpacing !== next.disableOuterSpacing) return false;
-  if (previous.onOpenFilePath !== next.onOpenFilePath) return false;
-  if (previous.onStop !== next.onStop) return false;
-  if (previous.defaultExpanded !== next.defaultExpanded) return false;
-  if (previous.forceInline !== next.forceInline) return false;
-  if (previous.maxDetailHeight !== next.maxDetailHeight) return false;
-  if (previous.labelOverride !== next.labelOverride) return false;
-  if (previous.secondaryLabelOverride !== next.secondaryLabelOverride) return false;
-  return true;
+  return TOOL_CALL_COMPARED_PROPS.every((key) => previous[key] === next[key]);
 }

@@ -2,7 +2,11 @@ import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
 import { describe, expect, test } from "vitest";
 
 import type { AgentTimelineItem } from "./agent-sdk-types.js";
-import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
+import {
+  limitAgentTimelineItemContent,
+  previewToolCallForPage,
+  TOOL_CALL_PREVIEW_CHARS,
+} from "./agent-timeline-content.js";
 
 function serializedBytes(item: AgentTimelineItem): number {
   return Buffer.byteLength(JSON.stringify(item), "utf8");
@@ -144,5 +148,70 @@ describe("agent timeline content", () => {
       text: "r".repeat(1024 * 1024),
     });
     expect(limitAgentTimelineItemContent(item)).toBe(item);
+  });
+});
+
+describe("tool call page preview", () => {
+  test("keeps a small tool call as is", () => {
+    const item: AgentTimelineItem = {
+      type: "tool_call",
+      callId: "small",
+      name: "Bash",
+      status: "completed",
+      error: null,
+      detail: { type: "shell", command: "ls", output: "a\nb" },
+    };
+    expect(previewToolCallForPage(item)).toBe(item);
+  });
+
+  test("cuts an MCP result and keeps its arguments whole", () => {
+    const query = `SELECT * FROM orders WHERE id IN (${"1,".repeat(400)}1)`;
+    const item: AgentTimelineItem = {
+      type: "tool_call",
+      callId: "mcp",
+      name: "luckymaker-prod: lm_prod_mysql_select",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: { query },
+        output: { rows: Array.from({ length: 500 }, (_, id) => ({ id, note: "x".repeat(80) })) },
+      },
+    };
+    const preview = previewToolCallForPage(item);
+    if (preview.type !== "tool_call" || preview.detail.type !== "unknown") {
+      throw new Error("Expected an unknown tool call");
+    }
+    expect(preview.detailPreview).toBe(true);
+    expect(preview.detail.input).toEqual({ query });
+    expect(serializedBytes(preview)).toBeLessThan(serializedBytes(item) / 10);
+    expect(AgentTimelineItemPayloadSchema.safeParse(preview).success).toBe(true);
+  });
+
+  test("cuts each log of a worktree setup", () => {
+    const log = "y".repeat(TOOL_CALL_PREVIEW_CHARS * 5);
+    const item: AgentTimelineItem = {
+      type: "tool_call",
+      callId: "setup",
+      name: "worktree",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "worktree_setup",
+        worktreePath: "/tmp/wt",
+        branchName: "feature",
+        log,
+        commands: [
+          { index: 0, command: "npm ci", cwd: "/tmp/wt", log, status: "completed", exitCode: 0 },
+        ],
+      },
+    };
+    const preview = previewToolCallForPage(item);
+    if (preview.type !== "tool_call" || preview.detail.type !== "worktree_setup") {
+      throw new Error("Expected a worktree setup call");
+    }
+    expect(preview.detail.log.length).toBeLessThan(TOOL_CALL_PREVIEW_CHARS + 40);
+    expect(preview.detail.commands[0]?.log.length).toBeLessThan(TOOL_CALL_PREVIEW_CHARS + 40);
+    expect(preview.detail.commands[0]?.command).toBe("npm ci");
   });
 });
