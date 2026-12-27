@@ -36,7 +36,13 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PlanCard } from "./plan-card";
 import { ToolCallDetailsContent } from "./tool-call-details";
 import { McpAppFrame } from "./mcp-app-frame";
-import { mcpAppHasRenderableResult } from "./mcp-app-protocol";
+import {
+  readMcpAppHtml,
+  readMcpAppResult,
+  readMcpToolName,
+  readUnknownDetail,
+  shouldRenderMcpApp,
+} from "./mcp-app-detail";
 import { useToolCallSheet } from "./tool-call-sheet";
 import {
   ensureWebToolCallShimmerKeyframes,
@@ -1223,40 +1229,8 @@ interface ToolCallProps {
   secondaryLabelOverride?: string;
 }
 
-function readUnknownDetail(detail: ToolCallDetail | undefined): {
-  input: unknown;
-  result: unknown;
-} {
-  return detail?.type === "unknown"
-    ? { input: detail.input, result: detail.output }
-    : { input: null, result: null };
-}
-
-function readMcpToolName(metadata: Record<string, unknown> | undefined, fallback: string): string {
-  return typeof metadata?.mcpToolName === "string" ? metadata.mcpToolName : fallback;
-}
-
 function isToolCallExpanded(hasMcpApp: boolean, inline: boolean, expanded: boolean): boolean {
   return hasMcpApp ? inline : inline && expanded;
-}
-
-function readMcpAppHtml(metadata: Record<string, unknown> | undefined): string | null {
-  const value = metadata?.mcpAppHtml;
-  return typeof value === "string" && /<html[\s>]/i.test(value) ? value : null;
-}
-
-function readMcpAppResult(metadata: Record<string, unknown> | undefined): unknown {
-  return metadata?.mcpAppResult;
-}
-
-function shouldRenderMcpApp(
-  html: string | null,
-  status: ToolCallProps["status"],
-  result: unknown,
-): boolean {
-  if (!html) return false;
-  if (status === "running" || status === "executing") return true;
-  return mcpAppHasRenderableResult(result);
 }
 
 export const ToolCall = memo(function ToolCall({
