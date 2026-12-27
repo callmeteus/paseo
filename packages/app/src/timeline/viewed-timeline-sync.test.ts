@@ -1852,3 +1852,32 @@ test("a hung reconnect freshness check re-asks once, then reports a sync error",
     vi.useRealTimers();
   }
 });
+
+test("the retry button after a hung freshness check asks the daemon again", async () => {
+  vi.useFakeTimers();
+  try {
+    const world = new TimelineWorld(undefined, true);
+    world.cursors.set("a-visible", { epoch: "epoch-a", endSeq: 5 });
+    world.show("panes", ["a-visible"]);
+    world.sync.setConnected(true);
+    (await world.nextMembership()).succeed({ "a-visible": "current" });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("ready"));
+
+    // Reconnect over a subscription that never answers, through both stale timeouts.
+    world.sync.setConnected(false);
+    world.sync.setConnected(true);
+    await world.nextMembership();
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_STALE_MS + 1);
+    await world.nextMembership();
+    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_STALE_MS + 1);
+    expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("error");
+
+    // No catch-up failed, so before the fix the retry returned early and nothing was asked.
+    world.sync.retryVisibleAgentTimeline("a-visible");
+    expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("retrying");
+    (await world.nextMembership()).succeed({ "a-visible": "current" });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a-visible")).toBe("ready"));
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -752,6 +752,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       notifyListeners();
       return;
     }
+    // The error shows a retry button. No catch-up failed here, so only this flag lets
+    // retryVisibleAgentTimeline ask the daemon again; without it the button did nothing and the
+    // only way out was reloading the tab.
+    membershipNeedsRetry = true;
     setVisibilityCatchUpError([agentId], new Error("Timeline freshness check timed out"));
   };
 
@@ -1076,6 +1080,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     manualRetries.add(agentId);
     notifyListeners();
     if (membershipRetryable) {
+      // A subscription that hung may still answer later; the new generation makes it stale.
+      membershipGeneration += 1;
       void reconcileMembership();
       return;
     }
