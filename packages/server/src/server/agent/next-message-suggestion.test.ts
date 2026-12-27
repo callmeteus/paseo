@@ -67,4 +67,21 @@ describe("suggestNextMessageForAgent", () => {
     });
     expect(result).toBeNull();
   });
+
+  test("gives up on a generation that never finishes", async () => {
+    // A provider turn that never ends must not hold the request (and its process) forever.
+    const untilAborted = (signal: AbortSignal | undefined) =>
+      new Promise<never>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    const generate = vi.fn((options: { signal?: AbortSignal }) => untilAborted(options.signal));
+    const result = await suggestNextMessageForAgent({
+      agentManager: fakeManager([{ type: "user_message", text: "oi" }]),
+      agentId: "agent-1",
+      logger,
+      timeoutMs: 20,
+      deps: { generate: generate as never },
+    });
+    expect(result).toBeNull();
+  });
 });

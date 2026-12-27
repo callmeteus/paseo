@@ -25,6 +25,12 @@ interface BranchNameGeneratorLogger {
   error: (obj: object, msg?: string) => void;
 }
 
+/**
+ * Naming retries up to three structured runs. Past this, the internal run is canceled so a
+ * provider that never finishes its turn cannot keep its process and the temp cwd alive.
+ */
+export const CHAT_TITLE_GENERATION_TIMEOUT_MS = 120_000;
+
 export interface GenerateBranchNameFromFirstAgentContextOptions {
   agentManager: AgentManager;
   cwd: string;
@@ -38,6 +44,7 @@ export interface GenerateBranchNameFromFirstAgentContextOptions {
   };
   firstAgentContext: FirstAgentContext | undefined;
   logger: BranchNameGeneratorLogger;
+  timeoutMs?: number;
   deps?: {
     generateStructuredAgentResponseWithFallback?: typeof generateStructuredAgentResponseWithFallback;
   };
@@ -135,6 +142,7 @@ export async function generateBranchNameFromFirstAgentContext(
       persistSession: false,
       paseoTools: "none",
       logger: options.logger,
+      signal: AbortSignal.timeout(options.timeoutMs ?? CHAT_TITLE_GENERATION_TIMEOUT_MS),
       agentConfigOverrides: {
         title: "Branch name generator",
         internal: true,

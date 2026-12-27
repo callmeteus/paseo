@@ -15,6 +15,13 @@ interface Logger extends StructuredGenerationLogger {
 
 const MAX_TRANSCRIPT_CHARS = 12_000;
 
+/**
+ * The app stops waiting after 2 minutes (DaemonClient.suggestNextMessage). Ending the internal
+ * run before that keeps a provider that never finishes its turn from holding the request, and
+ * its process, for the life of the daemon.
+ */
+export const NEXT_MESSAGE_SUGGESTION_TIMEOUT_MS = 90_000;
+
 function buildPrompt(transcript: string): string {
   return [
     "You predict the single most likely next message the user would type to this coding agent.",
@@ -57,6 +64,7 @@ export async function suggestNextMessageForAgent(input: {
   agentManager: AgentManager;
   agentId: string;
   logger: Logger;
+  timeoutMs?: number;
   deps?: {
     generate?: typeof generateStructuredAgentResponseWithFallback;
   };
@@ -82,6 +90,7 @@ export async function suggestNextMessageForAgent(input: {
       ],
       persistSession: false,
       logger: input.logger,
+      signal: AbortSignal.timeout(input.timeoutMs ?? NEXT_MESSAGE_SUGGESTION_TIMEOUT_MS),
       agentConfigOverrides: {
         title: "Next message suggestion",
         internal: true,
