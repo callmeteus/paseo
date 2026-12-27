@@ -11,7 +11,7 @@ const projectionCache = new WeakMap<
 >();
 
 function sourceToolCallTimelineItem(data: AgentToolCallData): ToolCallTimelineItem {
-  const { callId, name, status, error, detail, metadata, agentMessage } = data;
+  const { callId, name, status, error, detail, metadata, agentMessage, detailPreview } = data;
   const base = {
     type: "tool_call" as const,
     callId,
@@ -19,6 +19,8 @@ function sourceToolCallTimelineItem(data: AgentToolCallData): ToolCallTimelineIt
     detail,
     ...(metadata ? { metadata } : {}),
     ...(agentMessage ? { agentMessage } : {}),
+    // Lets useWholeToolCallTransform give a claiming plugin the whole call instead.
+    ...(detailPreview ? { detailPreview } : {}),
   };
   switch (status) {
     case "running":
@@ -96,6 +98,7 @@ function transformSourceItem(
     item: cloneAndFreeze(source),
     phase,
     sourceId: item.id,
+    ...(item.turnId ? { turnId: item.turnId } : {}),
   });
   if (transformed === undefined) return [item];
   return transformed.map((pluginItem) => {

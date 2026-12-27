@@ -15,6 +15,8 @@ export interface TimelineItemTransformInput {
   item: AgentTimelineItem;
   phase: "streaming" | "complete";
   sourceId: string;
+  /** The source row's turn; identifies a previewed tool call on the daemon. Not given to plugins. */
+  turnId?: string;
 }
 
 export type TimelineItemTransform = (

@@ -24,6 +24,10 @@ type SettledState = Exclude<ToolCallFullDetailState, { status: "loading" }>;
 const MAX_CACHED_CALLS = 100;
 const settled = new Map<string, SettledState>();
 const inFlight = new Map<string, Promise<SettledState>>();
+// Bumped when a call settles into the cache, so projections that read it synchronously redo.
+// Errors are not cached and do not bump it: a projection that retried on every error would loop.
+let version = 0;
+const listeners = new Set<() => void>();
 
 function cacheKey(key: ToolCallFullDetailKey): string {
   return JSON.stringify([key.serverId, key.agentId, key.turnId ?? null, key.callId]);
@@ -38,6 +42,28 @@ function remember(id: string, state: SettledState): void {
     const oldest = settled.keys().next().value;
     if (oldest !== undefined) settled.delete(oldest);
   }
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+/** The whole call if it is already cached; never requests it. */
+export function readToolCallFullDetail(key: ToolCallFullDetailKey): SettledState | undefined {
+  return settled.get(cacheKey(key));
+}
+
+/** Requests the whole call unless it is cached or already on its way. */
+export function requestToolCallFullDetail(key: ToolCallFullDetailKey): void {
+  if (settled.has(cacheKey(key))) return;
+  void load(key);
+}
+
+export function subscribeToolCallFullDetails(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getToolCallFullDetailsVersion(): number {
+  return version;
 }
 
 async function fetchFullDetail(key: ToolCallFullDetailKey): Promise<SettledState> {
