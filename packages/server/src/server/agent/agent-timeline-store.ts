@@ -30,6 +30,10 @@ function cloneRow<T extends AgentTimelineRow>(row: T): T {
 export class InMemoryAgentTimelineStore {
   private readonly states = new Map<string, AgentTimelineState>();
 
+  agentIds(): string[] {
+    return [...this.states.keys()];
+  }
+
   has(agentId: string): boolean {
     return this.states.has(agentId);
   }
@@ -115,6 +119,12 @@ export class InMemoryAgentTimelineStore {
       nextSeq: state.nextSeq,
     });
     return removed.map(cloneRow);
+  }
+
+  /** Everything initialize() needs to rebuild this timeline with the same epoch and seqs. */
+  exportState(agentId: string): { epoch: string; nextSeq: number; rows: ProjectedTimelineRow[] } {
+    const state = this.requireState(agentId);
+    return { epoch: state.epoch, nextSeq: state.nextSeq, rows: state.projection.getRows() };
   }
 
   getHead(agentId: string): { epoch: string; seq: number } {

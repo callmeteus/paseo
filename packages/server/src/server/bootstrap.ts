@@ -2457,6 +2457,12 @@ export async function createPaseoDaemon(
     // Save intent before closing runtimes so the next daemon can continue running work.
     await restartRecovery.captureRunningAgents();
     await closeAllAgents(logger, agentManager);
+    // Every timeline is retained and closed now; the next daemon opens these chats from disk.
+    await withTimeout({
+      promise: agentManager.snapshotRetainedTimelines(),
+      timeoutMs: TIMELINE_SNAPSHOT_TIMEOUT_MS,
+      label: "snapshot closed timelines",
+    }).catch((error) => logger.warn({ err: error }, "Timeline snapshots did not finish"));
     await withTimeout({
       promise: pluginRuntime.drainEvents(),
       timeoutMs: AGENT_CLOSE_TIMEOUT_MS,
@@ -2529,6 +2535,8 @@ export async function createPaseoDaemon(
  * shutdown runs next and rejects the request that was still pending.
  */
 const AGENT_CLOSE_TIMEOUT_MS = 5_000;
+// Gzipping a long chat's timeline takes about a second; a missed snapshot only costs a slower open.
+const TIMELINE_SNAPSHOT_TIMEOUT_MS = 15_000;
 
 async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promise<void> {
   const agents = agentManager.listAgents({ includeInternal: true });

@@ -164,6 +164,11 @@ import {
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { hashMcpAppHtml } from "./mcp-app-html-store.js";
 import {
+  discardTimelineSnapshot,
+  takeTimelineSnapshot,
+  writeTimelineSnapshot,
+} from "./timeline-snapshots.js";
+import {
   AgentRunState,
   type ForegroundPromptStart,
   type ForegroundTurnWaiter,
@@ -2094,6 +2099,46 @@ export class AgentManager {
   }
 
   /**
+   * Restores a closed agent's timeline from the snapshot the previous daemon wrote, so its chat
+   * opens without resuming the provider. The snapshot is consumed. False when the timeline is
+   * already in memory or there is no usable snapshot.
+   */
+  async restoreTimelineSnapshot(id: string): Promise<boolean> {
+    if (!this.paseoHome || this.timelineStore.has(id) || this.agents.has(id)) return false;
+    const snapshot = await takeTimelineSnapshot(this.paseoHome, id);
+    // The agent may have loaded while the file was read; its own timeline wins.
+    if (!snapshot || this.timelineStore.has(id)) return false;
+    this.timelineStore.initialize(id, {
+      rows: snapshot.rows,
+      epoch: snapshot.epoch,
+      nextSeq: snapshot.nextSeq,
+    });
+    return true;
+  }
+
+  /** Writes the timeline of a closed, user-visible agent; see timeline-snapshots.ts. */
+  private async snapshotClosedTimeline(id: string): Promise<void> {
+    if (!this.paseoHome || this.agents.has(id) || !this.timelineStore.has(id)) return;
+    const record = await this.registry?.get(id);
+    if (!record || record.internal || record.archivedAt) return;
+    const state = this.timelineStore.exportState(id);
+    if (state.rows.length === 0) return;
+    await writeTimelineSnapshot(this.paseoHome, { agentId: id, ...state });
+  }
+
+  /**
+   * Snapshots every retained timeline. Shutdown runs it after closing all agents, so the next
+   * daemon opens these chats from disk while their providers resume in the background.
+   */
+  async snapshotRetainedTimelines(): Promise<void> {
+    for (const id of this.timelineStore.agentIds()) {
+      await this.snapshotClosedTimeline(id).catch((error: unknown) => {
+        this.logger.warn({ err: error, agentId: id }, "Failed to snapshot a closed timeline");
+      });
+    }
+  }
+
+  /**
    * MCP App HTML with this content hash from the agent's loaded timeline. Live events send a
    * hash instead of the HTML; this answers a hash the daemon-wide store no longer holds.
    */
@@ -2242,6 +2287,23 @@ export class AgentManager {
   /** The timeline head of a loaded agent, or null when this agent is not loaded. Never loads. */
   getLoadedTimelineHead(id: string): { epoch: string; seq: number } | null {
     return this.getAgent(id) ? this.timelineStore.getHead(id) : null;
+  }
+
+  /**
+   * A page from a timeline kept in memory after its runtime was collected (closing keeps the
+   * rows). Serving it resumes nothing; null when the agent is live or its rows are gone.
+   *
+   * Without this, opening such a chat resumed the provider before answering: for Cursor a CLI
+   * spawn and a `session/load` replay of the whole chat, measured at 12 to 17 s, only to serve
+   * rows that were already here.
+   */
+  fetchRetainedTimeline(
+    id: string,
+    options?: AgentTimelineFetchOptions,
+  ): AgentTimelineFetchResult | null {
+    if (this.getAgent(id) || !this.timelineStore.has(id)) return null;
+    const result = this.timelineStore.fetch(id, options);
+    return { ...result, rows: result.rows.map(stripInjectedFromTimelineRow) };
   }
 
   fetchTimeline(id: string, options?: AgentTimelineFetchOptions): AgentTimelineFetchResult {
@@ -3149,9 +3211,21 @@ export class AgentManager {
           // releases this barrier, so the waiting prompt keeps the existing runtime.
           this.collectingRuntimes.add(agent.id);
           try {
-            return await this.runLifecycleMutation(agent.id, () =>
+            const closed = await this.runLifecycleMutation(agent.id, () =>
               this.closeAgentRuntime(agent.id, () => isEligible() && revalidate()),
             );
+            // The rows stay in memory; the snapshot is for a daemon restart before it reopens.
+            if (closed) {
+              this.trackBackgroundTask(
+                this.snapshotClosedTimeline(agent.id).catch((error: unknown) => {
+                  this.logger.warn(
+                    { err: error, agentId: agent.id },
+                    "Failed to snapshot a closed timeline",
+                  );
+                }),
+              );
+            }
+            return closed;
           } finally {
             this.collectingRuntimes.delete(agent.id);
           }
@@ -6762,8 +6836,12 @@ export class AgentManager {
       | undefined;
   }): Promise<{ durableTimelineHasRows: boolean }> {
     const { agentId, now, options } = params;
-    const timelineAlreadyPrimed = this.timelineStore.has(agentId);
     const explicitTimelineSeed = buildExplicitTimelineSeedForRegister(now, options);
+    // A loading agent never leaves a snapshot behind: once it runs, a later snapshot would be stale.
+    if (explicitTimelineSeed || !(await this.restoreTimelineSnapshot(agentId))) {
+      if (this.paseoHome) await discardTimelineSnapshot(this.paseoHome, agentId).catch(() => {});
+    }
+    const timelineAlreadyPrimed = this.timelineStore.has(agentId);
     const shouldSeedFromDurable =
       !explicitTimelineSeed && !this.timelineStore.has(agentId) && this.durableTimelineStore;
     const durableTimelineSeed = shouldSeedFromDurable

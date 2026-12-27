@@ -10426,6 +10426,26 @@ export class Session {
       };
     }
 
+    if (!liveSnapshot && storedRecord && !storedRecord.archivedAt) {
+      // After a restart the rows come from the snapshot the previous daemon wrote on close.
+      await this.agentManager.restoreTimelineSnapshot(input.agentId);
+      const retained = this.agentManager.fetchRetainedTimeline(input.agentId, {
+        direction: input.direction,
+        cursor: input.cursor,
+        limit: input.pageLimit,
+        wholeTurns: input.wholeTurns,
+      });
+      if (retained) {
+        // The rows are here; the provider can catch up after the page is on screen.
+        this.loadAgentInBackground(input.agentId);
+        return {
+          agentPayload: this.buildStoredAgentPayload(storedRecord),
+          provider: storedRecord.provider,
+          timeline: retained,
+        };
+      }
+    }
+
     let snapshot = await ensureAgentLoaded(input.agentId, {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
@@ -10446,6 +10466,22 @@ export class Session {
         wholeTurns: input.wholeTurns,
       }),
     };
+  }
+
+  /**
+   * Resumes an agent whose page was served from retained rows. Reconciling on resume appends what
+   * the provider gained while the runtime was closed, and broadcasting delivers those rows live.
+   */
+  private loadAgentInBackground(agentId: string): void {
+    void ensureAgentLoaded(agentId, {
+      agentManager: this.agentManager,
+      agentStorage: this.agentStorage,
+      logger: this.sessionLogger,
+      purpose: "history",
+      broadcastTimeline: true,
+    }).catch((error: unknown) => {
+      this.sessionLogger.warn({ err: error, agentId }, "Background agent load after a page failed");
+    });
   }
 
   private async handleFetchAgentTimelineRequest(

@@ -1,10 +1,10 @@
 import type { AgentStreamEvent, AgentSessionConfig } from "./agent/agent-sdk-types.js";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { createPersistedWorkspaceRecord } from "./workspace-registry.js";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test } from "vitest";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { DaemonClient, type WebSocketLike } from "@getpaseo/client/internal/daemon-client";
@@ -1002,4 +1002,142 @@ test("live tool call events send MCP App HTML by reference to clients that fetch
   await daemon.daemon.agentManager.appendTimelineItem(agent.id, mcpCall("call-2", otherHtml));
   expect((await withRefs.client.fetchMcpAppHtml(agent.id, sha(otherHtml))).html).toBe(otherHtml);
   expect((await withRefs.client.fetchMcpAppHtml(agent.id, sha("nothing"))).html).toBeNull();
+});
+
+test("a chat whose runtime was collected opens from its retained rows without waiting to resume", async () => {
+  // Resuming a long Cursor chat spawns its CLI and replays it (12 to 17 s in production).
+  const resumeStarted: string[] = [];
+  let releaseResume!: () => void;
+  const resumeGate = new Promise<void>((resolve) => {
+    releaseResume = resolve;
+  });
+  // Holds every runtime start once the first chat exists, so the page cannot wait on one.
+  let holdStarts = false;
+  class SlowResumeClient extends MockLoadTestAgentClient {
+    override async resumeSession(...args: Parameters<MockLoadTestAgentClient["resumeSession"]>) {
+      if (holdStarts) {
+        resumeStarted.push("resume");
+        await resumeGate;
+      }
+      return super.resumeSession(...args);
+    }
+    override async createSession(...args: Parameters<MockLoadTestAgentClient["createSession"]>) {
+      if (holdStarts) {
+        resumeStarted.push("resume");
+        await resumeGate;
+      }
+      return super.createSession(...args);
+    }
+  }
+  await daemon.close();
+  daemon = await createTestPaseoDaemon({
+    isDev: true,
+    agentClients: { mock: new SlowResumeClient() },
+  });
+  const connected = await connect({
+    clientId: "retained-open",
+    selective: true,
+    ownedSubscriptions: true,
+  });
+  const agent = await connected.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "Collected",
+    model: "ten-second-stream",
+  });
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "assistant_message",
+    text: "Kept after the runtime closed",
+  });
+  await daemon.daemon.agentManager.closeAgent(agent.id);
+  expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+  holdStarts = true;
+  onTestFinished(() => releaseResume());
+
+  const page = await connected.client.fetchAgentTimeline(agent.id, { direction: "tail" });
+
+  expect(
+    page.entries.some(
+      (entry) =>
+        entry.item.type === "assistant_message" &&
+        entry.item.text === "Kept after the runtime closed",
+    ),
+  ).toBe(true);
+  // The page came back while the runtime start it triggered is still held.
+  await expect.poll(() => resumeStarted.length, { timeout: 5_000 }).toBe(1);
+  expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+  releaseResume();
+  await expect
+    .poll(() => daemon.daemon.agentManager.getAgent(agent.id) !== null, { timeout: 5_000 })
+    .toBe(true);
+});
+
+test("after a restart a closed chat opens from the snapshot the previous daemon wrote", async () => {
+  const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-snapshot-"));
+  await startDaemonWithMockAgents({ paseoHomeRoot, cleanup: false });
+  const before = await connect({
+    clientId: "snapshot-before",
+    selective: true,
+    ownedSubscriptions: true,
+  });
+  const agent = await before.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "Survives restarts",
+    model: "ten-second-stream",
+  });
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "assistant_message",
+    text: "Written before the restart",
+  });
+  const first = await before.client.fetchAgentTimeline(agent.id, { direction: "tail" });
+  before.close();
+  await before.client.close();
+
+  // The next daemon holds every runtime start, so the page can only come from the snapshot.
+  let releaseStarts!: () => void;
+  const startsGate = new Promise<void>((resolve) => {
+    releaseStarts = resolve;
+  });
+  onTestFinished(() => releaseStarts());
+  class HeldStartClient extends MockLoadTestAgentClient {
+    override async resumeSession(...args: Parameters<MockLoadTestAgentClient["resumeSession"]>) {
+      await startsGate;
+      return super.resumeSession(...args);
+    }
+    override async createSession(...args: Parameters<MockLoadTestAgentClient["createSession"]>) {
+      await startsGate;
+      return super.createSession(...args);
+    }
+  }
+  await daemon.close();
+  daemon = await createTestPaseoDaemon({
+    isDev: true,
+    agentClients: { mock: new HeldStartClient() },
+    paseoHomeRoot,
+    cleanup: true,
+  });
+  const after = await connect({
+    clientId: "snapshot-after",
+    selective: true,
+    ownedSubscriptions: true,
+  });
+
+  const page = await after.client.fetchAgentTimeline(agent.id, { direction: "tail" });
+
+  expect(page.epoch).toBe(first.epoch);
+  expect(
+    page.entries.some(
+      (entry) =>
+        entry.item.type === "assistant_message" && entry.item.text === "Written before the restart",
+    ),
+  ).toBe(true);
+  expect(daemon.daemon.agentManager.getAgent(agent.id)).toBeNull();
+  // The snapshot was consumed, so a later crash cannot bring back this state.
+  const snapshotFile = path.join(daemon.paseoHome, "timeline-snapshots", `${agent.id}.json.gz`);
+  await expect(readFile(snapshotFile)).rejects.toThrow();
+  releaseStarts();
+  await expect
+    .poll(() => daemon.daemon.agentManager.getAgent(agent.id) !== null, { timeout: 5_000 })
+    .toBe(true);
 });
