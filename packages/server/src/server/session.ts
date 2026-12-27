@@ -4040,6 +4040,36 @@ export class Session {
     }
   }
 
+  private handleEventSubscriptionRequest(
+    msg: Extract<SessionInboundMessage, { type: "session.events.set_subscription.request" }>,
+    source?: object,
+  ): Promise<void> | undefined {
+    const owner = this.delivery.begin("events", undefined, async (id) => {
+      this.eventSubscriptions.delete(id);
+      this.refreshObservationProducers();
+      if (msg.events.includes("checkout_status_update"))
+        await this.reconcileWorkspaceGitObservers();
+    });
+    this.eventSubscriptions.set(owner.id, {
+      owner,
+      events: new Set(msg.events),
+      notifications: msg.notifications === true,
+    });
+    this.emitForSource(
+      {
+        type: "session.events.set_subscription.response",
+        payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+      },
+      source,
+    );
+    this.refreshObservationProducers();
+    if (!msg.events.includes("checkout_status_update")) return undefined;
+    return this.reconcileWorkspaceGitObservers().catch(async (error) => {
+      await owner.release();
+      throw error;
+    });
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -4065,32 +4095,8 @@ export class Session {
         return this.handleAgentBackgroundWorkGetOutputRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
-      case "session.events.set_subscription.request": {
-        const owner = this.delivery.begin("events", undefined, async (id) => {
-          this.eventSubscriptions.delete(id);
-          this.refreshObservationProducers();
-          if (msg.events.includes("checkout_status_update"))
-            await this.reconcileWorkspaceGitObservers();
-        });
-        this.eventSubscriptions.set(owner.id, {
-          owner,
-          events: new Set(msg.events),
-          notifications: msg.notifications === true,
-        });
-        this.emitForSource(
-          {
-            type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
-          },
-          source,
-        );
-        this.refreshObservationProducers();
-        if (!msg.events.includes("checkout_status_update")) return undefined;
-        return this.reconcileWorkspaceGitObservers().catch(async (error) => {
-          await owner.release();
-          throw error;
-        });
-      }
+      case "session.events.set_subscription.request":
+        return this.handleEventSubscriptionRequest(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
