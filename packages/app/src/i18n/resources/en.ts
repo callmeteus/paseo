@@ -159,6 +159,7 @@ export const en = {
       fullscreen: "Fullscreen",
       exitFullscreen: "Exit fullscreen",
       focusHint: "{{shortcut}} to focus",
+      acceptSuggestion: "Accept suggestion",
       addAttachment: "Add attachment",
       interruptAgent: "Interrupt agent",
       queueMessage: "Queue message",

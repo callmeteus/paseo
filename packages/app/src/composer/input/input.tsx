@@ -67,6 +67,9 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { useComposerHeight } from "./height";
+import { getTextInputNativeElement, INPUT_MIRROR_COMPUTED_STYLES } from "./input-mirror";
+import { SuggestionAccept } from "./suggestion-accept";
+import { offersSuggestionAcceptButton } from "./suggestion-accept-button";
 import { ComposerInputPresentation } from "./presentation";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
@@ -132,34 +135,6 @@ const SKILL_INPUT_COLOR = {
   color: "transparent",
   backgroundColor: "transparent",
 } as const;
-/**
- * Styles the web mirror copies from the real textarea before painting. The mirror
- * is the only visible text while a list, skill, or inline code is showing, so any drift here
- * puts the caret on the wrong character.
- */
-const SKILL_MIRROR_COMPUTED_STYLES = [
-  "fontFamily",
-  "fontSize",
-  "fontWeight",
-  "fontStyle",
-  "fontVariant",
-  "lineHeight",
-  "letterSpacing",
-  "wordSpacing",
-  "textTransform",
-  "textIndent",
-  "whiteSpace",
-  "wordWrap",
-  "overflowWrap",
-  "wordBreak",
-  "tabSize",
-  "textAlign",
-  "direction",
-  "paddingTop",
-  "paddingRight",
-  "paddingBottom",
-  "paddingLeft",
-] as const;
 const COMPOSER_INPUT_DATASET = { composerInput: "" } as const;
 
 export interface AttachmentMenuItem {
@@ -487,20 +462,41 @@ interface DesktopKeyPressContext {
   onAcceptSuggestedText?: () => void;
 }
 
+interface AcceptSuggestedTextInput {
+  suggestedText: string | null | undefined;
+  disabled: boolean;
+  inputText: string;
+  replaceText: (text: string, selection: { start: number; end: number }) => void;
+  onAcceptSuggestedText: (() => void) | undefined;
+}
+
+/** Fills an empty input with the suggestion. Tab and the touch accept button both land here. */
+function acceptSuggestedText(input: AcceptSuggestedTextInput): boolean {
+  const suggestion = input.suggestedText?.trim();
+  if (!suggestion || input.disabled) return false;
+  if (input.inputText.trim().length > 0) return false;
+  input.replaceText(suggestion, { start: suggestion.length, end: suggestion.length });
+  input.onAcceptSuggestedText?.();
+  return true;
+}
+
 function acceptSuggestionOnTab(
   event: WebTextInputKeyPressEvent,
   ctx: DesktopKeyPressContext,
   modifiers: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean },
 ): void {
-  const suggestion = ctx.suggestedText?.trim();
   const hasModifier = Boolean(
     modifiers.shiftKey || modifiers.metaKey || modifiers.ctrlKey || modifiers.altKey,
   );
-  if (!suggestion || ctx.disabled || hasModifier) return;
-  if (ctx.input.text.trim().length > 0) return;
-  event.preventDefault();
-  ctx.replaceText(suggestion, { start: suggestion.length, end: suggestion.length });
-  ctx.onAcceptSuggestedText?.();
+  if (hasModifier) return;
+  const accepted = acceptSuggestedText({
+    suggestedText: ctx.suggestedText,
+    disabled: ctx.disabled,
+    inputText: ctx.input.text,
+    replaceText: ctx.replaceText,
+    onAcceptSuggestedText: ctx.onAcceptSuggestedText,
+  });
+  if (accepted) event.preventDefault();
 }
 
 function handleDesktopKeyPressImpl(
@@ -562,12 +558,6 @@ function continueListOnEnter(
   if (!next) return;
   event.preventDefault();
   ctx.replaceText(next.text, next.selection);
-}
-
-function getTextInputNativeElement(current: ComposerTextInputHandle | null): HTMLElement | null {
-  if (!current) return null;
-  const native = typeof current.getNativeRef === "function" ? current.getNativeRef() : current;
-  return native instanceof HTMLElement ? native : null;
 }
 
 interface PasteImagesEffectArgs {
@@ -799,6 +789,9 @@ interface ComposerTextSurfaceProps {
   focusHintVisible: boolean;
   focusInputKeys: ShortcutChord | null | undefined;
   focusHintLabel: string;
+  /** The predicted message the placeholder shows while the input is empty. */
+  suggestion: string | null;
+  onAcceptSuggestion: () => void;
   chipEditor: boolean;
   undoBaseline?: InlineChipEditSnapshot | null;
   skillNames: readonly string[];
@@ -840,6 +833,16 @@ function skillMirrorStyle(style: EditingTextInputProps["style"]): TextStyle {
     textAlignVertical: "top",
     ...(isWeb ? { whiteSpace: "pre-wrap" as const, overflowWrap: "break-word" as const } : {}),
   };
+}
+
+/** The suggestion a touch composer offers to accept with a tap, or null when there is none. */
+function resolveAcceptableSuggestion(
+  props: ComposerTextSurfaceProps,
+  liveText: string,
+): string | null {
+  if (props.chipEditor || !props.editable || liveText.length > 0) return null;
+  if (!offersSuggestionAcceptButton(props.compact)) return null;
+  return props.suggestion;
 }
 
 function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElement {
@@ -907,6 +910,7 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
     },
     [syncSkillHighlightScroll],
   );
+  const acceptableSuggestion = resolveAcceptableSuggestion(props, liveText);
   const skillRanges = findSkillHighlightRanges(liveText, props.skillNames);
   const showMirror =
     !props.readOnly &&
@@ -926,7 +930,7 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
     const applyMirrorStyles = () => {
       const computed = window.getComputedStyle(input) as unknown as Record<string, string>;
       const mirrorStyle = mirror.style as unknown as Record<string, string>;
-      for (const property of SKILL_MIRROR_COMPUTED_STYLES) {
+      for (const property of INPUT_MIRROR_COMPUTED_STYLES) {
         mirrorStyle[property] = computed[property] ?? "";
       }
       mirrorStyle.width = `${input.clientWidth}px`;
@@ -1086,6 +1090,15 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
           autoFocus={props.autoFocus}
         />
       )}
+      {acceptableSuggestion !== null ? (
+        <SuggestionAccept
+          suggestion={acceptableSuggestion}
+          textInputStyle={props.textInputStyle}
+          inputRef={inputHandleRef}
+          compact={props.compact}
+          onAccept={props.onAcceptSuggestion}
+        />
+      ) : null}
       <FocusHint
         visible={props.focusHintVisible}
         focusInputKeys={props.focusInputKeys}
@@ -1804,6 +1817,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         updateLiveTextPresence,
       ],
     );
+
+    const acceptSuggestion = useCallback(() => {
+      acceptSuggestedText({
+        suggestedText,
+        disabled,
+        inputText: getComposerInputSnapshot(
+          textInputRef.current,
+          valueRef.current,
+          selectionRef.current,
+        ).text,
+        replaceText,
+        onAcceptSuggestedText,
+      });
+    }, [suggestedText, disabled, replaceText, onAcceptSuggestedText]);
 
     const listIndentHandlerId = useRef(
       `composer-list-indent:${Math.random().toString(36).slice(2)}`,
@@ -2593,6 +2620,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             focusHintLabel={t("composer.input.focusHint", {
               shortcut: focusInputKeys ? formatShortcut(focusInputKeys[0], getShortcutOs()) : "",
             })}
+            suggestion={!value && suggestedText?.trim() ? suggestedText : null}
+            onAcceptSuggestion={acceptSuggestion}
             chipEditor={chipEditor}
             undoBaseline={pasteUndoRef.current}
             skillNames={skillNames}
@@ -2630,6 +2659,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         chipEditor,
         liveTextSyncRef,
         suggestedText,
+        acceptSuggestion,
       ],
     );
     const toolbar = useMemo(

@@ -161,6 +161,7 @@ export const ar: TranslationResources = {
       fullscreen: "ملء الشاشة",
       exitFullscreen: "الخروج من ملء الشاشة",
       focusHint: "{{shortcut}}للتركيز",
+      acceptSuggestion: "قبول الاقتراح",
       addAttachment: "إضافة مرفق",
       interruptAgent: "عامل المقاطعة",
       queueMessage: "رسالة قائمة الانتظار",
