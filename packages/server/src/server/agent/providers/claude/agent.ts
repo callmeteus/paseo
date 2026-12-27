@@ -2500,6 +2500,18 @@ class ClaudeContextUsageState {
   }
 }
 
+/**
+ * A terminal event without a turn id reached no foreground waiter in the AgentManager, so every
+ * structured generation on Claude (chat titles, next message suggestions) never returned.
+ */
+function withTurnIdIfMissing<Event extends AgentStreamEvent>(
+  event: Event,
+  turnId: string | null,
+): Event {
+  if (!turnId || getAgentStreamEventTurnId(event) !== undefined) return event;
+  return { ...event, turnId };
+}
+
 class ClaudeAgentSession implements AgentSession {
   readonly provider = "claude" as const;
   readonly capabilities = CLAUDE_CAPABILITIES;
@@ -4547,13 +4559,16 @@ class ClaudeAgentSession implements AgentSession {
     }
     // Clear before notifying. A subscriber that starts the replacement turn
     // runs inside the notification, and startTurn rejects while this flag is set.
+    // The terminal event still names the turn it ends: notifySubscribers stamps the
+    // active turn id, which is already cleared here.
+    const turnId = this.activeForegroundTurnId;
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
     this.cancelCurrentTurn = null;
     this.activeTurnHasAssistantText = false;
     this.compactionMarkerOpen = false;
-    this.notifySubscribers(event);
+    this.notifySubscribers(withTurnIdIfMissing(event, turnId));
     this.syncTurnState("foreground turn terminal");
   }
 
@@ -4561,14 +4576,17 @@ class ClaudeAgentSession implements AgentSession {
     const hadForeground = Boolean(this.activeForegroundTurnId);
     let terminalSeen = false;
     for (const event of events) {
+      let notified = event;
       if (!terminalSeen && this.isTerminalTurnEvent(event) && this.activeForegroundTurnId) {
+        // Same as finishForegroundTurn: clear first, but keep the ended turn's id on the event.
+        notified = withTurnIdIfMissing(event, this.activeForegroundTurnId);
         this.activeForegroundTurnId = null;
         this.activeForegroundQuery = null;
         this.activeForegroundInput = null;
         this.cancelCurrentTurn = null;
         this.activeTurnHasAssistantText = false;
       }
-      this.notifySubscribers(event);
+      this.notifySubscribers(notified);
       terminalSeen ||= this.isTerminalTurnEvent(event);
     }
 

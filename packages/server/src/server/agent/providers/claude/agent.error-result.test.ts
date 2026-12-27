@@ -224,3 +224,20 @@ test.each([
   expect(terminal(next)).toMatchObject({ type: "turn_completed" });
   expect(assistantTexts(next)).toEqual(["Done."]);
 });
+
+test("terminal events name the turn they end", async () => {
+  // The AgentManager hands a terminal event only to waiters of its turn. Without the id,
+  // runAgent never returned on Claude and every chat title and suggestion leaked a process.
+  const turns = await runTurns([
+    { after: "Done.", isError: false },
+    { errorReply: LIMIT, isError: true },
+  ]);
+  for (const events of turns) {
+    const started = events.find((event) => event.type === "turn_started");
+    const ended = terminal(events);
+    expect(started && "turnId" in started ? started.turnId : undefined).toEqual(expect.any(String));
+    expect(ended && "turnId" in ended ? ended.turnId : undefined).toBe(
+      started && "turnId" in started ? started.turnId : "missing",
+    );
+  }
+});
