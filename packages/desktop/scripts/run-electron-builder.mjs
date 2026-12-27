@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { precompressAssets } from "../../../scripts/precompress-web-assets.mjs";
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultConfig = join(pkgRoot, "electron-builder.yml");
@@ -70,6 +71,16 @@ const childArgs = configPath ? ["--config", configPath, ...userArgs] : userArgs;
 if (!existsSync(electronBuilderCli)) {
   console.error(`[desktop] electron-builder CLI not found at ${electronBuilderCli}`);
   process.exit(1);
+}
+
+// electron-builder.yml copies ../app/dist to resources/app-dist, which the bundled daemon serves
+// to browsers on other devices, such as a phone over Tailscale. Without sidecars the main bundle
+// goes out raw at about 35 MB; brotli brings it to about 6 MB. Quality 9 takes 2 s on that bundle
+// against 41 s at the maximum, for a file 12% larger.
+const appDist = resolve(pkgRoot, "..", "app", "dist");
+if (configPath && existsSync(appDist)) {
+  console.log("[desktop] precompressing app-dist for the daemon web UI");
+  await precompressAssets(appDist, { brotliQuality: 9 });
 }
 
 const result = spawnSync(process.execPath, [electronBuilderCli, ...childArgs], {
