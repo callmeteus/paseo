@@ -23,7 +23,11 @@ These are restored on boot and are not open issues:
   provider.
 - Ported chats' pre-port conversation. The target provider session starts empty, so the rows live
   on the record as `portedTimeline` and are seeded when the agent loads. A record that lost them
-  (ports made before the rows were kept) is rebuilt once from the archived source agent.
+  (ports made before the rows were kept) is rebuilt once from the archived source agent. The
+  seed does not count as hydrated history: the turns after the port live only in the target
+  session, so the load replays them after the porting marker. Reconciliation compares provider
+  history with the rows after the last porting marker, because the rows before it were never in
+  that session.
 - Projects, workspaces, workspace labels (including the journaled compound commit), message
   queues, finish subscriptions, creation journal, schedules, push tokens, connected hosts, Hub
   relationship, semantic permissions, and the managed-process ledger.

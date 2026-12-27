@@ -1014,6 +1014,19 @@ function matchProviderTimelineRow(
   return "none";
 }
 
+/**
+ * The rows the current provider session can report. A port starts a new session, so the rows
+ * before the porting marker are not in its history, and matching from the first row made every
+ * ported chat diverge.
+ */
+function rowsSinceLastPort(rows: readonly AgentTimelineRow[]): readonly AgentTimelineRow[] {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const item = rows[index]?.item;
+    if (item?.type === "porting" && item.status === "completed") return rows.slice(index + 1);
+  }
+  return rows;
+}
+
 interface TimelineReconciliationPlan {
   appended: ProviderTimelineEntry[];
   diverged: boolean;
@@ -1294,10 +1307,10 @@ function resolveRegistrationTimelineSeed(input: {
     : null;
   return {
     seed: input.explicit ?? input.durable ?? portedSeed,
+    // Ported rows come from the previous provider. The target session's own turns are still
+    // in its history, so a chat seeded with only the ported rows must hydrate after them.
     hasRows:
-      input.timelineAlreadyPrimed ||
-      portedSeed !== null ||
-      (input.durable != null && (input.durable.nextSeq ?? 1) > 1),
+      input.timelineAlreadyPrimed || (input.durable != null && (input.durable.nextSeq ?? 1) > 1),
     portedRows,
   };
 }
@@ -6148,7 +6161,7 @@ export class AgentManager {
     const providerEntries = await this.collectProviderTimelineEntries(agent);
 
     const rows = this.timelineStore.has(agentId) ? this.timelineStore.getRows(agentId) : [];
-    const plan = planTimelineReconciliation(rows, providerEntries);
+    const plan = planTimelineReconciliation(rowsSinceLastPort(rows), providerEntries);
 
     if (plan.diverged) {
       this.logger.warn(

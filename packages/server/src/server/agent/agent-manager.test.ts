@@ -16408,6 +16408,48 @@ test("reconciliation refuses to append when provider history no longer matches",
   }
 });
 
+test("reconciling a ported chat compares provider history with the rows after the port", async () => {
+  const { manager, agentId, session, workdir } = await startMutableHistoryAgent();
+  try {
+    await manager.appendTimelineItem(agentId, { type: "user_message", text: "before the port" });
+    await manager.appendTimelineItem(agentId, {
+      type: "assistant_message",
+      text: "answered by the old provider",
+    });
+    await manager.appendTimelineItem(agentId, {
+      type: "porting",
+      status: "completed",
+      fromProvider: "claude",
+      toProvider: "codex",
+    });
+    await manager.appendTimelineItem(agentId, { type: "user_message", text: "after the port" });
+    // The target session started at the port, so its history has none of the earlier rows.
+    session.history = [
+      providerTimelineEvent({ type: "user_message", text: "after the port", messageId: "m1" }),
+      providerTimelineEvent({
+        type: "assistant_message",
+        text: "answered by the new provider",
+        messageId: "m2",
+      }),
+    ];
+
+    await expect(manager.reconcileTimelineFromProvider(agentId)).resolves.toEqual({
+      appended: 1,
+      diverged: false,
+    });
+    expect((await manager.getTimelineRows(agentId)).map((row) => row.item.type)).toEqual([
+      "user_message",
+      "assistant_message",
+      "porting",
+      "user_message",
+      "assistant_message",
+    ]);
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("opening a chat syncs provider history at most once per throttle window", async () => {
   const { manager, agentId, session, workdir } = await startMutableHistoryAgent();
   try {
@@ -18097,6 +18139,104 @@ test("a ported chat with no stored transcript recovers its history from the sour
   } finally {
     await manager.closeAgent(portedAgentId).catch(() => undefined);
     await manager.closeAgent(sourceAgentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("resuming a ported chat after a restart keeps the turns made after the port", async () => {
+  // The target session holds only what happened after the port.
+  class PostPortSession extends TestAgentSession {
+    override async *streamHistory(): AsyncGenerator<AgentStreamEvent> {
+      yield {
+        type: "timeline",
+        provider: "opencode",
+        item: { type: "user_message", text: "Now add a login button", messageId: "p1" },
+        timestamp: "2026-01-01T11:00:00.000Z",
+      };
+      yield {
+        type: "timeline",
+        provider: "opencode",
+        item: { type: "assistant_message", text: "Added it next to logout.", messageId: "p2" },
+        timestamp: "2026-01-01T11:01:00.000Z",
+      };
+    }
+  }
+  class PostPortClient extends TestAgentClient {
+    override async resumeSession(
+      _handle: AgentPersistenceHandle,
+      config?: Partial<AgentSessionConfig>,
+    ): Promise<AgentSession> {
+      return new PostPortSession({
+        provider: "opencode",
+        cwd: config?.cwd ?? process.cwd(),
+      } as AgentSessionConfig);
+    }
+  }
+
+  const portedAgentId = randomUUID();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-ported-resume-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { opencode: new PostPortClient("opencode") },
+    registry: storage,
+    logger,
+  });
+  await storage.upsert({
+    id: portedAgentId,
+    provider: "opencode",
+    cwd: workdir,
+    createdAt: "2026-01-01T10:06:00.000Z",
+    updatedAt: "2026-01-01T11:01:00.000Z",
+    labels: {},
+    lastStatus: "idle",
+    config: { model: "opencode-go/hy4-flash" },
+    persistence: { provider: "opencode", sessionId: "target-session", metadata: { cwd: workdir } },
+    migratedFrom: {
+      provider: "claude",
+      agentId: randomUUID(),
+      portedAt: "2026-01-01T10:06:00.000Z",
+    },
+    portedTimeline: [
+      {
+        seq: 1,
+        timestamp: "2026-01-01T10:00:00.000Z",
+        item: { type: "user_message", text: "Add a logout button", messageId: "m1" },
+      },
+      {
+        seq: 2,
+        timestamp: "2026-01-01T10:05:00.000Z",
+        item: { type: "assistant_message", text: "Added it to the header.", messageId: "m2" },
+      },
+      {
+        seq: 3,
+        timestamp: "2026-01-01T10:06:00.000Z",
+        item: {
+          type: "porting",
+          status: "completed",
+          fromProvider: "claude",
+          toProvider: "opencode",
+        },
+      },
+    ] as StoredAgentRecord["portedTimeline"],
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+
+  try {
+    await ensureAgentLoaded(portedAgentId, {
+      agentManager: manager,
+      agentStorage: storage,
+      logger,
+    });
+    expect((await manager.getTimelineRows(portedAgentId)).map((row) => row.item)).toEqual([
+      { type: "user_message", text: "Add a logout button", messageId: "m1" },
+      { type: "assistant_message", text: "Added it to the header.", messageId: "m2" },
+      { type: "porting", status: "completed", fromProvider: "claude", toProvider: "opencode" },
+      { type: "user_message", text: "Now add a login button", messageId: "p1" },
+      { type: "assistant_message", text: "Added it next to logout.", messageId: "p2" },
+    ]);
+    // Rebuilding the chat from its own provider is not new activity.
+    expect(manager.getAgent(portedAgentId)?.attention.requiresAttention).toBe(false);
+  } finally {
+    await manager.closeAgent(portedAgentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }
 });
