@@ -12,6 +12,15 @@ These are restored on boot and are not open issues:
   handles. Runtime sessions resume lazily when a chat is opened or prompted.
 - Provider history. A resumed agent rebuilds missed timeline rows from it. The client keeps an
   authoritative replica and re-pages catch-up after reconnect.
+- Closed agents' projected timelines, as `$PASEO_HOME/timeline-snapshots/{agent-id}.json.gz`
+  (`server/agent/timeline-snapshots.ts`). The daemon writes one when an idle runtime is collected
+  and for every agent at shutdown, and consumes it (reads and deletes) when the chat is opened or
+  the agent loads. Opening the chat serves the snapshot with its original epoch and seqs, so the
+  client's cursor stays valid, while the provider resumes and reconciles in the background.
+  Without it, the first page waited for the resume: for a long Cursor chat, a CLI spawn plus a
+  `session/load` replay of the whole chat, 12 to 17 s. A snapshot exists only while its agent is
+  closed, so a daemon that dies with the agent running leaves none and the chat rebuilds from the
+  provider.
 - Ported chats' pre-port conversation. The target provider session starts empty, so the rows live
   on the record as `portedTimeline` and are seeded when the agent loads. A record that lost them
   (ports made before the rows were kept) is rebuilt once from the archived source agent.

@@ -12,6 +12,18 @@ and rebuilds the projection when an agent resumes.
 
 Pagination bounds each read, not total resident history. Active and idle agents retain their
 projected transcript; archive releases it and later history reads rebuild it from the provider.
+A page for an agent whose runtime was collected is served from the retained rows, or from its
+snapshot after a restart, and the provider resumes in the background
+([daemon-restart-continuity.md](daemon-restart-continuity.md)).
+
+Pages keep each tool call small for clients that advertise `tool_call_detail_on_demand`: outputs
+are cut to a preview, the MCP App HTML and result are left out, and the row carries
+`detailPreview`. Opening the call fetches it whole with `agent.timeline.tool_call_detail.request`.
+Inputs and `unifiedDiff` stay whole, because collapsed summaries, the todo panel, and the "+N -M"
+counters read them. Live `agent_stream` tool calls for clients with `mcp_app_html_refs` carry
+`metadata.mcpAppHtmlRef`, a content hash, and the client fetches each app's HTML once with
+`agent.mcp_app_html.request`. A 13-turn chat measured 66 MB for its opening page before these
+changes, 44 MB of it one 28 KB app HTML repeated on 1,498 calls, and 0.18 MB after.
 Streaming overhead must remain proportional to the retained transcript. Cumulative text snapshots
 must be released after their deltas have been consumed.
 
