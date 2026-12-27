@@ -170,29 +170,74 @@ function mergeIdentityEntries(existing: WorkingEntry, entry: WorkingEntry): Work
   }
 }
 
+/**
+ * A plugin card keeps one row per identity, but an update that lands after a later turn began
+ * moves the card into that turn instead of rewriting it where it first appeared.
+ *
+ * Rewritten in place, the card's display span would reach from its first seq to the head, and a
+ * tail page must start at the first row of the span it lands in. One card updated across a long
+ * chat (IO Guard alerts did this) turned the 40-row tail into the whole chat: 5,558 rows and
+ * 55 MB for a single fetch, which a phone could not download inside the RPC timeout.
+ *
+ * The moved row takes the newest event's position (`seqStart`), so rows stay ordered by
+ * `seqStart` for before pages, and it keeps every source range, so forward pages still cover
+ * each seq without a gap.
+ */
+function relocatePluginEntry(existing: WorkingEntry, entry: WorkingEntry): WorkingEntry | null {
+  if (existing.item.type !== "plugin" || entry.item.type !== "plugin") return null;
+  return { ...entry, ...mergeIdentityMetadata(existing, entry, "identity") };
+}
+
+/** Index of the row that starts the newest turn, or 0 when every row belongs to one turn. */
+function findLastTurnStart(entries: readonly WorkingEntry[]): number {
+  for (let index = entries.length - 1; index > 0; index--) {
+    if (!continuesProjectedTurn(entries[index - 1], entries[index])) return index;
+  }
+  return 0;
+}
+
 function collapseByIdentity(entries: readonly WorkingEntry[]): WorkingEntry[] {
   const output: WorkingEntry[] = [];
   const indexByIdentity = new Map<string, number>();
+  // Must match TimelineProjection.lastTurnStart: both projections move the same cards.
+  let lastTurnStart = 0;
+  const pushEntry = (entry: WorkingEntry) => {
+    const previous = output.at(-1);
+    if (previous && !continuesProjectedTurn(previous, entry)) lastTurnStart = output.length;
+    output.push(entry);
+  };
 
   for (const entry of entries) {
     const identity = timelineItemIdentity(entry.item);
     if (identity === null) {
-      output.push(entry);
+      pushEntry(entry);
       continue;
     }
 
     const existingIndex = indexByIdentity.get(identity);
     if (existingIndex === undefined) {
       indexByIdentity.set(identity, output.length);
-      output.push(entry);
+      pushEntry(entry);
       continue;
     }
 
     const existing = output[existingIndex];
+    const relocated =
+      existing && existingIndex < lastTurnStart ? relocatePluginEntry(existing, entry) : null;
+    if (relocated) {
+      output.splice(existingIndex, 1);
+      for (const [key, index] of indexByIdentity) {
+        if (index > existingIndex) indexByIdentity.set(key, index - 1);
+      }
+      lastTurnStart = findLastTurnStart(output);
+      indexByIdentity.set(identity, output.length);
+      pushEntry(relocated);
+      continue;
+    }
     const merged = existing ? mergeIdentityEntries(existing, entry) : null;
     if (!merged) {
       indexByIdentity.set(identity, output.length);
-      output.push(entry);
+      pushEntry(entry);
       continue;
     }
     output[existingIndex] = merged;
@@ -329,17 +374,23 @@ export class TimelineProjection {
   private readonly spans: { start: number; endSeq: number }[] = [];
 
   private readonly sourceRanges: { startSeq: number; endSeq: number; rowIndex: number }[] = [];
+  // The row that starts the newest turn. A plugin card older than it moves on its next update.
+  private lastTurnStart = 0;
+  // Replaying stored rows skips span upkeep; the constructor builds spans once at the end.
+  private constructing = false;
 
   constructor(rows: readonly AgentTimelineRow[] = []) {
+    this.constructing = true;
     for (const row of rows) this.appendProjected(row);
-    for (const [rowIndex, row] of this.rows.entries()) {
-      for (const range of row.sourceSeqRanges) this.sourceRanges.push({ ...range, rowIndex });
-    }
-    this.sourceRanges.sort((a, b) => a.startSeq - b.startSeq);
+    this.constructing = false;
+    this.rebuildSpans();
+    this.rebuildSourceRanges();
   }
 
   append(row: AgentTimelineRow): ProjectedTimelineRow {
-    const rowIndex = this.appendProjected(row);
+    const { index: rowIndex, relocated } = this.appendProjected(row);
+    // A relocation rebuilt every source range, this row's seq included.
+    if (relocated) return { ...this.rows[rowIndex] };
     const last = this.sourceRanges.at(-1);
     if (last && last.rowIndex === rowIndex && last.endSeq + 1 === row.seq) {
       last.endSeq = row.seq;
@@ -349,16 +400,23 @@ export class TimelineProjection {
     return { ...this.rows[rowIndex] };
   }
 
-  private appendProjected(row: AgentTimelineRow): number {
+  private appendProjected(row: AgentTimelineRow): { index: number; relocated: boolean } {
     const entry = makeCanonicalEntries([row])[0];
     const identity = timelineItemIdentity(row.item);
     const index = identity === null ? undefined : this.identities.get(identity);
     const existing = index === undefined ? undefined : this.rows[index];
+    const relocated =
+      existing && index !== undefined && index < this.lastTurnStart
+        ? relocatePluginEntry(existing, entry)
+        : null;
+    if (relocated && index !== undefined && identity !== null) {
+      return { index: this.relocateRow(index, identity, relocated), relocated: true };
+    }
     const merged = existing ? mergeIdentityEntries(existing, entry) : null;
     if (merged && index !== undefined) {
       this.rows[index] = { ...merged, seq: merged.seqEnd };
       this.extendSpan(index);
-      return index;
+      return { index, relocated: false };
     }
     const previous = this.rows.at(-1);
     const adjacent = omitAnsweredBackgroundNotices(
@@ -368,18 +426,64 @@ export class TimelineProjection {
       const mergedText = adjacent[0];
       this.rows[this.rows.length - 1] = { ...mergedText, seq: mergedText.seqEnd };
       this.extendSpan(this.rows.length - 1);
-      return this.rows.length - 1;
+      return { index: this.rows.length - 1, relocated: false };
     }
     if (identity !== null) this.identities.set(identity, this.rows.length);
     if (entry.item.type === "assistant_message") this.lastAssistantRowIndex = this.rows.length;
+    this.pushRow(entry);
+    return { index: this.rows.length - 1, relocated: false };
+  }
+
+  private pushRow(entry: WorkingEntry): void {
+    const previous = this.rows.at(-1);
+    if (previous && !continuesProjectedTurn(previous, entry)) this.lastTurnStart = this.rows.length;
     this.rows.push({ ...entry, seq: entry.seqEnd });
+    if (this.constructing) return;
     const last = this.spans.at(-1);
     if (last && last.endSeq >= entry.seqStart) {
       last.endSeq = Math.max(last.endSeq, entry.seqEnd);
     } else {
       this.spans.push({ start: this.rows.length - 1, endSeq: entry.seqEnd });
     }
+  }
+
+  /**
+   * Moves a plugin card to the end (see relocatePluginEntry). It only happens when a card is
+   * updated in a later turn, so shifting the indexes and rebuilding spans costs little overall.
+   */
+  private relocateRow(index: number, identity: string, entry: WorkingEntry): number {
+    this.rows.splice(index, 1);
+    for (const [key, rowIndex] of this.identities) {
+      if (rowIndex > index) this.identities.set(key, rowIndex - 1);
+    }
+    if (this.lastAssistantRowIndex !== null && this.lastAssistantRowIndex > index) {
+      this.lastAssistantRowIndex -= 1;
+    }
+    this.lastTurnStart = findLastTurnStart(this.rows);
+    this.identities.set(identity, this.rows.length);
+    this.pushRow(entry);
+    if (!this.constructing) {
+      this.rebuildSpans();
+      this.rebuildSourceRanges();
+    }
     return this.rows.length - 1;
+  }
+
+  private rebuildSpans(): void {
+    this.spans.length = 0;
+    for (const [rowIndex, row] of this.rows.entries()) {
+      const last = this.spans.at(-1);
+      if (last && last.endSeq >= row.seqStart) last.endSeq = Math.max(last.endSeq, row.seqEnd);
+      else this.spans.push({ start: rowIndex, endSeq: row.seqEnd });
+    }
+  }
+
+  private rebuildSourceRanges(): void {
+    this.sourceRanges.length = 0;
+    for (const [rowIndex, row] of this.rows.entries()) {
+      for (const range of row.sourceSeqRanges) this.sourceRanges.push({ ...range, rowIndex });
+    }
+    this.sourceRanges.sort((a, b) => a.startSeq - b.startSeq);
   }
 
   private spanIndex(rowIndex: number): number {
@@ -394,6 +498,7 @@ export class TimelineProjection {
   }
 
   private extendSpan(rowIndex: number): void {
+    if (this.constructing) return;
     const index = this.spanIndex(rowIndex);
     const span = this.spans[index];
     span.endSeq = Math.max(span.endSeq, this.rows[rowIndex].seqEnd);
@@ -407,6 +512,14 @@ export class TimelineProjection {
 
   getRows(): ProjectedTimelineRow[] {
     return this.rows.map((row) => ({ ...row }));
+  }
+
+  /**
+   * The oldest source seq any row covers, or 0 when empty. A moved plugin card can hold a seq
+   * older than the first displayed row, so the first row's `seqStart` is not the floor.
+   */
+  getMinSeq(): number {
+    return this.sourceRanges[0]?.startSeq ?? this.rows[0]?.seqStart ?? 0;
   }
 
   selectPage(input: ProjectedTimelinePageOptions): ProjectedTimelinePageSelection {

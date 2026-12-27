@@ -256,6 +256,50 @@ describe("projectTimelineRows", () => {
     expect(projected[0]?.collapsed).toContain("identity");
   });
 
+  test("moves a plugin card updated after a later prompt into that turn", () => {
+    const card = (seq: number, status: string): AgentTimelineRow => ({
+      seq,
+      timestamp: new Date(seq).toISOString(),
+      item: {
+        type: "plugin",
+        id: "alert",
+        pluginId: "monitor",
+        kind: "alert",
+        version: 1,
+        data: { status },
+      },
+    });
+    const rows: AgentTimelineRow[] = [
+      { seq: 1, timestamp: new Date(1).toISOString(), item: { type: "user_message", text: "a" } },
+      card(2, "first"),
+      { seq: 3, timestamp: new Date(3).toISOString(), item: { type: "user_message", text: "b" } },
+      {
+        seq: 4,
+        timestamp: new Date(4).toISOString(),
+        item: { type: "assistant_message", text: "ok" },
+      },
+      card(5, "second"),
+    ];
+
+    const projected = projectTimelineRows({ rows, mode: "projected" });
+
+    expect(projected.map((entry) => entry.item.type)).toEqual([
+      "user_message",
+      "user_message",
+      "assistant_message",
+      "plugin",
+    ]);
+    const moved = projected.at(-1);
+    expect(moved?.item).toEqual(rows[4]?.item);
+    expect(moved?.seqStart).toBe(5);
+    // Every source seq stays covered, so forward pages never stall on a gap.
+    expect(moved?.sourceSeqRanges).toEqual([
+      { startSeq: 2, endSeq: 2 },
+      { startSeq: 5, endSeq: 5 },
+    ]);
+    expect(moved?.collapsed).toContain("identity");
+  });
+
   test("returns canonical rows unchanged in canonical mode", () => {
     const rows: AgentTimelineRow[] = [
       {
@@ -965,5 +1009,66 @@ describe("selectProjectedTimelinePage", () => {
 
     expect(page.entries.some((entry) => entry.item.type === "tool_call")).toBe(true);
     expect(page.endSeq).toBe(501);
+  });
+
+  test("a plugin card updated in the newest turn does not pull the tail back to its first turn", () => {
+    const card = (seq: number): AgentTimelineRow => ({
+      seq,
+      timestamp: new Date(seq).toISOString(),
+      item: {
+        type: "plugin",
+        id: "alert",
+        pluginId: "monitor",
+        kind: "alert",
+        version: 1,
+        data: { seq },
+      },
+    });
+    const rows: AgentTimelineRow[] = [card(1)];
+    // 300 turns of one prompt and one reply, with the card updated in some of them.
+    for (let turn = 0; turn < 300; turn++) {
+      const seq = rows.length + 1;
+      rows.push(
+        {
+          seq,
+          timestamp: new Date(seq).toISOString(),
+          item: { type: "user_message", text: `q${turn}` },
+        },
+        {
+          seq: seq + 1,
+          timestamp: new Date(seq + 1).toISOString(),
+          item: { type: "assistant_message", text: `a${turn}` },
+        },
+      );
+      if (turn % 50 === 49) rows.push(card(rows.length + 1));
+    }
+
+    const page = selectProjectedTimelinePage({
+      rows,
+      direction: "tail",
+      limit: 4,
+      wholeTurns: true,
+    });
+
+    // Before the fix the card's span reached the head and the tail returned all 601 rows.
+    expect(page.entries.length).toBeLessThanOrEqual(5);
+    expect(page.entries.at(-1)?.item.type).toBe("plugin");
+    expect(page.hasOlder).toBe(true);
+    expect(page.endSeq).toBe(rows.length);
+
+    // Forward catch-up from the start still reaches the head without a gap.
+    let cursorSeq = 0;
+    for (let guard = 0; guard < 1_000 && cursorSeq < rows.length; guard++) {
+      const after = selectProjectedTimelinePage({
+        rows,
+        direction: "after",
+        cursorSeq,
+        limit: 40,
+        wholeTurns: true,
+      });
+      expect(after.endSeq).not.toBeNull();
+      cursorSeq = after.endSeq ?? cursorSeq;
+    }
+    expect(cursorSeq).toBe(rows.length);
   });
 });

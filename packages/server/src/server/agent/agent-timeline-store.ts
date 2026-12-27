@@ -44,7 +44,7 @@ export class InMemoryAgentTimelineStore {
     this.states.set(agentId, {
       epoch: options?.epoch ?? randomUUID(),
       projection,
-      minSeq: projection.getRows()[0]?.seqStart ?? 0,
+      minSeq: projection.getMinSeq(),
       nextSeq,
     });
   }
@@ -111,7 +111,7 @@ export class InMemoryAgentTimelineStore {
     this.states.set(agentId, {
       epoch: randomUUID(),
       projection,
-      minSeq: kept[0]?.seqStart ?? 0,
+      minSeq: projection.getMinSeq(),
       nextSeq: state.nextSeq,
     });
     return removed.map(cloneRow);
