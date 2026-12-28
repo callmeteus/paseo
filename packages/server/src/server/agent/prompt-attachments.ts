@@ -1,5 +1,5 @@
 import { getForgeDefinitionOrNeutral } from "@getpaseo/protocol/forge-manifest";
-import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import { AgentAttachmentSchema, type AgentAttachment } from "@getpaseo/protocol/messages";
 import { promptTextForTitle } from "./create-agent-title.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 
@@ -218,6 +218,25 @@ function formatIssueNumber(forge: string, number: number): string {
 
 function padLineNumber(lineNumber: number | null): string {
   return (lineNumber?.toString() ?? "-").padStart(2);
+}
+
+/**
+ * Render a timeline user message's attachments as the text the provider received
+ * beside the user's own words. Timeline rows carry attachments through durable
+ * storage and ports, where they arrive as opaque records, so each one is
+ * re-validated here; an unreadable attachment is skipped instead of failing the
+ * whole message.
+ */
+export function renderTimelineAttachments(attachments: readonly unknown[] | undefined): string {
+  if (!attachments || attachments.length === 0) return "";
+  const rendered: string[] = [];
+  for (const attachment of attachments) {
+    const parsed = AgentAttachmentSchema.safeParse(attachment);
+    if (!parsed.success) continue;
+    const text = renderPromptAttachmentAsText(parsed.data).trim();
+    if (text) rendered.push(text);
+  }
+  return rendered.join("\n\n");
 }
 
 export function buildAgentBranchNameSeed(

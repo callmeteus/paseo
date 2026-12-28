@@ -4,10 +4,12 @@ import type {
   AgentSnapshotTurn,
 } from "@getpaseo/protocol/agent-snapshot";
 
+import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { AgentSessionConfig, AgentTimelineItem } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 import type { AgentManager } from "./agent-manager.js";
 import type { ManagedAgent } from "./agent-manager.js";
+import { renderTimelineAttachments } from "./prompt-attachments.js";
 import { MAX_PORTED_TRANSCRIPT_CHARS } from "./agent-provider-swap.js";
 import { PORTED_CONTEXT_MARKER, preserveSuffixSystemPrompt } from "./system-prompt.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
@@ -59,7 +61,16 @@ function buildSnapshotTurn(item: AgentTimelineItem): AgentSnapshotTurn | null {
   switch (item.type) {
     case "user_message": {
       const text = item.text.trim();
-      return text ? { role: "user", blocks: [{ type: "text", text }] } : null;
+      const images = item.images?.length ? item.images : undefined;
+      const attachments = item.attachments?.length ? item.attachments : undefined;
+      // An image-only or attachment-only message keeps its place in the conversation.
+      if (!text && !images && !attachments) return null;
+      return {
+        role: "user",
+        blocks: text ? [{ type: "text", text }] : [],
+        ...(images ? { images } : {}),
+        ...(attachments ? { attachments } : {}),
+      };
     }
     case "assistant_message": {
       const text = item.text.trim();
@@ -151,7 +162,8 @@ export async function exportAgentSnapshot(input: ExportAgentSnapshotInput): Prom
 export function buildSnapshotTranscript(snapshot: AgentSnapshot): string {
   const lines: string[] = [];
   for (const turn of snapshot.turns) {
-    const text = readTextBlocks(turn.blocks);
+    const attachmentText = turn.role === "user" ? renderTimelineAttachments(turn.attachments) : "";
+    const text = [readTextBlocks(turn.blocks), attachmentText].filter(Boolean).join("\n\n");
     if (!text) continue;
     if (turn.role === "user") lines.push(`User: ${text}`);
     else if (turn.role === "assistant") lines.push(`Assistant: ${text}`);
@@ -192,9 +204,22 @@ function turnItems(turn: AgentSnapshotTurn): AgentTimelineItem[] {
   const text = readTextBlocks(turn.blocks);
   const items: AgentTimelineItem[] = [];
   if (text) {
-    if (turn.role === "user") items.push({ type: "user_message", text });
-    else if (turn.role === "assistant") items.push({ type: "assistant_message", text });
-    else items.push({ type: "notification", level: "info", message: text });
+    if (turn.role === "user") {
+      items.push({
+        type: "user_message",
+        text,
+        ...(turn.images?.length ? { images: turn.images } : {}),
+        ...(turn.attachments?.length ? { attachments: turn.attachments as AgentAttachment[] } : {}),
+      });
+    } else if (turn.role === "assistant") {
+      items.push({ type: "assistant_message", text });
+    } else {
+      items.push({ type: "notification", level: "info", message: text });
+    }
+  } else if (turn.role === "user" && turn.images?.length) {
+    // An image-only message keeps its place in the ported conversation even
+    // though there is no text to show beside the bubbles.
+    items.push({ type: "user_message", text: "", images: turn.images });
   }
   for (const block of turn.blocks) {
     if (block.type === "tool_call") items.push(toolCallItem(block));

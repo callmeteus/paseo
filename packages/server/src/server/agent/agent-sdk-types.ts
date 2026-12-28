@@ -442,7 +442,16 @@ export interface DiffTimelineItem {
 }
 
 export type AgentTimelineItem =
-  | { type: "user_message"; text: string; messageId?: string; clientMessageId?: string }
+  | {
+      type: "user_message";
+      text: string;
+      messageId?: string;
+      clientMessageId?: string;
+      /** Images sent with this message; the provider received them as image prompt blocks. */
+      images?: Array<{ mimeType: string; data: string }>;
+      /** Structured attachments sent with this message; rendered beside the text. */
+      attachments?: AgentAttachment[];
+    }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem

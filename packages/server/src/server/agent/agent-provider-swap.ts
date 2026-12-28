@@ -5,6 +5,7 @@ import type { Logger } from "pino";
 import type { AgentTimelineItem, AgentProvider } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 import { readProviderErrorText } from "@getpaseo/protocol/provider-error";
+import { renderTimelineAttachments } from "./prompt-attachments.js";
 
 import {
   clampSystemPrompt,
@@ -121,7 +122,12 @@ function buildTranscriptEntries(items: readonly AgentTimelineItem[]): string[] {
     }
     flushTools();
     if (item.type === "user_message") {
-      const text = stripInjectedUserContext(item.text);
+      const text = [
+        stripInjectedUserContext(item.text),
+        renderTimelineAttachments(item.attachments),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       if (text) entries.push(`User: ${text}`);
     } else if (item.type === "assistant_message") {
       const text = item.text.trim();

@@ -11,6 +11,7 @@ import { cursorRulesAddition } from "./providers/opencode/v2/cursor-rules.mjs";
 import { crashRecoveryReopensSession, resolveCrashRecovery } from "./agent-crash-recovery.js";
 import { persistAcpCreatePlan } from "./providers/acp-create-plan.js";
 import { submittedPromptMedia } from "./prompt-attachments.js";
+import { promptWithPortedImages } from "./ported-images.js";
 import {
   CURSOR_IMPORT_PARENT_SOURCE_ID_LABEL,
   isCursorImportedRecord,
@@ -790,6 +791,14 @@ interface ManagedAgentBase {
   migratedTo?: StoredAgentRecord["migratedTo"];
   /** Ported timeline rows, kept so snapshot persists don't drop them. */
   portedTimeline?: AgentTimelineRow[];
+  /**
+   * True while this in-memory agent came from a ported record whose provider
+   * session has never started: the conversation's images still owe the provider
+   * a turn. Derived at registration (a resume from an existing handle never
+   * sets it) and consumed by the first dispatch, so the images are delivered
+   * exactly once per fresh provider session.
+   */
+  pendingPortedImages?: boolean;
   /** Daemon-level goal shared by every provider (`/goal`). */
   goal?: AgentGoal;
   /**
@@ -1273,12 +1282,17 @@ function buildPortedAgentState(options?: {
   migratedTo?: StoredAgentRecord["migratedTo"];
   portedTimeline?: AgentTimelineRow[];
   goal?: AgentGoal;
-}): Pick<ManagedAgentBase, "migratedFrom" | "migratedTo" | "portedTimeline" | "goal"> {
+  pendingPortedImages?: boolean;
+}): Pick<
+  ManagedAgentBase,
+  "migratedFrom" | "migratedTo" | "portedTimeline" | "goal" | "pendingPortedImages"
+> {
   return {
     ...(options?.migratedFrom ? { migratedFrom: options.migratedFrom } : {}),
     ...(options?.migratedTo ? { migratedTo: options.migratedTo } : {}),
     ...(options?.portedTimeline ? { portedTimeline: options.portedTimeline } : {}),
     ...(options?.goal ? { goal: options.goal } : {}),
+    ...(options?.pendingPortedImages ? { pendingPortedImages: true } : {}),
   };
 }
 
@@ -2667,6 +2681,7 @@ export class AgentManager {
       migratedFrom: options.migratedFrom,
       migratedTo: options.migratedTo,
       portedTimeline: options.portedTimeline,
+      pendingPortedImages: options.portedTimeline?.length ? true : undefined,
       goal: options.goal,
       idleTimeoutMs: options.idleTimeoutMs,
       background: options.background,
@@ -3075,6 +3090,7 @@ export class AgentManager {
         migratedFrom: existing.migratedFrom,
         migratedTo: existing.migratedTo,
         portedTimeline: existing.portedTimeline,
+        pendingPortedImages: existing.pendingPortedImages,
         goal: existing.goal,
         idleTimeoutMs: existing.idleTimeoutMs,
         restoring: true,
@@ -5144,7 +5160,11 @@ export class AgentManager {
       throw error;
     }
     try {
-      const result = await agent.session.startTurn(prompt, options);
+      // A ported chat's provider session starts empty, so its first turn carries
+      // the conversation's images. Hooks and the submitted-prompt echo keep
+      // observing the prompt the caller actually sent.
+      const providerPrompt = promptWithPortedImages(agent, prompt);
+      const result = await agent.session.startTurn(providerPrompt, options);
       if (pendingRun.settled) {
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
       }
@@ -5377,6 +5397,12 @@ export class AgentManager {
         };
         yield canceledEvent;
         return;
+      }
+      // The turn the provider accepted carried the ported images (when any were
+      // pending), so they must not ride a later prompt. A turn that never
+      // started leaves the flag set for the next dispatch.
+      if (agent.pendingPortedImages) {
+        agent.pendingPortedImages = false;
       }
 
       if (isReplacement) {
@@ -6690,6 +6716,8 @@ export class AgentManager {
       background?: boolean;
       notifyUser?: boolean;
       launchEnv?: Record<string, string>;
+      /** True while a ported record's provider session has never started; see ManagedAgentBase. */
+      pendingPortedImages?: boolean;
     },
   ): Promise<ManagedAgent> {
     let registered = false;
@@ -6912,6 +6940,8 @@ export class AgentManager {
           goal?: AgentGoal;
           idleTimeoutMs?: number;
           launchEnv?: Record<string, string>;
+          /** True while a ported record's provider session has never started; see ManagedAgentBase. */
+          pendingPortedImages?: boolean;
         }
       | undefined;
   }): ActiveManagedAgent {

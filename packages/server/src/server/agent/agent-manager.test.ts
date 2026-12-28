@@ -18332,3 +18332,86 @@ test("resuming a ported chat after a restart keeps the turns made after the port
     rmSync(workdir, { recursive: true, force: true });
   }
 });
+
+test("a ported chat's first prompt carries the conversation's images, once", async () => {
+  const portedAgentId = randomUUID();
+  const workdir = mkdtempSync(join(tmpdir(), "agent-ported-images-"));
+  const prompts: AgentPromptInput[] = [];
+  class PromptRecordingSession extends TestAgentSession {
+    override async startTurn(prompt: AgentPromptInput): Promise<{ turnId: string }> {
+      prompts.push(prompt);
+      return super.startTurn();
+    }
+  }
+  class PromptRecordingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new PromptRecordingSession(config);
+    }
+  }
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { opencode: new PromptRecordingClient() },
+    registry: storage,
+    logger,
+  });
+  await storage.upsert({
+    id: portedAgentId,
+    provider: "opencode",
+    cwd: workdir,
+    createdAt: "2026-01-01T09:00:00.000Z",
+    updatedAt: "2026-01-01T09:00:00.000Z",
+    labels: {},
+    lastStatus: "closed",
+    config: { model: "opencode-go/hy4-flash" },
+    migratedFrom: {
+      provider: "cursor",
+      agentId: randomUUID(),
+      portedAt: "2026-01-01T10:06:00.000Z",
+    },
+    portedTimeline: [
+      {
+        seq: 1,
+        timestamp: "2026-01-01T10:00:00.000Z",
+        item: {
+          type: "user_message",
+          text: "look at this",
+          images: [{ mimeType: "image/png", data: "abc" }],
+        },
+      },
+      {
+        seq: 2,
+        timestamp: "2026-01-01T10:05:00.000Z",
+        item: { type: "assistant_message", text: "I see it." },
+      },
+      {
+        seq: 3,
+        timestamp: "2026-01-01T10:06:00.000Z",
+        item: {
+          type: "porting",
+          status: "completed",
+          fromProvider: "cursor",
+          toProvider: "opencode",
+        },
+      },
+    ] as StoredAgentRecord["portedTimeline"],
+  } as unknown as Parameters<typeof storage.upsert>[0]);
+
+  try {
+    await manager.createAgentFromRecord(portedAgentId);
+    for await (const _event of manager.streamAgent(portedAgentId, "continue")) {
+      // drain
+    }
+    expect(prompts[0]).toEqual([
+      { type: "text", text: "continue" },
+      { type: "image", data: "abc", mimeType: "image/png" },
+    ]);
+    // The provider session now exists, so later prompts are the caller's own.
+    for await (const _event of manager.streamAgent(portedAgentId, "and now?")) {
+      // drain
+    }
+    expect(prompts[1]).toBe("and now?");
+  } finally {
+    await manager.closeAgent(portedAgentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});

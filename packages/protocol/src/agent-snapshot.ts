@@ -33,6 +33,14 @@ export const AgentSnapshotTurnSchema = z.object({
   role: AgentSnapshotMessageRoleSchema,
   blocks: z.array(AgentSnapshotBlockSchema),
   timestamp: z.string().optional(),
+  /** Images the user shared with the turn. Restored onto the ported timeline and delivered to the target provider on its first prompt. */
+  images: z.array(z.object({ mimeType: z.string(), data: z.string() })).optional(),
+  /**
+   * Structured attachments the user sent (forge change requests, reviews, uploaded files),
+   * carried as opaque records so this module does not depend on messages.ts, which imports
+   * it. The daemon validates them against AgentAttachmentSchema when restoring.
+   */
+  attachments: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 export const AgentSnapshotSchema = z.object({

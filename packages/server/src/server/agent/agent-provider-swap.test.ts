@@ -81,6 +81,69 @@ describe("swapAgentProvider", () => {
     expect(ported?.config?.systemPrompt).toContain("ported from opencode");
   });
 
+  it("renders attachments into the ported transcript and keeps images out of it", async () => {
+    await seed();
+    const result = await swapAgentProvider({
+      storage,
+      agentId: "agent-1",
+      targetProvider: "claude",
+      targetModel: "claude-sonnet-4",
+      previousItems: [
+        {
+          type: "user_message",
+          text: "check the server logs",
+          images: [{ mimeType: "image/png", data: "raw-bytes-abc" }],
+          attachments: [
+            {
+              type: "uploaded_file",
+              id: "file-1",
+              fileName: "server.log",
+              mimeType: "text/plain",
+              size: 2048,
+              path: "/tmp/server.log",
+            },
+          ],
+        },
+        { type: "assistant_message", text: "Checked." },
+      ],
+    });
+
+    const ported = await storage.get(result.newAgentId);
+    const prompt = ported?.config?.systemPrompt ?? "";
+    expect(prompt).toContain("User: check the server logs");
+    expect(prompt).toContain("Uploaded file: server.log");
+    expect(prompt).not.toContain("raw-bytes-abc");
+  });
+
+  it("keeps the timeline rows with their images on the ported record", async () => {
+    await seed();
+    const result = await swapAgentProvider({
+      storage,
+      agentId: "agent-1",
+      targetProvider: "claude",
+      targetModel: "claude-sonnet-4",
+      portedTimeline: [
+        {
+          seq: 1,
+          timestamp: "2026-01-01T00:00:00.000Z",
+          item: {
+            type: "user_message",
+            text: "look",
+            images: [{ mimeType: "image/png", data: "abc" }],
+          },
+        },
+      ],
+    });
+
+    const ported = await storage.get(result.newAgentId);
+    expect(ported?.portedTimeline?.[0]?.item).toEqual({
+      type: "user_message",
+      text: "look",
+      images: [{ mimeType: "image/png", data: "abc" }],
+    });
+    expect(ported?.persistence).toBeNull();
+  });
+
   it("keeps the ported transcript when the source has a long default system prompt", async () => {
     const keyword = "pindamonhangaba";
     await storage.upsert({

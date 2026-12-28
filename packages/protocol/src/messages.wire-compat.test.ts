@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
+import { AgentSnapshotSchema } from "./agent-snapshot.js";
 import {
   MutableDaemonConfigSchema,
   MutableDaemonConfigPatchSchema,
@@ -263,6 +264,37 @@ describe("wire schema compatibility", () => {
       images: [{ mimeType: "image/png", data: "abc" }],
       attachments: [{ type: "github_issue", number: 12 }],
     });
+  });
+
+  test("snapshot turn images and attachments are optional on the wire", () => {
+    const turns = [{ role: "user", blocks: [{ type: "text", text: "plain" }] }];
+    expect(
+      AgentSnapshotSchema.parse({
+        version: "paseo.agent-snapshot/v1",
+        agentId: "a",
+        provider: "opencode",
+        cwd: "/tmp",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        turns,
+      }).turns,
+    ).toEqual(turns);
+    const rich = AgentSnapshotSchema.parse({
+      version: "paseo.agent-snapshot/v1",
+      agentId: "a",
+      provider: "opencode",
+      cwd: "/tmp",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      turns: [
+        {
+          role: "user",
+          blocks: [{ type: "text", text: "look" }],
+          images: [{ mimeType: "image/png", data: "abc" }],
+          attachments: [{ type: "uploaded_file", fileName: "notes.txt" }],
+        },
+      ],
+    }).turns[0];
+    expect(rich?.images).toEqual([{ mimeType: "image/png", data: "abc" }]);
+    expect(rich?.attachments).toEqual([{ type: "uploaded_file", fileName: "notes.txt" }]);
   });
 
   test("assistant timeline message ids are optional on the wire", () => {
