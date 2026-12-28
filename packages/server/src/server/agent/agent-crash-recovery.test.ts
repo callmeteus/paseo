@@ -32,6 +32,16 @@ describe("resolveCrashRecovery", () => {
     expect(resolveCrashRecovery({ event: crash, fromHistory: true, attempts: 0 })).toBe("none");
   });
 
+  it("retries a provider session still running a cancelled prompt", () => {
+    expect(
+      resolveCrashRecovery({
+        event: { error: "A prompt is already running for this session", code: "-32600" },
+        fromHistory: false,
+        attempts: 0,
+      }),
+    ).toBe("retry");
+  });
+
   it("retries a closed ACP session as a crash", () => {
     expect(
       resolveCrashRecovery({

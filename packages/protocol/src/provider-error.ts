@@ -61,6 +61,15 @@ export function isClosedProviderSessionMessage(message: string): boolean {
 }
 
 /**
+ * The provider is still running a prompt Paseo no longer owns, usually one it was told to cancel
+ * and kept running. Command Code rejects every new prompt this way until that one ends, so only
+ * reopening the session gets the chat moving again.
+ */
+export function isBusyProviderSessionMessage(message: string): boolean {
+  return /\bprompt is already running\b/i.test(message);
+}
+
+/**
  * The provider still owns a foreground turn, so this prompt cannot start one.
  * It is a busy signal: the message stays queued, and it is not a turn failure.
  */

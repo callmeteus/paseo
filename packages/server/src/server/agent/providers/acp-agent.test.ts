@@ -3,6 +3,7 @@ import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import { setImmediate } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -25,6 +26,7 @@ import {
 import {
   ACPAgentClient,
   ACPAgentSession,
+  ACP_CANCELLED_PROMPT_SETTLE_TIMEOUT_MS,
   ACP_RETRIABLE_PROMPT_RETRY_DELAYS_MS,
   isClosedAcpSessionFailure,
   isRetriableAbortedReadError,
@@ -6343,6 +6345,92 @@ O runner é k6.
     await expect(session.startTurn("next")).resolves.toEqual({
       turnId: expect.any(String),
     });
+  });
+
+  /**
+   * Command Code answers a prompt sent while another is open with
+   * `A prompt is already running for this session` (-32600). `session/cancel`
+   * is a notification, so the cancelled prompt stays open until the agent answers it.
+   */
+  function oneOpenPromptAgent() {
+    const answers: Array<(response: PromptResponse) => void> = [];
+    let open = false;
+    const prompt = vi.fn(() => {
+      if (open) {
+        return Promise.reject(
+          Object.assign(new Error("A prompt is already running for this session"), {
+            code: -32600,
+          }),
+        );
+      }
+      open = true;
+      return new Promise<PromptResponse>((resolve) => {
+        answers.push((response) => {
+          open = false;
+          resolve(response);
+        });
+      });
+    });
+    return {
+      prompt,
+      answer: (stopReason: PromptResponse["stopReason"]) => answers.shift()?.({ stopReason }),
+    };
+  }
+
+  test("a turn after an interrupt waits for the agent to answer the cancelled prompt", async () => {
+    const session = createSession({ providerId: "commandcode" });
+    const events: AgentStreamEvent[] = [];
+    const agent = oneOpenPromptAgent();
+    const cancel = vi.fn(async () => {});
+
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    asInternals<ACPSessionInternals>(session).connection = { prompt: agent.prompt, cancel };
+    session.subscribe((event) => events.push(event));
+
+    await session.startTurn("Biscard");
+    await session.interrupt();
+    const { turnId } = await session.startTurn("Viscardi, não Biscard.");
+    await setImmediate();
+    expect(agent.prompt).toHaveBeenCalledTimes(1);
+    // The cancelled prompt is still thinking. None of it belongs to the new turn.
+    await session.sessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Still on Biscard" },
+      },
+    });
+
+    agent.answer("cancelled");
+    await vi.waitFor(() => expect(agent.prompt).toHaveBeenCalledTimes(2));
+    agent.answer("end_turn");
+
+    const turnEnd = () => terminalEvents(events).find((event) => event.turnId === turnId);
+    await vi.waitFor(() => expect(turnEnd()).toMatchObject({ type: "turn_completed", turnId }));
+    expect(JSON.stringify(events)).not.toContain("Still on Biscard");
+  });
+
+  test("an agent that never answers a cancel holds the next turn only briefly", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = createSession({ providerId: "commandcode" });
+      const prompt = vi.fn(() => new Promise<PromptResponse>(() => {}));
+      const cancel = vi.fn(async () => {});
+
+      asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+      asInternals<ACPSessionInternals>(session).connection = { prompt, cancel };
+
+      await session.startTurn("hello");
+      await session.interrupt();
+      await session.startTurn("next");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(prompt).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(ACP_CANCELLED_PROMPT_SETTLE_TIMEOUT_MS);
+      expect(prompt).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("flushes an image-only provider echo before a rejected turn finishes", async () => {

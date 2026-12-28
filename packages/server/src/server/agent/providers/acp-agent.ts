@@ -500,6 +500,9 @@ const ACP_CURSOR_TURN_IDLE_TIMEOUT_MS = 10 * 60_000;
 // turn over a temporary capacity spike. Back off far enough for the spike to
 // pass, and give up after the last delay.
 export const ACP_RETRIABLE_PROMPT_RETRY_DELAYS_MS = [15_000, 30_000, 60_000] as const;
+// How long a new turn waits for the agent to answer a prompt Paseo cancelled. An agent that
+// never answers `session/cancel` must not hold the next turn for good.
+export const ACP_CANCELLED_PROMPT_SETTLE_TIMEOUT_MS = 10_000;
 
 /**
  * Cursor's `RetriableError` class name. `NonRetriableError` contains the same
@@ -2350,6 +2353,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private turnCancelRequested = false;
   private retriableAssistantFailure: string | null = null;
   private wakePromptRetryWait: (() => void) | null = null;
+  /** Settles when the agent answers the last `session/prompt`, even after its turn ended here. */
+  private openPromptRequest: Promise<void> | null = null;
+  /**
+   * The cancelled prompt a new turn is waiting on. The new prompt is not sent yet, so every
+   * update in the meantime belongs to the cancelled one and must not show in the new turn.
+   */
+  private drainingPromptRequest: Promise<void> | null = null;
   private turnIdleTimeout: ReturnType<typeof setTimeout> | null = null;
   private turnIdleLimitMs = ACP_TURN_IDLE_TIMEOUT_MS;
   private turnFirstActivityTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -2778,17 +2788,21 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     messageId: string;
     prompt: ContentBlock[];
   }): Promise<void> {
+    await this.waitForOpenPromptRequest();
+    if (this.activeForegroundTurnId !== input.turnId) return;
     for (let attempt = 0; ; attempt += 1) {
       const connection = this.connection;
       const sessionId = this.sessionId;
       if (!connection || !sessionId) return;
       this.retriableAssistantFailure = null;
       try {
-        const response = await connection.prompt({
-          sessionId,
-          messageId: input.messageId,
-          prompt: input.prompt,
-        });
+        const response = await this.trackPromptRequest(
+          connection.prompt({
+            sessionId,
+            messageId: input.messageId,
+            prompt: input.prompt,
+          }),
+        );
         if (this.activeForegroundTurnId !== input.turnId) return;
         const transportFailure = this.retriableAssistantFailure;
         this.retriableAssistantFailure = null;
@@ -2823,6 +2837,41 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         if (shouldContinue) continue;
         return;
       }
+    }
+  }
+
+  private trackPromptRequest<T>(request: Promise<T>): Promise<T> {
+    const settled: Promise<void> = request.then(
+      () => this.releasePromptRequest(settled),
+      () => this.releasePromptRequest(settled),
+    );
+    this.openPromptRequest = settled;
+    return request;
+  }
+
+  private releasePromptRequest(settled: Promise<void>): void {
+    if (this.openPromptRequest === settled) this.openPromptRequest = null;
+  }
+
+  /**
+   * Stop, a send that interrupts, and the turn timeouts end a turn here and send
+   * `session/cancel`. That is a notification, so the agent's prompt stays open until it answers
+   * with `cancelled`. Command Code rejects a prompt sent before then with `A prompt is already
+   * running for this session`, and updates the old prompt still sends would land in the new turn.
+   */
+  private async waitForOpenPromptRequest(): Promise<void> {
+    const open = this.openPromptRequest;
+    if (!open) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ACP_CANCELLED_PROMPT_SETTLE_TIMEOUT_MS);
+    });
+    this.drainingPromptRequest = open;
+    try {
+      await Promise.race([open, timeout]);
+    } finally {
+      clearTimeout(timer);
+      if (this.drainingPromptRequest === open) this.drainingPromptRequest = null;
     }
   }
 
@@ -3765,6 +3814,13 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   }
 
   async sessionUpdate(params: SessionNotification): Promise<void> {
+    if (this.drainingPromptRequest && params.sessionId === this.sessionId) {
+      this.logger.debug(
+        { agentId: this.agentId, update: params.update.sessionUpdate },
+        "Dropped an update from a cancelled ACP prompt",
+      );
+      return;
+    }
     this.clearTurnFirstActivityTimeout();
     this.logger.trace(
       {

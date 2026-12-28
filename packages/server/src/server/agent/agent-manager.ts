@@ -8,7 +8,7 @@ import { deleteSideChat } from "./side-chat-store.js";
 import { HUB_AUTOMATION_CHAT_INSTRUCTION } from "./tools/hub-automation-tools.js";
 import { AgentTurnBusyError, startAgentRun } from "./agent-prompt.js";
 import { cursorRulesAddition } from "./providers/opencode/v2/cursor-rules.mjs";
-import { resolveCrashRecovery } from "./agent-crash-recovery.js";
+import { crashRecoveryReopensSession, resolveCrashRecovery } from "./agent-crash-recovery.js";
 import { persistAcpCreatePlan } from "./providers/acp-create-plan.js";
 import { submittedPromptMedia } from "./prompt-attachments.js";
 import {
@@ -37,7 +37,6 @@ import {
 } from "@getpaseo/protocol/agent-lifecycle";
 import { parseToolItemLimit } from "@getpaseo/protocol/model-router";
 import {
-  isClosedProviderSessionMessage,
   isForegroundTurnAlreadyActiveError,
   readProviderErrorText,
 } from "@getpaseo/protocol/provider-error";
@@ -8706,13 +8705,13 @@ export class AgentManager {
     const agent = this.getAgent(agentId);
     if (!agent || agent.lifecycle !== "error" || agent.activeForegroundTurnId) return;
     try {
-      if (isClosedProviderSessionMessage(errorText)) {
+      if (crashRecoveryReopensSession(errorText)) {
         try {
           await this.reloadAgentSession(agentId);
         } catch (error) {
           this.logger.warn(
             { agentId, err: error },
-            "Could not reopen the closed provider session before retrying",
+            "Could not reopen the provider session before retrying",
           );
         }
       }

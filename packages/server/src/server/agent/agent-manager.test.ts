@@ -12251,6 +12251,98 @@ test("a closed ACP session is retried without duplicating the prompt", async () 
   ).toBe(false);
 });
 
+test("a provider session stuck on a cancelled prompt is reopened and the prompt retried", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-busy-session-recovery-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const sessions: BusyUntilReopenedSession[] = [];
+  let turns = 0;
+
+  // Command Code keeps running a prompt it was told to cancel, and rejects every new prompt on
+  // that process until the prompt ends. A reopened session starts without it.
+  class BusyUntilReopenedSession extends TestAgentSession {
+    readonly stuck = sessions.length === 0;
+    closed = false;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      turns += 1;
+      const turnId = `turn-busy-${turns}`;
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent(
+          this.stuck
+            ? {
+                type: "turn_failed",
+                provider: this.provider,
+                error: "A prompt is already running for this session",
+                code: "-32600",
+                turnId,
+              }
+            : { type: "turn_completed", provider: this.provider, turnId },
+        );
+      }, 0);
+      return { turnId };
+    }
+
+    override async close(): Promise<void> {
+      this.closed = true;
+      await super.close();
+    }
+  }
+
+  function openSession(config: AgentSessionConfig): BusyUntilReopenedSession {
+    const session = new BusyUntilReopenedSession(config);
+    sessions.push(session);
+    return session;
+  }
+
+  class BusySessionClient implements AgentClient {
+    readonly provider = "codex" as const;
+    readonly capabilities = TEST_CAPABILITIES;
+
+    async isAvailable(): Promise<boolean> {
+      return true;
+    }
+
+    async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return openSession(config);
+    }
+
+    async resumeSession(config?: Partial<AgentSessionConfig>): Promise<AgentSession> {
+      return openSession({ provider: "codex", cwd: config?.cwd ?? process.cwd() });
+    }
+  }
+
+  const manager = new AgentManager({
+    clients: { codex: new BusySessionClient() },
+    registry: storage,
+    logger,
+  });
+  const agent = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Busy session recovery test" },
+    undefined,
+    { workspaceId: undefined },
+  );
+
+  await expect(
+    manager.runAgent(agent.id, "Viscardi, não Biscard.", {
+      clientMessageId: "client-message-busy-1",
+      submittedPromptText: "Viscardi, não Biscard.",
+    }),
+  ).rejects.toThrow("A prompt is already running for this session");
+
+  await new Promise((resolve) => setTimeout(resolve, 1_600));
+
+  expect(sessions).toHaveLength(2);
+  expect(sessions[0]?.closed).toBe(true);
+  expect(turns).toBe(2);
+  expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle");
+  expect(
+    manager
+      .getTimeline(agent.id)
+      .filter((item) => item.type === "user_message" && item.text === "Viscardi, não Biscard."),
+  ).toHaveLength(1);
+});
+
 test("turn_failed surfaces provider code and diagnostic in system error message", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-turn-failed-detail-"));
   const storagePath = join(workdir, "agents");

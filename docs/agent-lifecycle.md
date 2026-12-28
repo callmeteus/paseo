@@ -115,7 +115,9 @@ work is gone. Report that exit as a turn failure so the agent lands in `error` w
 Claude and OMP report exits between turns. OMP relaunches from its session file on the next prompt;
 the unfinished turn is lost. A stream failure that matches the provider-crash classifier is retried
 by the daemon: it re-drives the last prompt a bounded number of times so the agent recovers without
-a client focusing the chat.
+a client focusing the chat. A closed session, and one still running a prompt Paseo cancelled
+(Command Code rejects every new prompt with `A prompt is already running for this session`), is
+reopened before the retry. Reopening starts a new provider process, which ends the stray prompt.
 
 ### Cancellation
 
@@ -129,6 +131,11 @@ arrives or the run was still waiting for its provider turn id. The captured run 
 older cancellation from settling a newer turn. If interruption is rejected or times out, the agent
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
+
+ACP's `session/cancel` is a notification: the agent answers the cancelled `session/prompt` later,
+and the interrupt budget (2s) is too short to wait for it. The next ACP turn waits for that answer
+instead, up to `ACP_CANCELLED_PROMPT_SETTLE_TIMEOUT_MS`, and drops the session updates that arrive
+in the meantime, because the new prompt has not been sent and they belong to the cancelled one.
 
 ## Relationships
 
