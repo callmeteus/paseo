@@ -30,6 +30,9 @@ export async function resolveSessionAdmission(input: {
     }
     return { rejection: "incorrect_password" };
   }
+  if (credential.kind !== "password") {
+    return { rejection: "incorrect_password" };
+  }
   if (apiTokenVerifier && (await apiTokenVerifier.verify(credential.password))) {
     return { admission: OWNER_ADMISSION };
   }

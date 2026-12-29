@@ -1,40 +1,43 @@
-import type { UserComposerAttachment } from "@/attachments/types";
-import type { ComposerTextSource } from "@/composer/text-source";
-import type { AttachmentUpdater } from "@/composer/draft/input-draft";
-import type { UserMessageImageAttachment } from "@/types/stream";
-import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+import type { AgentInputDraft } from "@/composer/draft/input-draft";
+import type { UserMessageItem } from "@/types/stream";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
-import { buildRewindComposerAttachments, mergeRewindAttachments } from "./rewind-attachments";
 
 export interface RewindComposerRestoreInput {
   text: string;
-  images?: readonly UserMessageImageAttachment[];
-  attachments?: readonly AgentAttachment[];
+  images?: readonly AttachmentMetadata[];
+  attachments?: UserMessageItem["attachments"];
 }
 
+type RewoundMessage = Pick<UserMessageItem, "text" | "attachments"> & {
+  images?: AttachmentMetadata[];
+};
+
 interface RewindComposerRestoreContextValue {
-  completeRewind: (input: RewindComposerRestoreInput) => void;
+  completeRewind: (message: RewoundMessage) => void;
 }
 
 interface RewindComposerRestoreProviderProps {
-  textSource: ComposerTextSource;
-  setText: (text: string) => void;
-  attachments: readonly UserComposerAttachment[];
-  setAttachments: (updater: AttachmentUpdater) => void;
+  restoreIfEmpty: AgentInputDraft["restoreIfEmpty"];
   onRewindComplete: (restoredComposerText: boolean) => void;
   children: ReactNode;
 }
 
 const RewindComposerRestoreContext = createContext<RewindComposerRestoreContextValue | null>(null);
 
-export function restoreComposerTextIfEmpty(input: {
-  currentText: string;
-  rewoundText: string;
-}): string {
-  if (input.currentText.length > 0) {
-    return input.currentText;
+export function composeRewoundAttachments(message: RewoundMessage): UserComposerAttachment[] {
+  const attachments: UserComposerAttachment[] = (message.images ?? []).map((metadata) => ({
+    kind: "image",
+    metadata,
+  }));
+  for (const attachment of message.attachments ?? []) {
+    if (attachment.type === "uploaded_file") {
+      attachments.push({ kind: "file", attachment });
+    } else {
+      attachments.push({ kind: "agent_attachment", attachment });
+    }
   }
-  return input.rewoundText;
+  return attachments;
 }
 
 /** A draft the user already started wins, text and attachments alike. */
@@ -45,38 +48,27 @@ export function shouldRestoreRewindAttachments(input: {
   return input.currentText.length === 0 && input.currentAttachments.length === 0;
 }
 
+export function restoreComposerTextIfEmpty(input: {
+  currentText: string;
+  rewoundText: string;
+}): string {
+  return input.currentText.length === 0 ? input.rewoundText : input.currentText;
+}
+
 export function RewindComposerRestoreProvider({
-  textSource,
-  setText,
-  attachments,
-  setAttachments,
+  restoreIfEmpty,
   onRewindComplete,
   children,
 }: RewindComposerRestoreProviderProps) {
   const completeRewind = useCallback(
-    (input: RewindComposerRestoreInput) => {
-      const currentText = textSource.getSnapshot();
-      const nextText = restoreComposerTextIfEmpty({
-        currentText: currentText,
-        rewoundText: input.text,
+    (message: RewoundMessage) => {
+      const restored = restoreIfEmpty({
+        text: message.text,
+        attachments: composeRewoundAttachments(message),
       });
-      const restoredComposerText = nextText !== currentText;
-      if (restoredComposerText) {
-        setText(nextText);
-      }
-      // A draft the user already started wins, text and attachments alike.
-      if (shouldRestoreRewindAttachments({ currentText, currentAttachments: attachments })) {
-        const restored = buildRewindComposerAttachments({
-          images: input.images ?? [],
-          attachments: input.attachments ?? [],
-        });
-        if (restored.length > 0) {
-          setAttachments((current) => mergeRewindAttachments(current, restored));
-        }
-      }
-      onRewindComplete(restoredComposerText);
+      onRewindComplete(restored && message.text.length > 0);
     },
-    [attachments, onRewindComplete, setAttachments, setText, textSource],
+    [onRewindComplete, restoreIfEmpty],
   );
 
   const value = useMemo(() => ({ completeRewind }), [completeRewind]);

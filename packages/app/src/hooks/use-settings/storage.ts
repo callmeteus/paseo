@@ -1,9 +1,14 @@
-import { isSyntaxThemeId, type SyntaxThemeId } from "@getpaseo/highlight";
+import { isSyntaxThemeId, type SyntaxThemeId } from "@getpaseo/highlight/themes";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  normalizeNotificationPreferences,
+  type NotificationPreferences,
+} from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
-import type { SidebarNavPreference } from "@/sidebar-nav/model";
+import type { SidebarNavPreference } from "@/sidebar-nav";
 import {
   DEFAULT_USAGE_PREFERENCES,
   UsagePreferencesSchema,
@@ -19,9 +24,16 @@ import {
   type SidebarRowItems,
 } from "@/components/sidebar/display-preferences/row-items";
 import { DEFAULT_UI_FONT_FAMILY } from "@/appearance/font-families";
-import { isNative } from "@/constants/platform";
+import {
+  initialContentFontSize,
+  initialUiBaseFontSize,
+  resolvePresentationCapabilities,
+  usesMobileContentFontMigration,
+} from "@/constants/presentation";
+import { pluginThemeSnapshotSchema, type PluginThemeSnapshot } from "@/plugins/themes/palette";
 import {
   DEFAULT_CONTENT_MAX_WIDTH,
+  DEFAULT_THEME_PREFERENCE,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
@@ -37,7 +49,7 @@ export const APP_SETTINGS_QUERY_KEY = ["app-settings"];
 export type SendShortcut = "enter" | "mod-enter";
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
-export type ReleaseChannel = "stable" | "beta" | "homolog";
+export type ReleaseChannel = "stable" | "beta" | "homolog" | "nightly";
 export type ServiceUrlBehavior = "ask" | "in-app" | "external";
 export type WorkspaceTitleSource = "title" | "branch";
 export type PullRequestOpenLocation = "main" | "side" | "explorer";
@@ -46,27 +58,31 @@ export type SidebarWorkspaceTrailing = "diff" | "timestamp" | "none";
 /** How much of an agent's work the chat shows between the user's message and the reply. */
 export type ChatDisplay = "full" | "collapseToolCalls" | "collapseTurns";
 
+/** Settings saved without a usable theme predate `system`, so they keep the look they had. */
+const EXISTING_INSTALL_THEME = "auto" satisfies ThemePreference;
+
 const ThemePreferenceSchema = z.enum([
   ...THEME_OPTIONS.map((option) => option.name),
+  EXISTING_INSTALL_THEME,
   PLUGIN_THEME_PREFERENCE,
 ]);
-/** Where the theme picker lands when the persisted preference cannot be honoured. */
-export const DEFAULT_THEME_PREFERENCE = "auto" satisfies ThemePreference;
 export const DEFAULT_TERMINAL_SCROLLBACK_LINES = 10_000;
 export const MIN_TERMINAL_SCROLLBACK_LINES = 0;
 export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
 export function defaultUiBaseFontSize(native: boolean): number {
-  return native ? 15 : FONT_SIZE.base;
+  return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
+    .initialUiBaseFontSize;
 }
 
-export const DEFAULT_UI_BASE_FONT_SIZE = defaultUiBaseFontSize(isNative);
+export const DEFAULT_UI_BASE_FONT_SIZE = initialUiBaseFontSize;
 export const MIN_UI_BASE_FONT_SIZE = 10;
 export const MAX_UI_BASE_FONT_SIZE = 21;
 export function defaultContentFontSize(native: boolean): number {
-  return native ? 16 : FONT_SIZE.content;
+  return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
+    .initialContentFontSize;
 }
 
-export const DEFAULT_CONTENT_FONT_SIZE = defaultContentFontSize(isNative);
+export const DEFAULT_CONTENT_FONT_SIZE = initialContentFontSize;
 export const MIN_CONTENT_FONT_SIZE = 10;
 export const MAX_CONTENT_FONT_SIZE = 21;
 export const DEFAULT_CODE_FONT_SIZE = 12; // == FONT_SIZE.code
@@ -84,6 +100,8 @@ export interface AppSettings {
   theme: ThemePreference;
   /** Which contributed theme `theme: "plugin"` selects. */
   pluginThemeId: string | null;
+  /** The last applied contributed theme, painted until its host's plugins load. */
+  pluginThemeSnapshot: PluginThemeSnapshot | null;
   language: AppLanguage;
   sendBehavior: SendBehavior;
   serviceUrlBehavior: ServiceUrlBehavior;
@@ -115,12 +133,14 @@ export interface AppSettings {
   chatOutlineEnabled: boolean;
   vimKeybindings: boolean;
   sendShortcut: SendShortcut;
+  muteAudioWhileDictating: boolean;
   filePanelAssociations: Record<string, string>;
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
   /** Cluster-wide host discovery and name synchronization preferences. */
   cluster: ClusterPreferences;
+  notifications: NotificationPreferences;
 }
 
 export interface ClusterPreferences {
@@ -171,6 +191,7 @@ export interface Settings extends AppSettings {
 export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   theme: DEFAULT_THEME_PREFERENCE,
   pluginThemeId: null,
+  pluginThemeSnapshot: null,
   language: "system",
   sendBehavior: "steer",
   serviceUrlBehavior: "ask",
@@ -196,10 +217,12 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   chatOutlineEnabled: true,
   vimKeybindings: false,
   sendShortcut: "enter",
+  muteAudioWhileDictating: true,
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
   cluster: DEFAULT_CLUSTER_PREFERENCES,
+  notifications: DEFAULT_NOTIFICATION_PREFERENCES,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -227,6 +250,8 @@ const SidebarRowItemsSchema = z
     changeRequest: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.changeRequest),
     services: z.boolean().optional().catch(undefined),
     labels: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.labels),
+    waitingCount: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.waitingCount),
+    heartbeats: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.heartbeats),
     // COMPAT(sidebarRowItemsChecks): migrated in v0.3.0, remove after 2027-08-05.
     checks: z.boolean().optional().catch(undefined),
     // COMPAT(sidebarRowItemsScripts): migrated in v0.3.0, remove after 2027-08-05.
@@ -250,8 +275,9 @@ const DEFAULT_STORED_APP_SETTINGS = {
 
 const StoredAppSettingsSchema = z
   .looseObject({
-    theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
+    theme: ThemePreferenceSchema.catch(EXISTING_INSTALL_THEME),
     pluginThemeId: z.string().nullable().catch(null),
+    pluginThemeSnapshot: pluginThemeSnapshotSchema.nullable().catch(null),
     language: z
       .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"])
       .catch("system"),
@@ -306,6 +332,7 @@ const StoredAppSettingsSchema = z
     chatOutlineEnabled: z.boolean().catch(true),
     vimKeybindings: z.boolean().catch(false),
     sendShortcut: z.enum(["enter", "mod-enter"]).catch("enter"),
+    muteAudioWhileDictating: z.boolean().catch(DEFAULT_CLIENT_SETTINGS.muteAudioWhileDictating),
     filePanelAssociations: z.record(z.string(), z.string()).catch({}),
     openInSidePane: z
       .object({
@@ -341,11 +368,15 @@ const StoredAppSettingsSchema = z
       .partial()
       .catch({})
       .transform((preferences) => ({ ...DEFAULT_CLUSTER_PREFERENCES, ...preferences })),
+    notifications: z
+      .unknown()
+      .transform((value) => normalizeNotificationPreferences(value))
+      .catch(DEFAULT_NOTIFICATION_PREFERENCES),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.
     manageBuiltInDaemon: z.boolean().optional().catch(undefined),
-    releaseChannel: z.enum(["stable", "beta", "homolog"]).optional().catch(undefined),
+    releaseChannel: z.enum(["stable", "beta", "homolog", "nightly"]).optional().catch(undefined),
   })
   .transform(({ contentMaxWidth, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;
@@ -421,7 +452,9 @@ export async function saveAppSettings(input: {
     (await loadAppSettingsFromStorage(input.deps));
   const current = normalizeAppSettings(storedCurrent);
   const updates = typeof input.updates === "function" ? input.updates(current) : input.updates;
-  const next = { ...current, ...updates };
+  const merged = { ...current, ...updates };
+  const next =
+    merged.theme === PLUGIN_THEME_PREFERENCE ? merged : { ...merged, pluginThemeSnapshot: null };
   input.queryClient.setQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY, next);
   await writeAppSettings(
     input.deps.storage,
@@ -438,7 +471,9 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
       await writeAppSettings(deps.storage, read.stored, read.settings);
     }
     const { needsWrite: _needsWrite, ...stored } = read.stored;
-    return await migrateAppSettings(read.settings, deps.storage, stored, { native: isNative });
+    return await migrateAppSettings(read.settings, deps.storage, stored, {
+      native: usesMobileContentFontMigration,
+    });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);
     throw error;

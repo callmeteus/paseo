@@ -1,13 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { searchWorkspaceFiles } from "./search.js";
 
 let root: string;
 
 beforeAll(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "paseo-search-"));
+  root = await createTempDir("paseo-search-", { cleanup: "manual" });
   await mkdir(path.join(root, "src"), { recursive: true });
   await mkdir(path.join(root, "node_modules", "pkg"), { recursive: true });
   await writeFile(path.join(root, "README.md"), "# Paseo\nremote access notes\n");
@@ -17,7 +17,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 describe("searchWorkspaceFiles", () => {

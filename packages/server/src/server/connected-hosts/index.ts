@@ -4,6 +4,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { Logger } from "pino";
 import {
   createHostClient,
   createHostChannelTransport,
@@ -24,8 +25,23 @@ import {
   type AnnouncedHost,
 } from "@getpaseo/protocol/hosts";
 import type { ClusterConfig } from "@getpaseo/protocol/messages";
-import type { DaemonPermission, WSHelloMessage } from "@getpaseo/protocol/messages";
+import {
+  WSTunnelHelloMessageSchema,
+  type DaemonPermission,
+  type HelloClientPlatform,
+  type WSHelloMessage,
+} from "@getpaseo/protocol/messages";
 import { webSocketProxyAgent } from "../network/index.js";
+
+function resolveNodeHostOs(platform: NodeJS.Platform): {
+  platform: HelloClientPlatform;
+  osName?: string;
+} {
+  if (platform === "darwin") return { platform: "macos", osName: "macOS" };
+  if (platform === "linux") return { platform: "linux", osName: "Linux" };
+  if (platform === "win32") return { platform: "windows", osName: "Windows" };
+  return { platform: "unknown" };
+}
 
 export class HostError extends Error {
   constructor(
@@ -47,6 +63,9 @@ interface Live {
   accepted: boolean;
   /** Subscription to the connected daemon's host directory, for cluster announcements. */
   announceStop?: () => void;
+  version: string | null;
+  permissions?: DaemonPermission[];
+  connectedAt: string | null;
   stop(): void;
 }
 /** Cluster config as read from the daemon config store at any moment. */
@@ -96,6 +115,14 @@ function assertHostRouteAllowed(input: {
 }
 
 /** Daemon-owned configuration, identity pinning, retry and routed session lifetime. */
+export interface ConnectedHostsOptions {
+  home: string;
+  self: HostDirectory["self"] & { version?: string };
+  logger?: Logger;
+  readClusterConfig?: ReadClusterConfig;
+  persistSelfLabel?: (label: string) => void;
+}
+
 export class ConnectedHosts {
   private readonly budget = new HostTransportBudget();
   private rows: Saved[] = [];
@@ -107,12 +134,29 @@ export class ConnectedHosts {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly ready: Promise<void>;
   private closed = false;
+  private readonly home: string;
+  private self: HostDirectory["self"] & { version?: string };
+  private readonly logger?: Logger;
+  private readonly readClusterConfig: ReadClusterConfig;
+  private readonly persistSelfLabel: (label: string) => void;
   constructor(
-    private readonly home: string,
-    private self: HostDirectory["self"],
-    private readonly readClusterConfig: ReadClusterConfig = () => undefined,
-    private readonly persistSelfLabel: (label: string) => void = () => {},
+    optionsOrHome: ConnectedHostsOptions | string,
+    self?: HostDirectory["self"],
+    readClusterConfig: ReadClusterConfig = () => undefined,
+    persistSelfLabel: (label: string) => void = () => {},
   ) {
+    if (typeof optionsOrHome === "string") {
+      this.home = optionsOrHome;
+      this.self = self ?? { serverId: "", label: "" };
+      this.readClusterConfig = readClusterConfig;
+      this.persistSelfLabel = persistSelfLabel;
+    } else {
+      this.home = optionsOrHome.home;
+      this.self = optionsOrHome.self;
+      this.logger = optionsOrHome.logger;
+      this.readClusterConfig = optionsOrHome.readClusterConfig ?? (() => undefined);
+      this.persistSelfLabel = optionsOrHome.persistSelfLabel ?? (() => {});
+    }
     this.ready = this.load();
     void this.ready.catch(() => {});
   }
@@ -138,8 +182,8 @@ export class ConnectedHosts {
       ? Array.from(this.announced.values()).flat()
       : [];
     return {
-      self: { ...this.self },
-      hosts: this.rows.map(({ connection: _secret, ...row }) => structuredClone(row)),
+      self: { serverId: this.self.serverId, label: this.self.label },
+      hosts: this.rows.map((row) => this.summary(row)),
       announcedHosts: announcedHosts.map((host) => structuredClone(host)),
     };
   }
@@ -205,7 +249,17 @@ export class ConnectedHosts {
   }
   private summary(row: Saved): HostSummary {
     const { connection: _secret, ...summary } = row;
-    return structuredClone(summary);
+    const live = this.live.get(row.registrationId);
+    const enriched =
+      live?.accepted && row.status === "online"
+        ? {
+            ...summary,
+            ...(live.version !== null ? { version: live.version } : {}),
+            ...(live.permissions ? { permissions: [...live.permissions] } : {}),
+            ...(live.connectedAt ? { connectedAt: live.connectedAt } : {}),
+          }
+        : summary;
+    return structuredClone(enriched);
   }
   add(input: HostAdd, actor: HostActor): Promise<HostSummary> {
     return this.mutate(async () => {
@@ -411,14 +465,25 @@ export class ConnectedHosts {
     let stopped = false;
     let attempts = resume?.failures ?? 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const { platform: hostPlatform, osName: hostOsName } = resolveNodeHostOs(process.platform);
     const client = createHostClient(row.connection, {
       clientId: `host-link-${this.self.serverId}-${row.registrationId}`,
       connectTimeoutMs: 10000,
       transportFactory: transports,
+      ...(this.self.version ? { appVersion: this.self.version } : {}),
+      clientInfo: {
+        name: this.self.label,
+        appKind: "daemon",
+        platform: hostPlatform,
+        ...(hostOsName ? { osName: hostOsName } : {}),
+      },
+      hostLink: true,
     });
     const live: Live = {
       client,
       accepted: false,
+      version: null,
+      connectedAt: null,
       stop: () => {
         stopped = true;
         clearTimeout(retry);
@@ -476,15 +541,19 @@ export class ConnectedHosts {
           if (stopped || client.getLastServerInfoMessage() !== info || !client.isConnected) return;
           Object.assign(row, next);
           live.accepted = true;
+          live.version = info.version ?? null;
+          live.permissions = info.permissions ? [...info.permissions] : undefined;
+          live.connectedAt = next.lastOnlineAt;
           this.liveVia.set(live, info.serverId);
           if (this.readClusterConfig()?.announceHosts === true) this.startAnnouncing(live);
           attempts = 0;
           await this.pruneDuplicateRows(row);
+          this.logger?.info({ registrationId: row.registrationId }, "Connected host is online");
           this.changed();
         });
       } catch (error) {
         if (stopped) return;
-        row.error = connectionFailure(error, client.authFailureReason !== null) ?? {
+        row.error = connectionFailure(error, client.helloRejection !== null) ?? {
           code: "host_offline",
           message: "Host connection failed",
         };
@@ -503,6 +572,9 @@ export class ConnectedHosts {
     client.subscribeConnectionStatus((state) => {
       if (stopped || row.status === "error") return;
       live.accepted = false;
+      live.version = null;
+      live.permissions = undefined;
+      live.connectedAt = null;
       if (state.status === "connected") {
         void accept();
         return;
@@ -517,23 +589,31 @@ export class ConnectedHosts {
         if (route.registrationId === row.registrationId) route.close();
       row.status = state.status === "connecting" ? "connecting" : "offline";
       row.nextRetryAt = state.status === "disconnected" ? (state.nextRetryAt ?? null) : null;
-      if (state.status === "disconnected")
-        row.error = connectionFailure(
-          Object.assign(new Error("Check the SSH configuration and daemon credentials"), {
-            code: state.failureCode,
-          }),
-          client.authFailureReason !== null,
-        ) ?? {
+      if (state.status === "disconnected") {
+        row.error = connectionFailure(undefined, client.helloRejection !== null) ?? {
           code: "host_offline",
           message: "Cannot reach host. Check the connection; retrying automatically.",
         };
-      else if (row.error?.code !== "unsupported_capability") row.error = null;
-      if (row.error?.code === "authentication_failed") {
-        row.status = "error";
-        row.nextRetryAt = null;
-        client.setReconnectEnabled(false);
-        void client.close();
-      }
+        if (row.error.code === "authentication_failed") {
+          row.status = "error";
+          row.nextRetryAt = null;
+          client.setReconnectEnabled(false);
+          void client.close();
+        } else if (state.failureCode === "ssh_authentication_failed") {
+          row.error = {
+            code: state.failureCode,
+            message: `${state.reason ?? "SSH authentication failed."} Retrying automatically.`,
+          };
+          this.logger?.warn(
+            {
+              registrationId: row.registrationId,
+              code: row.error.code,
+              nextRetryAt: row.nextRetryAt,
+            },
+            "Connected host SSH authentication failed; retrying",
+          );
+        }
+      } else if (row.error?.code !== "unsupported_capability") row.error = null;
       this.changed();
     });
     void client.connect().catch(() => {});
@@ -742,6 +822,17 @@ export class ConnectedHosts {
       send: (data) => {
         const binary = typeof data !== "string";
         if (closed) throw new HostError("host_offline", "Host is offline");
+        if (
+          !helloSent &&
+          !binary &&
+          WSTunnelHelloMessageSchema.safeParse(JSON.parse(data)).success
+        ) {
+          // B redeems the ticket under this link's ceiling. A pinned B's identity when it
+          // accepted the link, so the tunnel's frames pass through without a server_info.
+          helloSent = true;
+          verified = true;
+          clearTimeout(timer);
+        }
         if (!helloSent) {
           if (binary) throw new HostError("invalid_message", "Expected hello");
           const hello = JSON.parse(data as string) as WSHelloMessage;
@@ -810,8 +901,6 @@ const terminalFailures = new Set([
 
 function connectionFailure(error: unknown, authenticationFailed: boolean): HostSummary["error"] {
   if (error instanceof HostError) return { code: error.code, message: error.message };
-  if (error instanceof Error && "code" in error && error.code === "authentication_failed")
-    return { code: "authentication_failed", message: error.message };
   if (authenticationFailed)
     return {
       code: "authentication_failed",

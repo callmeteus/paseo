@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Check, FolderInput } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import FolderInput from "lucide-react-native/icons/folder-input";
 import { CommandPanel, CommandPanelRow } from "@/components/ui/command-panel";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -112,7 +113,7 @@ export function MoveAgentToWorkspaceSheet() {
       .map((workspace) => ({
         id: workspace.id,
         name: workspace.title?.trim() || workspace.name,
-        project: workspace.projectDisplayName,
+        project: workspace.projectDisplayName ?? "",
         directory: workspace.workspaceDirectory,
         isCurrent: workspace.id === currentWorkspaceId,
         sameDirectory: workspace.workspaceDirectory === agent?.cwd,

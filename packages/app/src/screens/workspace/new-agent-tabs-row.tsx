@@ -1,19 +1,26 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, type ReactElement } from "react";
 import { useRouter } from "expo-router";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { deriveWorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
+import { TabStrip, type TabStripItem } from "@/screens/workspace/tabs/tab-strip";
+import { toSingleLineTitle } from "@/screens/workspace/tabs/agent-tab-tooltip";
 import {
-  WorkspaceDesktopTabsRow,
-  type WorkspaceDesktopTabRowItem,
-} from "@/screens/workspace/workspace-desktop-tabs-row";
+  WorkspaceTabPresentationResolver,
+  type WorkspaceTabPresentation,
+} from "@/screens/workspace/workspace-tab-presentation";
+import { WorkspaceNewTabMenuContent } from "@/screens/workspace/workspace-new-tab-menu";
+import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { generateDraftId } from "@/stores/draft-keys";
 import { buildNewAgentRoute } from "@/utils/host-routes";
 import type { Href } from "expo-router";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { NewTabLauncherProvider, type NewTabLauncher } from "@/workspace-tabs/launcher";
 import type { NewTabSelection } from "@/workspace-tabs/new-tab";
+import { useCenterChromeLayout } from "@/shell-layout/provider";
+import { workspaceRef } from "@/workspace/ref";
+import { useTranslation } from "react-i18next";
 
 const noop = () => undefined;
 
@@ -33,8 +40,10 @@ export function NewAgentTabsRow({
   // launcher that the new-tab menu needs have been set up. The new-tab menu mounts lazily and
   // would otherwise throw an invariant from useWorkspaceTabLaunchCatalog.
   ensurePanelsRegistered();
+  const { t } = useTranslation();
   const router = useRouter();
-  const [hoveredCloseTabKey, setHoveredCloseTabKey] = useState<string | null>(null);
+  const centerChrome = useCenterChromeLayout();
+  const workspace = workspaceRef(serverId, workspaceId);
   const persistenceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) ?? "";
   const workspaceLayout = useWorkspaceLayoutStore((state) =>
     persistenceKey ? (state.layoutByWorkspace[persistenceKey] ?? null) : null,
@@ -52,15 +61,33 @@ export function NewAgentTabsRow({
       }),
     [uiTabs, workspaceLayout],
   );
-  const tabs = useMemo<WorkspaceDesktopTabRowItem[]>(
+  const tabs = useMemo<TabStripItem[]>(
     () =>
       paneState.tabs.map((tab) => ({
         tab: tab.descriptor,
         isActive: tab.descriptor.tabId === paneState.activeTabId,
-        isCloseHovered: hoveredCloseTabKey === tab.descriptor.key,
-        isClosingTab: false,
+        isClosing: false,
       })),
-    [hoveredCloseTabKey, paneState.activeTabId, paneState.tabs],
+    [paneState.activeTabId, paneState.tabs],
+  );
+  const panePanelKinds = useMemo(() => tabs.map((item) => item.tab.kind), [tabs]);
+  const loadingName = t("common.states.loading");
+
+  const resolvePresentation = useCallback(
+    (
+      tab: WorkspaceTabDescriptor,
+      render: (presentation: WorkspaceTabPresentation, name: string) => ReactElement,
+    ) => (
+      <WorkspaceTabPresentationResolver tab={tab} workspace={workspace}>
+        {(presentation) => {
+          const rawName =
+            presentation.titleState === "loading" ? loadingName : presentation.tooltip;
+          const name = tab.target.kind === "agent" ? toSingleLineTitle(rawName) : rawName;
+          return render(presentation, name);
+        }}
+      </WorkspaceTabPresentationResolver>
+    ),
+    [loadingName, workspace],
   );
 
   const onNavigateTab = useCallback(
@@ -122,40 +149,34 @@ export function NewAgentTabsRow({
     }),
     [openDraft, router, serverId, workspaceId],
   );
-  const onCreateNewTab = useCallback(() => {
-    router.push(
-      buildNewAgentRoute({
-        serverId,
-        workspaceId,
-        draftId: generateDraftId(),
-      }) as Href,
-    );
-  }, [router, serverId, workspaceId]);
+  const renderNewTabMenu = useCallback(
+    () => (
+      <WorkspaceNewTabMenuContent
+        workspace={workspace}
+        purpose="primary"
+        host="main"
+        panePanelKinds={panePanelKinds}
+        paneId={paneState.pane?.id}
+      />
+    ),
+    [panePanelKinds, paneState.pane?.id, workspace],
+  );
+  const renderMenu = useCallback(() => null, []);
 
   if (!persistenceKey) return null;
 
   return (
     <NewTabLauncherProvider value={launcher}>
-      <WorkspaceDesktopTabsRow
+      <TabStrip
         paneId={paneState.pane?.id}
         isFocused={true}
         tabs={tabs}
-        normalizedServerId={serverId}
-        normalizedWorkspaceId={workspaceId}
-        setHoveredCloseTabKey={setHoveredCloseTabKey}
-        onNavigateTab={onNavigateTab}
-        onCloseTab={onCloseTab}
-        onCopyResumeCommand={noop}
-        onCopyAgentId={noop}
-        onCopyTerminalId={noop}
-        onCopyFilePath={noop}
-        onReloadAgent={noop}
-        onRenameTab={noop}
-        onCloseTabsToLeft={noop}
-        onCloseTabsToRight={noop}
-        onCloseOtherTabs={noop}
-        onCreateNewTab={onCreateNewTab}
-        onReorderTabs={noop}
+        resolvePresentation={resolvePresentation}
+        availableWidth={centerChrome.tabRailWidth}
+        onSelect={onNavigateTab}
+        onClose={onCloseTab}
+        renderMenu={renderMenu}
+        renderNewTabMenu={renderNewTabMenu}
         focusModeEnabled={false}
         onExitFocusMode={noop}
       />

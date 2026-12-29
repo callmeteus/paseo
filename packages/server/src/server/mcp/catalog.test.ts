@@ -1,15 +1,15 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { McpServerConfig } from "@getpaseo/protocol/messages";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { McpCatalogService } from "./catalog.js";
 import type { UpstreamMcpRegistry } from "./upstream.js";
 
 const homes: string[] = [];
 
 async function createHome(): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), "paseo-mcp-catalog-"));
+  const home = await createTempDir("paseo-mcp-catalog-", { cleanup: "manual" });
   homes.push(home);
   return home;
 }
@@ -61,7 +61,7 @@ function createService(options: {
 }
 
 afterEach(async () => {
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 
 describe("McpCatalogService", () => {

@@ -1,4 +1,8 @@
-import { OPEN_AGENT_TAB_LABEL } from "@getpaseo/protocol/agent-labels";
+import {
+  OPEN_AGENT_TAB_LABEL,
+  PARENT_AGENT_ID_LABEL,
+  PARENT_SERVER_ID_LABEL,
+} from "@getpaseo/protocol/agent-labels";
 import { describe, expect, it } from "vitest";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
@@ -6,8 +10,10 @@ import { shallow } from "zustand/shallow";
 import {
   buildCloseAgentTabLabels,
   getAgentTabsNeedingOpenLabel,
+  isSameWorkspaceSubagent,
   selectOpenTabAgents,
 } from "./open-tab-labels";
+import { createOpenAgentTabLabelReconciler } from "./use-open-agent-tab-labels";
 
 const clientLabel = "paseo.open-agent-tab.client-1";
 const labels = [OPEN_AGENT_TAB_LABEL, clientLabel];
@@ -18,16 +24,26 @@ function tab(agentId: string, createdAt: number): WorkspaceTab {
 
 function agent(input: {
   id: string;
+  serverId?: string;
+  workspaceId?: string | null;
   parentAgentId?: string | null;
   open?: boolean;
+  archived?: boolean;
   labels?: Record<string, string>;
   updatedAt?: number;
 }): Agent {
   return {
     id: input.id,
+    serverId: input.serverId ?? "srv",
+    workspaceId: input.workspaceId === undefined ? "ws-1" : input.workspaceId,
     parentAgentId: input.parentAgentId ?? null,
+    archivedAt: input.archived ? new Date("2026-10-01T00:00:00.000Z") : null,
     updatedAt: new Date(input.updatedAt ?? 0),
-    labels: input.labels ?? (input.open ? { [OPEN_AGENT_TAB_LABEL]: "true" } : {}),
+    labels: {
+      ...(input.parentAgentId ? { [PARENT_AGENT_ID_LABEL]: input.parentAgentId } : {}),
+      ...(input.open ? { [OPEN_AGENT_TAB_LABEL]: "true", [clientLabel]: "true" } : {}),
+      ...input.labels,
+    },
   } as Agent;
 }
 
@@ -118,6 +134,40 @@ describe("getAgentTabsNeedingOpenLabel", () => {
   });
 });
 
+describe("isSameWorkspaceSubagent", () => {
+  it("keeps only active same-workspace children", () => {
+    const agents = new Map([
+      ["parent", agent({ id: "parent", workspaceId: "ws-1" })],
+      ["child", agent({ id: "child", parentAgentId: "parent", workspaceId: "ws-1" })],
+      ["cross-ws", agent({ id: "cross-ws", parentAgentId: "parent", workspaceId: "ws-2" })],
+      [
+        "cross-host",
+        agent({
+          id: "cross-host",
+          parentAgentId: "parent",
+          workspaceId: "ws-1",
+          labels: { [PARENT_SERVER_ID_LABEL]: "srv-other" },
+        }),
+      ],
+      ["archived", agent({ id: "archived", parentAgentId: "parent", archived: true })],
+      ["root", agent({ id: "root" })],
+      ["archived-parent", agent({ id: "archived-parent", archived: true })],
+      [
+        "child-of-archived",
+        agent({ id: "child-of-archived", parentAgentId: "archived-parent", workspaceId: "ws-1" }),
+      ],
+    ]);
+    const getAgent = (agentId: string) => agents.get(agentId);
+
+    expect(isSameWorkspaceSubagent(agents.get("child"), getAgent)).toBe(true);
+    expect(isSameWorkspaceSubagent(agents.get("cross-ws"), getAgent)).toBe(false);
+    expect(isSameWorkspaceSubagent(agents.get("cross-host"), getAgent)).toBe(false);
+    expect(isSameWorkspaceSubagent(agents.get("archived"), getAgent)).toBe(false);
+    expect(isSameWorkspaceSubagent(agents.get("root"), getAgent)).toBe(false);
+    expect(isSameWorkspaceSubagent(agents.get("child-of-archived"), getAgent)).toBe(false);
+  });
+});
+
 describe("buildCloseAgentTabLabels", () => {
   it("closes the global marker and every client-scoped marker", () => {
     expect(
@@ -136,6 +186,50 @@ describe("buildCloseAgentTabLabels", () => {
 
   it("still writes the global marker when no labels exist", () => {
     expect(buildCloseAgentTabLabels(null)).toEqual({ [OPEN_AGENT_TAB_LABEL]: "false" });
+  });
+});
+
+describe("createOpenAgentTabLabelReconciler", () => {
+  it("holds open/closed label updates while offline and flushes them on reconnect", async () => {
+    let connected = false;
+    const updates: Array<{ agentId: string; labels: Record<string, string> }> = [];
+    const agents = new Map([
+      ["parent", agent({ id: "parent", workspaceId: "ws-1" })],
+      ["child", agent({ id: "child", parentAgentId: "parent", workspaceId: "ws-1", open: true })],
+    ]);
+
+    const reconciler = createOpenAgentTabLabelReconciler({
+      label: clientLabel,
+      getAgent: (agentId) => agents.get(agentId),
+      getClient: () => ({
+        updateAgent: async (agentId, patch) => {
+          updates.push({ agentId, labels: patch.labels ?? {} });
+          const current = agents.get(agentId);
+          if (current && patch.labels) {
+            agents.set(agentId, {
+              ...current,
+              labels: { ...current.labels, ...patch.labels },
+            });
+          }
+        },
+      }),
+      isConnected: () => connected,
+    });
+
+    reconciler.setDesired("child", "closed");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(updates).toEqual([]);
+    expect(reconciler.getEntry("child")).toMatchObject({ desired: "closed", phase: "scheduled" });
+
+    connected = true;
+    reconciler.flush();
+    await reconciler.whenSettled("child");
+
+    expect(updates).toEqual([{ agentId: "child", labels: { [clientLabel]: "false" } }]);
+    expect(reconciler.getEntry("child")).toBeUndefined();
+    reconciler.dispose();
   });
 });
 

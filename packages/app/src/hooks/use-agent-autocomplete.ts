@@ -1,38 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useHostQuery } from "@/data/host-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AutocompleteOption, AutocompleteStatus } from "@/components/ui/autocomplete";
 import { findHighlightRanges } from "@/components/ui/highlighted-text-segments";
 import {
+  availableCommandsOf,
   useAutocompleteCommands,
+  useCatalogPromptLanguage,
   type AgentSlashCommand,
+  type AvailableCommand,
   type DraftCommandConfig,
   type DraftCommandTarget,
 } from "@/agent-commands";
 import { orderAutocompleteOptions } from "@/components/ui/autocomplete-utils";
 import { useAutocomplete } from "./use-autocomplete";
-import { resolveAutocompleteEscape, type AutocompleteMode } from "./autocomplete-escape";
+import { resolveAutocompleteEscape } from "./autocomplete-escape";
 import { useSessionStore } from "@/stores/session-store";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { pluginDisplayName, usePluginList } from "@/plugins/plugin-list";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
-import { CLIENT_SLASH_COMMANDS, type ClientSlashCommand } from "@/client-slash-commands";
+import type { ClientSlashCommand } from "@/client-slash-commands";
 import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
-import { mergeSlashCommandSources } from "@/plugins/client-slash-commands/model";
-import {
-  applySlashCommandReplacement,
-  filterAndRankCommandAutocompleteEntries,
-  filterInlineSkillCommandEntries,
-  findActiveSlashCommand,
-  type SlashCommandRange,
-} from "@/utils/agent-command-autocomplete";
-import {
-  applyFileMentionReplacement,
-  findActiveFileMention,
-  type FileMentionRange,
-} from "@/utils/file-mention-autocomplete";
+import { buildComposerTargetKey } from "@/composer/target-key";
+import { filterAndRankCommandAutocompleteEntries } from "@/utils/agent-command-autocomplete";
 import type { ChatMentionCandidate } from "@/utils/chat-mention-autocomplete";
 import {
   insertInlineChip,
@@ -43,6 +36,13 @@ import { chatMentionAttachmentId } from "@/composer/chat-history-attachment";
 import { useChatMentionSuggestions } from "./use-chat-mention-suggestions";
 import { useHostFeature } from "@/runtime/host-features";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import {
+  insertPromptCompletion,
+  promptCompletion,
+  type PromptCompletion,
+  type PromptSelection,
+  type PromptLanguage,
+} from "@/rich-text";
 
 /** Compact layouts close the picker here: it would otherwise cover the conversation. */
 const COMPACT_MENTION_MAX_WORDS = 4;
@@ -51,10 +51,18 @@ function resolveMentionWordLimit(isCompactFormFactor: boolean): number | undefin
   return isCompactFormFactor ? COMPACT_MENTION_MAX_WORDS : undefined;
 }
 
+function completionFor(text: string, caret: number, maxWords?: number): PromptCompletion | null {
+  return promptCompletion(
+    maskInlineChips(text),
+    caret,
+    maxWords === undefined ? undefined : { maxWords },
+  );
+}
+
 interface UseAgentAutocompleteInput {
   userInput: string;
   cursorIndex: number;
-  setUserInput: (nextValue: string, selection?: { start: number; end: number }) => void;
+  setUserInput: (nextValue: string, selection?: PromptSelection) => void;
   serverId: string;
   agentId: string;
   draft?: DraftCommandTarget;
@@ -84,11 +92,7 @@ type AgentAutocompleteOption =
       command: PluginClientSlashCommand;
     })
   | (AutocompleteOption & { type: "provider_command" })
-  | (AutocompleteOption & {
-      type: "workspace_entry";
-      entryPath: string;
-      mention: FileMentionRange;
-    })
+  | (AutocompleteOption & { type: "workspace_entry"; entryPath: string })
   | (AutocompleteOption & { type: "chat"; chat: ChatMentionCandidate });
 
 interface AgentAutocompleteResult {
@@ -103,50 +107,58 @@ interface AgentAutocompleteResult {
 
 interface AgentAutocompleteSnapshot {
   text: string;
-  slashCommand: SlashCommandRange | null;
-  fileMention: FileMentionRange | null;
+  completion: PromptCompletion | null;
+}
+
+function applyChatMentionSelection(input: {
+  text: string;
+  completion: PromptCompletion;
+  chat: ChatMentionCandidate;
+  setUserInput: (nextValue: string, selection?: PromptSelection) => void;
+  onChatSelected?: (chat: ChatMentionCandidate) => void | Promise<void>;
+  onAutocompleteApplied?: () => void;
+}): void {
+  const next = insertInlineChip({
+    text: input.text,
+    selection: { start: input.completion.start, end: input.completion.end },
+    chip: {
+      id: chatMentionAttachmentId(input.chat.agentId),
+      kind: "mention",
+      label: mentionChipLabel({
+        title: input.chat.title,
+        workspaceName: input.chat.workspaceName,
+        agentId: input.chat.agentId,
+      }),
+      body: "",
+    },
+  });
+  input.setUserInput(next.text, next.selection);
+  void input.onChatSelected?.(input.chat);
+  input.onAutocompleteApplied?.();
 }
 
 function resolveAgentAutocompleteSnapshot(input: {
   input?: AgentAutocompleteInputSnapshot;
   userInput: string;
-  cursorIndex: number;
-  activeSlashCommand: SlashCommandRange | null;
-  activeFileMention: FileMentionRange | null;
-  mentionWordLimit?: number;
+  completion: PromptCompletion | null;
+  maxWords?: number;
 }): AgentAutocompleteSnapshot {
   if (!input.input) {
-    return {
-      text: input.userInput,
-      slashCommand: input.activeSlashCommand,
-      fileMention: input.activeFileMention,
-    };
+    return { text: input.userInput, completion: input.completion };
   }
 
   const text = input.input.text;
-  const cursorIndex = input.input.selection.start;
-  // Chip bodies can contain `@` or `/`. Mask them so the caret index still lines up.
-  const masked = maskInlineChips(text);
-  return {
-    text,
-    slashCommand: findActiveSlashCommand({ text: masked, cursorIndex }),
-    fileMention: findActiveFileMention({
-      text: masked,
-      cursorIndex,
-      maxWords: input.mentionWordLimit,
-    }),
-  };
+  return { text, completion: completionFor(text, input.input.selection.start, input.maxWords) };
+}
+
+function isSameCompletion(a: PromptCompletion | null, b: PromptCompletion | null): boolean {
+  return a?.kind === b?.kind && a?.start === b?.start && a?.query === b?.query;
 }
 
 interface DirectorySuggestionEntry {
   path: string;
   kind: "file" | "directory";
 }
-
-type AvailableCommand =
-  | { source: "client"; command: ClientSlashCommand }
-  | { source: "plugin"; command: PluginClientSlashCommand }
-  | { source: "provider"; command: AgentSlashCommand };
 
 export function resolveDraftQueryConfig(
   draft?: DraftCommandTarget,
@@ -254,98 +266,71 @@ function mapCommandToOption(
   };
 }
 
+type AutocompleteMode = "command" | "file" | null;
+
 interface BuildAutocompleteOptionsInput {
-  mode: AutocompleteMode;
   commands: AgentSlashCommand[];
   pluginCommands: readonly PluginClientSlashCommand[];
   pluginNames: ReadonlyMap<string, string>;
   isDraftContext: boolean;
-  commandFilterQuery: string;
-  activeSlashCommand: SlashCommandRange | null;
-  activeFileMention: FileMentionRange | null;
+  completion: PromptCompletion | null;
   fileSuggestions: DirectorySuggestionEntry[];
   chatSuggestions: ChatMentionCandidate[];
   t: TFunction;
 }
 
 function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAutocompleteOption[] {
-  if (input.mode === "command") {
-    const providerCommands = input.commands.map((command) => ({
-      source: "provider" as const,
-      command,
-    }));
-    const rootCommands: AvailableCommand[] = mergeSlashCommandSources({
-      builtIn: CLIENT_SLASH_COMMANDS,
-      plugins: input.pluginCommands,
-      provider: input.commands,
+  const { completion } = input;
+  if (!completion) return [];
+
+  if (completion.kind === "slash") {
+    const available = availableCommandsOf({
+      commands: input.commands,
+      pluginCommands: input.pluginCommands,
+      isDraftContext: input.isDraftContext,
       onPluginCollision(command, winner) {
         console.warn(
           `[Plugins] Client slash command /${command.name} from ${command.pluginId} ignored; ${winner} command wins`,
         );
       },
-    })
-      .filter((entry) => !input.isDraftContext || entry.source !== "built-in")
-      .map((entry): AvailableCommand => {
-        if (entry.source === "built-in") return { source: "client", command: entry.command };
-        return entry;
-      });
+    });
     const availableCommands: AvailableCommand[] =
-      input.activeSlashCommand?.position === "inline"
-        ? filterInlineSkillCommandEntries(providerCommands)
-        : rootCommands;
-    const matches = filterAndRankCommandAutocompleteEntries(
-      availableCommands,
-      input.commandFilterQuery,
-    );
+      completion.position === "inline" ? available.inline : available.atStart;
+    const matches = filterAndRankCommandAutocompleteEntries(availableCommands, completion.query);
     const context = {
-      query: input.commandFilterQuery,
+      query: completion.query,
       pluginNames: input.pluginNames,
       t: input.t,
     };
     return orderAutocompleteOptions(matches).map((entry) => mapCommandToOption(entry, context));
   }
 
-  const activeFileMention = input.activeFileMention;
-  if (input.mode === "file" && activeFileMention) {
-    // Chats are prepended so they sit closest to the input once the popover
-    // reverses the list, and so a file rename never outranks an explicit pick.
-    const chatOptions: AgentAutocompleteOption[] = input.chatSuggestions.map((chat) => ({
-      type: "chat" as const,
-      id: `chat:${chat.serverId}:${chat.agentId}`,
-      label: chat.title?.trim() || input.t("agentAutocomplete.untitledChat"),
-      kind: "chat",
-      description: chat.snippet ?? chat.workspaceName ?? chat.cwd,
-      detail: chat.archived ? input.t("agentAutocomplete.archivedChat") : undefined,
-      chat,
-    }));
-    const orderedEntries = orderAutocompleteOptions(input.fileSuggestions);
-    return [
-      ...chatOptions,
-      ...orderedEntries.map((entry) => ({
-        type: "workspace_entry" as const,
-        id: `${entry.kind}:${entry.path}`,
-        label: entry.path,
-        kind: entry.kind,
-        entryPath: entry.path,
-        mention: activeFileMention,
-      })),
-    ];
-  }
-
-  return [];
+  // Chats are prepended so they sit closest to the input once the popover
+  // reverses the list, and so a file rename never outranks an explicit pick.
+  const chatOptions: AgentAutocompleteOption[] = input.chatSuggestions.map((chat) => ({
+    type: "chat" as const,
+    id: `chat:${chat.serverId}:${chat.agentId}`,
+    label: chat.title?.trim() || input.t("agentAutocomplete.untitledChat"),
+    kind: "chat",
+    description: chat.snippet ?? chat.workspaceName ?? chat.cwd,
+    detail: chat.archived ? input.t("agentAutocomplete.archivedChat") : undefined,
+    chat,
+  }));
+  return [
+    ...chatOptions,
+    ...orderAutocompleteOptions(input.fileSuggestions).map((entry) => ({
+      type: "workspace_entry" as const,
+      id: `${entry.kind}:${entry.path}`,
+      label: entry.path,
+      icon: entry.kind,
+      entryPath: entry.path,
+    })),
+  ];
 }
 
-function resolveAutocompleteMode(args: {
-  showFileAutocomplete: boolean;
-  showCommandAutocomplete: boolean;
-}): AutocompleteMode {
-  if (args.showFileAutocomplete) {
-    return "file";
-  }
-  if (args.showCommandAutocomplete) {
-    return "command";
-  }
-  return null;
+function resolveAutocompleteMode(completion: PromptCompletion | null): AutocompleteMode {
+  if (!completion) return null;
+  return completion.kind === "file" ? "file" : "command";
 }
 
 function resolveAutocompleteIsVisible(args: {
@@ -361,15 +346,6 @@ function resolveAutocompleteIsVisible(args: {
     return Boolean(args.serverId) && args.autocompleteCwd.length > 0;
   }
   return false;
-}
-
-// Selecting a chat attaches its history, so the picker needs the fork-context RPC
-// as well as the search itself.
-function resolveChatMentionSupport(args: {
-  chatSearch: boolean;
-  agentForkContext: boolean;
-}): boolean {
-  return args.chatSearch && args.agentForkContext;
 }
 
 function resolveCanLoadCommands(args: {
@@ -441,13 +417,18 @@ function resolveFileMenu(input: {
   t: TFunction;
 }): AutocompleteMenu {
   const options = input.options();
-  if (input.isPending || (input.isLoading && options.length === 0)) {
+  // Chat rows are already local. Keep them while the file search is still in flight.
+  if ((input.isPending || input.isLoading) && options.length === 0) {
     return {
       options: [],
       status: { kind: "loading", message: input.t("agentAutocomplete.searchingWorkspace") },
     };
   }
   if (input.error instanceof Error) {
+    const chatOptions = options.filter((option) => option.type === "chat");
+    if (chatOptions.length > 0) {
+      return { options: chatOptions, status: null };
+    }
     return {
       options: [],
       status: {
@@ -531,19 +512,6 @@ function resolveDraftCommandContext(draft: DraftCommandTarget | undefined) {
   };
 }
 
-function resolveCommandsEmptyText(args: {
-  draft: DraftCommandTarget | undefined;
-  t: TFunction;
-}): string {
-  if (args.draft?.status === "needs-project") {
-    return args.t("agentAutocomplete.chooseProjectForCommands");
-  }
-  if (args.draft?.status === "needs-provider") {
-    return args.t("agentAutocomplete.chooseModelForCommands");
-  }
-  return args.t("agentAutocomplete.noCommands");
-}
-
 /**
  * Escape closes the picker for the token it was pressed on. Tracking the start
  * index keeps it closed while the user keeps editing that same token, and reopens
@@ -562,6 +530,47 @@ function useDismissedToken<TToken extends { start: number }>(
   return { token, dismiss: setDismissedStart };
 }
 
+function resolveCommandsEmptyText(args: {
+  draft: DraftCommandTarget | undefined;
+  t: TFunction;
+}): string {
+  if (args.draft?.status === "needs-project") {
+    return args.t("agentAutocomplete.chooseProjectForCommands");
+  }
+  if (args.draft?.status === "needs-provider") {
+    return args.t("agentAutocomplete.chooseModelForCommands");
+  }
+  return args.t("agentAutocomplete.noCommands");
+}
+
+interface CommandCatalogInput {
+  serverId: string;
+  agentId: string;
+  draft: DraftCommandTarget | undefined;
+  /** Whether the caller needs the list now. A caller that cannot ask for it keeps the query off. */
+  load: boolean;
+}
+
+/**
+ * The agent's commands, for the menu and for the pills. Who may list commands, and for which
+ * agent or draft, is decided here once; each caller decides only when it needs the list.
+ */
+function useCommandCatalog(input: CommandCatalogInput) {
+  const { serverId, agentId, draft, load } = input;
+  const { isDraftContext, queryDraftConfig, canListCommands } = useMemo(
+    () => resolveDraftCommandContext(draft),
+    [draft],
+  );
+  const canLoadCommands = resolveCanLoadCommands({ serverId, agentId, isDraftContext });
+  const commandsQuery = useAutocompleteCommands({
+    serverId,
+    agentId,
+    enabled: load && canLoadCommands && canListCommands,
+    draftConfig: queryDraftConfig,
+  });
+  return { isDraftContext, queryDraftConfig, canListCommands, canLoadCommands, commandsQuery };
+}
+
 export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAutocompleteResult {
   const { t } = useTranslation();
   const {
@@ -578,45 +587,29 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     onChatSelected,
   } = input;
 
-  const maskedUserInput = maskInlineChips(userInput);
-  const activeSlashCommand = useMemo(
-    () =>
-      findActiveSlashCommand({
-        text: maskedUserInput,
-        cursorIndex,
-      }),
-    [cursorIndex, maskedUserInput],
-  );
-  const { token: slashCommand, dismiss: dismissSlashCommand } =
-    useDismissedToken(activeSlashCommand);
-  const showCommandAutocomplete = slashCommand !== null;
-  const commandFilterQuery = slashCommand?.query ?? "";
-
   const mentionWordLimit = resolveMentionWordLimit(useIsCompactFormFactor());
-  const activeFileMention = useMemo(
-    () =>
-      findActiveFileMention({
-        text: maskedUserInput,
-        cursorIndex,
-        maxWords: mentionWordLimit,
-      }),
-    [cursorIndex, maskedUserInput, mentionWordLimit],
+  const rawCompletion = useMemo(
+    () => completionFor(userInput, cursorIndex, mentionWordLimit),
+    [cursorIndex, mentionWordLimit, userInput],
   );
-  const { token: fileMention, dismiss: dismissMention } = useDismissedToken(activeFileMention);
-  const showFileAutocomplete = fileMention !== null;
-  const fileFilterQuery = fileMention?.query ?? "";
-  const [debouncedFileFilterQuery, setDebouncedFileFilterQuery] = useState(fileFilterQuery);
+  const { token: completion, dismiss: dismissCompletion } = useDismissedToken(rawCompletion);
+  const mode = resolveAutocompleteMode(completion);
+  const fileFilterQuery = mode === "file" ? (completion?.query ?? "") : "";
+  // A composer can move to another agent while mounted: the delayed query and the highlighted
+  // choice belong to the agent they were made for.
+  const targetKey = buildComposerTargetKey(serverId, agentId);
+  const [debouncedFileFilterQuery, setDebouncedFileFilterQuery] = useKeyedState(
+    targetKey,
+    fileFilterQuery,
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedFileFilterQuery(fileFilterQuery), 180);
     return () => clearTimeout(timer);
-  }, [fileFilterQuery]);
+  }, [fileFilterQuery, setDebouncedFileFilterQuery]);
 
-  const { isDraftContext, queryDraftConfig, canListCommands } = useMemo(
-    () => resolveDraftCommandContext(draft),
-    [draft],
-  );
-  const canLoadCommands = resolveCanLoadCommands({ serverId, agentId, isDraftContext });
+  const { isDraftContext, queryDraftConfig, canListCommands, canLoadCommands, commandsQuery } =
+    useCommandCatalog({ serverId, agentId, draft, load: mode === "command" });
 
   const agentCwd = useSessionStore(
     (state) => state.sessions[serverId]?.agents?.get(agentId)?.cwd ?? "",
@@ -630,13 +623,10 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
 
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const supportsChatMention = resolveChatMentionSupport({
-    chatSearch: useHostFeature(serverId, "chatSearch"),
-    agentForkContext: useHostFeature(serverId, "agentForkContext"),
-  });
+  const chatSearchEnabled = useHostFeature(serverId, "chatSearch");
+  const agentForkContextEnabled = useHostFeature(serverId, "agentForkContext");
+  const supportsChatMention = chatSearchEnabled && agentForkContextEnabled;
 
-  const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });
-  const isMentionMode = mode === "file";
   const canShowAutocomplete = resolveAutocompleteIsVisible({
     mode,
     canLoadCommands,
@@ -644,12 +634,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     autocompleteCwd,
   });
 
-  const commandsQuery = useAutocompleteCommands({
-    serverId,
-    agentId,
-    enabled: mode === "command" && canLoadCommands && canListCommands,
-    draftConfig: queryDraftConfig,
-  });
   const commandsState = resolveCommandsState({
     canListCommands,
     isLoading: commandsQuery.isLoading,
@@ -670,7 +654,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     pluginCommandCount: pluginClientSlashCommands.length,
   });
 
-  const fileSuggestionsQuery = useQuery({
+  const fileSuggestionsQuery = useHostQuery({
+    serverId,
     queryKey: [
       "directorySuggestions",
       serverId,
@@ -679,11 +664,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       true,
       true,
     ],
-    queryFn: async (): Promise<DirectorySuggestionEntry[]> => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      const response = await client.getDirectorySuggestions({
+    read: async (hostClient): Promise<DirectorySuggestionEntry[]> => {
+      const response = await hostClient.getDirectorySuggestions({
         cwd: autocompleteCwd,
         query: debouncedFileFilterQuery,
         limit: 50,
@@ -701,15 +683,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       autocompleteCwd.length > 0 &&
       Boolean(client) &&
       isConnected,
+    dataShape: "value",
+    staleTimeMs: 15_000,
+    refetchOnMount: false,
     retry: false,
-    staleTime: 15_000,
-    placeholderData: keepPreviousData,
+    // The last results stand in while the next ones load, only for the same directory.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === serverId && previousQuery.queryKey[2] === autocompleteCwd
+        ? previous
+        : undefined,
   });
 
   const chatSuggestions = useChatMentionSuggestions({
     serverId,
     agentId,
-    enabled: isMentionMode,
+    enabled: mode === "file",
     query: debouncedFileFilterQuery,
     client,
     isConnected,
@@ -727,16 +715,13 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     if (!isVisible) return { options: [], status: null };
     const buildOptions = () =>
       buildAutocompleteOptions({
-        activeFileMention,
-        commandFilterQuery,
+        completion,
         commands: commandsQuery.commands,
         pluginCommands: pluginClientSlashCommands,
         pluginNames,
-        activeSlashCommand,
         fileSuggestions: fileSuggestionsQuery.data ?? [],
         chatSuggestions,
         isDraftContext,
-        mode,
         t,
       });
     if (mode === "file") {
@@ -758,10 +743,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       t,
     });
   }, [
-    activeFileMention,
-    activeSlashCommand,
-    chatSuggestions,
-    commandFilterQuery,
+    completion,
     commandsEmptyText,
     commandsQuery.commands,
     commandsQuery.error,
@@ -770,6 +752,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     fileSuggestionsQuery.error,
     fileSuggestionsQuery.isLoading,
     fileSuggestionsQuery.isPending,
+    chatSuggestions,
     isDraftContext,
     isVisible,
     mode,
@@ -786,16 +769,15 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       const current = resolveAgentAutocompleteSnapshot({
         input: snapshot,
         userInput,
-        cursorIndex,
-        activeSlashCommand,
-        activeFileMention: fileMention,
-        mentionWordLimit,
+        completion,
+        maxWords: mentionWordLimit,
       });
+      const slash = current.completion?.kind === "slash" ? current.completion : null;
       const selectedIsCommand =
         selected.type === "client_command" ||
         selected.type === "plugin_command" ||
         selected.type === "provider_command";
-      if (snapshot && selectedIsCommand && !current.slashCommand) return;
+      if (snapshot && selectedIsCommand && !slash) return;
       if (
         selected.type === "client_command" &&
         selected.command.execution === "immediate" &&
@@ -807,88 +789,96 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
 
       if (selectedIsCommand) {
-        if (!current.slashCommand) {
-          const next = `/${selected.id} `;
-          setUserInput(next, { start: next.length, end: next.length });
-          onAutocompleteApplied?.();
-          return;
-        }
-
-        const next = applySlashCommandReplacement({
+        if (!slash) return;
+        const next = insertPromptCompletion({
           text: current.text,
-          command: current.slashCommand,
-          commandName: selected.id,
+          range: slash,
+          choice: { kind: "slash", name: selected.id },
         });
         setUserInput(next.text, next.selection);
         onAutocompleteApplied?.();
         return;
       }
 
-      if (!current.fileMention) return;
-
+      if (current.completion?.kind !== "file") return;
       if (selected.type === "chat") {
-        const next = insertInlineChip({
+        applyChatMentionSelection({
           text: current.text,
-          selection: { start: current.fileMention.start, end: current.fileMention.end },
-          chip: {
-            id: chatMentionAttachmentId(selected.chat.agentId),
-            kind: "mention",
-            label: mentionChipLabel({
-              title: selected.chat.title,
-              workspaceName: selected.chat.workspaceName,
-              agentId: selected.chat.agentId,
-            }),
-            body: "",
-          },
+          completion: current.completion,
+          chat: selected.chat,
+          setUserInput,
+          onChatSelected,
+          onAutocompleteApplied,
         });
-        setUserInput(next.text, next.selection);
-        void onChatSelected?.(selected.chat);
-        onAutocompleteApplied?.();
         return;
       }
-
-      const next = applyFileMentionReplacement({
+      if (selected.type !== "workspace_entry") return;
+      const next = insertPromptCompletion({
         text: current.text,
-        mention: current.fileMention,
-        relativePath: selected.entryPath,
+        range: current.completion,
+        choice: { kind: "file", path: selected.entryPath },
       });
       setUserInput(next.text, next.selection);
       onAutocompleteApplied?.();
     },
     [
       canExecuteClientSlashCommand,
+      mentionWordLimit,
       onAutocompleteApplied,
       onChatSelected,
       onClientSlashCommand,
       setUserInput,
       userInput,
-      cursorIndex,
-      fileMention,
-      activeSlashCommand,
-      mentionWordLimit,
+      completion,
     ],
   );
 
   const selectOptionFromKeyPress = useCallback(
-    (option: AutocompleteOption, event?: AgentAutocompleteKeyPressEvent) =>
-      onSelectOption(option, event?.input),
-    [onSelectOption],
+    (option: AutocompleteOption, event?: AgentAutocompleteKeyPressEvent) => {
+      // The cursor reaches the menu after paint, so a key can land while the options still
+      // belong to an older query. Never pick from that list. A click picks what the user sees.
+      if (
+        mode === "command" &&
+        event &&
+        !isSameCompletion(
+          completionFor(event.input.text, event.input.selection.start, mentionWordLimit),
+          completion,
+        )
+      ) {
+        return;
+      }
+      onSelectOption(option, event?.input);
+    },
+    [completion, mentionWordLimit, mode, onSelectOption],
   );
 
-  const clearInputOnEscape = useCallback(() => setUserInput(""), [setUserInput]);
+  const slashCommand =
+    completion?.kind === "slash"
+      ? {
+          start: completion.start,
+          end: completion.end,
+          query: completion.query,
+          position: completion.position,
+        }
+      : null;
+  const fileMention =
+    completion?.kind === "file"
+      ? { start: completion.start, end: completion.end, query: completion.query }
+      : null;
   const onEscape = resolveAutocompleteEscape({
     mode,
     slashCommand,
     fileMention,
-    clearInput: clearInputOnEscape,
-    dismissCommand: dismissSlashCommand,
-    dismissMention,
+    clearInput: () => setUserInput(""),
+    dismissCommand: dismissCompletion,
+    dismissMention: dismissCompletion,
   });
 
   const { selectedIndex, onKeyPress: handleAutocompleteKeyPress } = useAutocomplete({
     isVisible,
     options,
-    query: mode === "command" ? commandFilterQuery : fileFilterQuery,
+    query: completion?.query ?? "",
+    scope: targetKey,
     onSelectOption: selectOptionFromKeyPress,
     onEscape,
   });
@@ -915,4 +905,45 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     onSelectOption,
     onKeyPress,
   };
+}
+
+const NO_PLUGIN_COMMANDS: readonly PluginClientSlashCommand[] = [];
+
+export interface UseComposerPromptLanguageInput {
+  serverId: string;
+  agentId: string;
+  draft?: DraftCommandTarget;
+  pluginClientSlashCommands?: readonly PluginClientSlashCommand[];
+  listCommands: boolean;
+}
+
+/**
+ * The prompt language that shows the agent's files, commands and skills as pills in a composer.
+ * Outside a live chat it lists the commands only while `listCommands` is set, such as while the
+ * prompt holds a `/` that could be a command.
+ */
+export function useComposerPromptLanguage(input: UseComposerPromptLanguageInput): PromptLanguage {
+  const {
+    serverId,
+    agentId,
+    draft,
+    pluginClientSlashCommands = NO_PLUGIN_COMMANDS,
+    listCommands,
+  } = input;
+  const { isDraftContext, canListCommands, canLoadCommands, commandsQuery } = useCommandCatalog({
+    serverId,
+    agentId,
+    draft,
+    load: listCommands,
+  });
+  const hasCommands = canLoadCommands && canListCommands;
+  return useCatalogPromptLanguage(
+    hasCommands
+      ? {
+          commands: commandsQuery.commands,
+          pluginCommands: pluginClientSlashCommands,
+          isDraftContext,
+        }
+      : null,
+  );
 }

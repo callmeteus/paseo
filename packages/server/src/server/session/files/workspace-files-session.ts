@@ -1,3 +1,4 @@
+import path from "node:path";
 import type pino from "pino";
 import type { SessionDelivery } from "../owned-subscriptions/index.js";
 import type { FileVersion } from "@getpaseo/protocol/messages";
@@ -29,15 +30,17 @@ import {
   deleteExplorerEntry,
   duplicateExplorerEntry,
   getDownloadableFileInfo,
+  getExplorerFileVersion,
   listDirectoryEntries,
   readExplorerFile,
   renameExplorerEntry,
   streamExplorerFile,
   writeExplorerFile,
 } from "../../file-explorer/service.js";
-import { workspaceFileObserver, type FileObserver } from "../../file-explorer/observer.js";
+import type { FileObserver } from "../../file-explorer/observer.js";
 import { searchWorkspaceFiles } from "../../file-explorer/search.js";
 import { getProjectIcon } from "../../../utils/project-icon.js";
+import { DAEMON_STATE_ACCESS_MESSAGE, type DaemonStateGuard } from "../../daemon-state-guard.js";
 
 /**
  * What a workspace file-access request reaches outside its own domain: the
@@ -49,14 +52,17 @@ export interface WorkspaceFilesSessionHost {
   emit(msg: SessionOutboundMessage, source?: object): void;
   emitBinary(frame: Uint8Array, source?: object): Promise<void>;
   hasBinaryChannel(): boolean;
+  retainWorkspaceDemand(key: string, cwd: string): () => void;
+  isFileReadAllowed?(cwd: string, relativePath?: string): boolean;
 }
 
 export interface WorkspaceFilesSessionOptions {
   host: WorkspaceFilesSessionHost;
   downloadTokenStore: DownloadTokenStore;
   paseoHome: string;
+  daemonState: DaemonStateGuard;
   logger: pino.Logger;
-  fileObserver?: FileObserver;
+  fileObserver: FileObserver;
 }
 
 /**
@@ -64,7 +70,8 @@ export interface WorkspaceFilesSessionOptions {
  * contents (inline JSON or binary frames), receiving uploads, issuing download
  * tokens, and reading project icons. It owns the upload store and reaches no
  * workspace-git, registry, or subscription state — file I/O scoped to a cwd is
- * the whole concern.
+ * the whole concern. Every request is refused when its path resolves into the
+ * daemon's own state, whatever cwd the client names.
  */
 export class WorkspaceFilesSession {
   private readonly host: WorkspaceFilesSessionHost;
@@ -72,13 +79,23 @@ export class WorkspaceFilesSession {
   private readonly logger: pino.Logger;
   private readonly fileUploads: FileUploadStore;
   private readonly fileObserver: FileObserver;
+  private readonly daemonState: DaemonStateGuard;
 
   constructor(options: WorkspaceFilesSessionOptions) {
     this.host = options.host;
     this.downloadTokenStore = options.downloadTokenStore;
     this.logger = options.logger;
     this.fileUploads = new FileUploadStore({ paseoHome: options.paseoHome });
-    this.fileObserver = options.fileObserver ?? workspaceFileObserver;
+    this.fileObserver = options.fileObserver;
+    this.daemonState = options.daemonState;
+  }
+
+  private reachesDaemonState(cwd: string, relativePath: string): boolean {
+    return this.daemonState.reachesDaemonState({ cwd, relativePath });
+  }
+
+  private assertOutsideDaemonState(cwd: string, relativePath: string): void {
+    if (this.reachesDaemonState(cwd, relativePath)) throw new Error(DAEMON_STATE_ACCESS_MESSAGE);
   }
 
   async handleFileSubscribeRequest(
@@ -86,17 +103,25 @@ export class WorkspaceFilesSession {
     ownership: SessionDelivery,
   ): Promise<void> {
     let bootstrap: ReturnType<FileObserver["subscribe"]> | undefined;
+    let releaseDemand: (() => void) | undefined;
     const owner = ownership.begin(
       "files",
       request.subscriptionId,
       async () => {
+        releaseDemand?.();
         await bootstrap?.then(
           (subscription) => subscription.unsubscribe(),
           () => undefined,
         );
       },
       `file:${request.subscriptionId}`,
+      this.host.isFileReadAllowed
+        ? { allow: () => this.host.isFileReadAllowed!(request.cwd, request.path) }
+        : undefined,
     );
+    if (!owner.signal.aborted) {
+      releaseDemand = this.host.retainWorkspaceDemand(`file:${owner.id}`, request.cwd);
+    }
     let ready = false;
     let pending: FileVersion | null = null;
     const emitVersion = (version: FileVersion) =>
@@ -105,6 +130,7 @@ export class WorkspaceFilesSession {
         payload: { subscriptionId: owner.responseId, version },
       });
     try {
+      this.assertOutsideDaemonState(request.cwd, request.path);
       bootstrap = this.fileObserver.subscribe(
         { cwd: request.cwd, path: request.path },
         (version) => {
@@ -158,15 +184,17 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileWriteRequest(request: FileWriteRequest): Promise<void> {
-    const result = await writeExplorerFile({
-      root: request.cwd,
-      relativePath: request.path,
-      content: request.content,
-      contentEncoding: request.contentEncoding,
-      expectedModifiedAt: request.expectedModifiedAt,
-      expectedRevision: request.expectedRevision,
-      createIfMissing: request.createIfMissing === true,
-    });
+    const result = this.reachesDaemonState(request.cwd, request.path)
+      ? ({ status: "error", error: DAEMON_STATE_ACCESS_MESSAGE } as const)
+      : await writeExplorerFile({
+          root: request.cwd,
+          relativePath: request.path,
+          content: request.content,
+          contentEncoding: request.contentEncoding,
+          expectedModifiedAt: request.expectedModifiedAt,
+          expectedRevision: request.expectedRevision,
+          createIfMissing: request.createIfMissing === true,
+        });
     this.host.emit({
       type: "fs.file.write.response",
       payload: { result, requestId: request.requestId },
@@ -175,6 +203,7 @@ export class WorkspaceFilesSession {
 
   async handleFileSearchRequest(request: FileSearchRequest): Promise<void> {
     try {
+      this.assertOutsideDaemonState(request.cwd, request.path ?? ".");
       const result = await searchWorkspaceFiles({
         root: request.cwd,
         relativePath: request.path,
@@ -217,12 +246,17 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileEntryCreateRequest(request: FileEntryCreateRequest): Promise<void> {
-    const result = await createExplorerEntry({
-      root: request.cwd,
-      parentPath: request.parentPath,
-      name: request.name,
-      kind: request.kind,
-    });
+    const targetPath = path.join(request.parentPath, request.name);
+    const result =
+      this.reachesDaemonState(request.cwd, request.parentPath) ||
+      this.reachesDaemonState(request.cwd, targetPath)
+        ? DAEMON_STATE_REFUSAL
+        : await createExplorerEntry({
+            root: request.cwd,
+            parentPath: request.parentPath,
+            name: request.name,
+            kind: request.kind,
+          });
     this.host.emit({
       type: "fs.entry.create.response",
       payload: {
@@ -237,11 +271,16 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileEntryRenameRequest(request: FileEntryRenameRequest): Promise<void> {
-    const result = await renameExplorerEntry({
-      root: request.cwd,
-      relativePath: request.path,
-      name: request.name,
-    });
+    const renamedPath = path.join(path.dirname(request.path), request.name);
+    const result =
+      this.reachesDaemonState(request.cwd, request.path) ||
+      this.reachesDaemonState(request.cwd, renamedPath)
+        ? DAEMON_STATE_REFUSAL
+        : await renameExplorerEntry({
+            root: request.cwd,
+            relativePath: request.path,
+            name: request.name,
+          });
     this.host.emit({
       type: "fs.entry.rename.response",
       payload: {
@@ -256,10 +295,12 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileEntryDuplicateRequest(request: FileEntryDuplicateRequest): Promise<void> {
-    const result = await duplicateExplorerEntry({
-      root: request.cwd,
-      relativePath: request.path,
-    });
+    const result = this.reachesDaemonState(request.cwd, request.path)
+      ? DAEMON_STATE_REFUSAL
+      : await duplicateExplorerEntry({
+          root: request.cwd,
+          relativePath: request.path,
+        });
     this.host.emit({
       type: "fs.entry.duplicate.response",
       payload: {
@@ -274,10 +315,12 @@ export class WorkspaceFilesSession {
   }
 
   async handleFileEntryDeleteRequest(request: FileEntryDeleteRequest): Promise<void> {
-    const result = await deleteExplorerEntry({
-      root: request.cwd,
-      relativePath: request.path,
-    });
+    const result = this.reachesDaemonState(request.cwd, request.path)
+      ? DAEMON_STATE_REFUSAL
+      : await deleteExplorerEntry({
+          root: request.cwd,
+          relativePath: request.path,
+        });
     this.host.emit({
       type: "fs.entry.delete.response",
       payload: {
@@ -313,11 +356,16 @@ export class WorkspaceFilesSession {
     }
 
     try {
+      this.assertOutsideDaemonState(cwd, requestedPath);
       if (mode === "list") {
-        const directory = await listDirectoryEntries({
+        const listed = await listDirectoryEntries({
           root: cwd,
           relativePath: requestedPath,
         });
+        const directory = {
+          ...listed,
+          entries: listed.entries.filter((entry) => !this.reachesDaemonState(cwd, entry.path)),
+        };
 
         this.host.emit(
           {
@@ -334,69 +382,104 @@ export class WorkspaceFilesSession {
           },
           source,
         );
-      } else {
-        if (request.maxBytes) {
-          const file = await getDownloadableFileInfo({ root: cwd, relativePath: requestedPath });
-          if (file.size > request.maxBytes) {
+        return;
+      }
+
+      if (request.ifRevision) {
+        const version = await getExplorerFileVersion({
+          root: cwd,
+          relativePath: requestedPath,
+        });
+        if (version.status === "ready") {
+          if (request.maxBytes && version.size > request.maxBytes) {
             throw new Error("File is too large to display");
           }
-        }
-        if (request.acceptBinary && this.host.hasBinaryChannel()) {
-          await streamExplorerFile({ root: cwd, relativePath: requestedPath }, async (file) => {
-            await this.host.emitBinary(
-              encodeFileTransferFrame({
-                opcode: FileTransferOpcode.FileBegin,
-                requestId,
-                metadata: {
-                  mime: file.mimeType,
-                  size: file.size,
-                  encoding: file.encoding,
-                  modifiedAt: file.modifiedAt,
-                  revision: file.revision,
-                },
-              }),
-              source,
-            );
-            for await (const chunk of file.chunks) {
-              await this.host.emitBinary(
-                encodeFileTransferFrame({
-                  opcode: FileTransferOpcode.FileChunk,
+          if (version.revision === request.ifRevision) {
+            this.host.emit(
+              {
+                type: "file_explorer_response",
+                payload: {
+                  cwd,
+                  path: version.path,
+                  mode,
+                  directory: null,
+                  file: null,
+                  error: null,
                   requestId,
-                  payload: chunk,
-                }),
-                source,
-              );
-            }
-            await this.host.emitBinary(
-              encodeFileTransferFrame({
-                opcode: FileTransferOpcode.FileEnd,
-                requestId,
-              }),
+                  notModified: true,
+                  revision: version.revision,
+                  modifiedAt: version.modifiedAt,
+                  size: version.size,
+                  mimeType: version.mimeType,
+                  kind: version.kind,
+                },
+              },
               source,
             );
-          });
-        } else {
-          const file = await readExplorerFile({
-            root: cwd,
-            relativePath: requestedPath,
-          });
-
-          this.host.emit(
-            {
-              type: "file_explorer_response",
-              payload: {
-                cwd,
-                path: file.path,
-                mode,
-                directory: null,
-                file,
-                error: null,
-                requestId,
+            return;
+          }
+        }
+      } else if (request.maxBytes) {
+        const file = await getDownloadableFileInfo({ root: cwd, relativePath: requestedPath });
+        if (file.size > request.maxBytes) {
+          throw new Error("File is too large to display");
+        }
+      }
+      if (request.acceptBinary && this.host.hasBinaryChannel()) {
+        await streamExplorerFile({ root: cwd, relativePath: requestedPath }, async (file) => {
+          await this.host.emitBinary(
+            encodeFileTransferFrame({
+              opcode: FileTransferOpcode.FileBegin,
+              requestId,
+              metadata: {
+                mime: file.mimeType,
+                size: file.size,
+                encoding: file.encoding,
+                modifiedAt: file.modifiedAt,
+                revision: file.revision,
               },
-            },
+            }),
             source,
           );
-        }
+          for await (const chunk of file.chunks) {
+            await this.host.emitBinary(
+              encodeFileTransferFrame({
+                opcode: FileTransferOpcode.FileChunk,
+                requestId,
+                payload: chunk,
+              }),
+              source,
+            );
+          }
+          await this.host.emitBinary(
+            encodeFileTransferFrame({
+              opcode: FileTransferOpcode.FileEnd,
+              requestId,
+            }),
+            source,
+          );
+        });
+      } else {
+        const file = await readExplorerFile({
+          root: cwd,
+          relativePath: requestedPath,
+        });
+
+        this.host.emit(
+          {
+            type: "file_explorer_response",
+            payload: {
+              cwd,
+              path: file.path,
+              mode,
+              directory: null,
+              file,
+              error: null,
+              requestId,
+            },
+          },
+          source,
+        );
       }
     } catch (error) {
       this.logger.error(
@@ -443,10 +526,24 @@ export class WorkspaceFilesSession {
   async handleProjectIconRequest(
     request: Extract<SessionInboundMessage, { type: "project_icon_request" }>,
   ): Promise<void> {
-    const { cwd, requestId } = request;
+    const { cwd: workspaceCwd, requestId } = request;
+    const cwd = workspaceCwd.trim();
+    if (!cwd) {
+      this.host.emit({
+        type: "project_icon_response",
+        payload: {
+          cwd: workspaceCwd,
+          icon: null,
+          error: "cwd is required",
+          requestId,
+        },
+      });
+      return;
+    }
 
     try {
-      const icon = await getProjectIcon(cwd);
+      this.assertOutsideDaemonState(cwd, ".");
+      const icon = await getProjectIcon(cwd, { daemonState: this.daemonState });
       this.host.emit({
         type: "project_icon_response",
         payload: {
@@ -495,6 +592,7 @@ export class WorkspaceFilesSession {
     );
 
     try {
+      this.assertOutsideDaemonState(cwd, requestedPath);
       const info = await getDownloadableFileInfo({
         root: cwd,
         relativePath: requestedPath,
@@ -506,6 +604,9 @@ export class WorkspaceFilesSession {
         fileName: info.fileName,
         mimeType: info.mimeType,
         size: info.size,
+        ...(this.host.isFileReadAllowed
+          ? { isAllowed: () => this.host.isFileReadAllowed!(info.absolutePath) }
+          : {}),
       });
 
       this.host.emit({
@@ -542,3 +643,5 @@ export class WorkspaceFilesSession {
     }
   }
 }
+
+const DAEMON_STATE_REFUSAL = { status: "error", error: DAEMON_STATE_ACCESS_MESSAGE } as const;

@@ -1,16 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Logger } from "pino";
 import type { SidebarLayout } from "@getpaseo/protocol/messages";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import { SidebarLayoutStore } from "./sidebar-layout-store.js";
 
 const homes: string[] = [];
 const logger = { warn: () => undefined } as unknown as Logger;
 
 async function createStore(): Promise<{ home: string; store: SidebarLayoutStore }> {
-  const home = await mkdtemp(join(tmpdir(), "paseo-sidebar-layout-"));
+  const home = await createTempDir("paseo-sidebar-layout-", { cleanup: "manual" });
   homes.push(home);
   return { home, store: new SidebarLayoutStore({ paseoHome: home, logger }) };
 }
@@ -27,7 +25,7 @@ function layout(overrides: Partial<SidebarLayout> = {}): SidebarLayout {
 }
 
 afterEach(async () => {
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 
 describe("SidebarLayoutStore", () => {

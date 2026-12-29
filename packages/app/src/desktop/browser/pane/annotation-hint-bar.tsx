@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { ChevronDown, X } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";

@@ -3,10 +3,11 @@ import { ensureValidJson } from "../../json-utils.js";
 import type { RemoteAccessPolicy } from "../../remote-access/policy.js";
 import type { RemoteActions } from "../host-operations/remote-actions.js";
 import type { PaseoToolConfig, PaseoToolResult } from "./types.js";
+import type { BuiltInToolName } from "./tool-metadata.js";
 
 export interface RegisterRemoteToolsOptions {
   register: (
-    name: string,
+    name: BuiltInToolName,
     config: PaseoToolConfig,
     handler: (input: Record<string, unknown>) => Promise<PaseoToolResult>,
   ) => void;

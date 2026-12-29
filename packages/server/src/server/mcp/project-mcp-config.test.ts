@@ -1,8 +1,7 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import {
   findCursorMcpServer,
   readCursorUserMcpServers,
@@ -11,7 +10,7 @@ import {
 
 describe("readProjectMcpConfigs", () => {
   it("reads Cursor's project MCP servers with ${workspaceFolder} resolved", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "paseo-cursor-mcp-"));
+    const root = createTempDirSync("paseo-cursor-mcp-", { cleanup: "manual" });
     try {
       mkdirSync(path.join(root, ".cursor"));
       writeFileSync(
@@ -30,23 +29,23 @@ describe("readProjectMcpConfigs", () => {
         demo: { type: "stdio", command: "bash", args: [path.join(root, "scripts/run.sh")] },
       });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTempDirSync(root);
     }
   });
 
   it("returns nothing when the project has no Cursor MCP config", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "paseo-no-mcp-"));
+    const root = createTempDirSync("paseo-no-mcp-", { cleanup: "manual" });
     try {
       expect(readProjectMcpConfigs(root)).toEqual({});
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTempDirSync(root);
     }
   });
 });
 
 describe("findCursorMcpServer", () => {
   it("reads a user-level server and lets the project file win the same name", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "paseo-cursor-user-mcp-"));
+    const root = createTempDirSync("paseo-cursor-user-mcp-", { cleanup: "manual" });
     const userFile = path.join(root, "user-mcp.json");
     const project = path.join(root, "project");
     try {
@@ -77,14 +76,14 @@ describe("findCursorMcpServer", () => {
       });
       expect(findCursorMcpServer(project, "missing", userFile)).toBeNull();
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTempDirSync(root);
     }
   });
 });
 
 describe("readCursorUserMcpServers", () => {
   it("returns the stdio servers Cursor would run itself, minus disabled and interpolated ones", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "paseo-cursor-user-shim-"));
+    const root = createTempDirSync("paseo-cursor-user-shim-", { cleanup: "manual" });
     const userFile = path.join(root, "mcp.json");
     const projectDataDir = path.join(root, "project-data");
     try {
@@ -109,7 +108,7 @@ describe("readCursorUserMcpServers", () => {
         untyped: { type: "stdio", command: "node", args: ["server.js"], cwd: "/srv" },
       });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTempDirSync(root);
     }
   });
 });

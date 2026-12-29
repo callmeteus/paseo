@@ -55,6 +55,7 @@ describe("checkHomologAppUpdate", () => {
     expect(result).toEqual({
       hasUpdate: true,
       readyToInstall: true,
+      downloading: false,
       currentVersion: "0.17.0-beta.1",
       latestVersion: "bbbbbbb",
       body: "develop@bbbbbbb",

@@ -25,7 +25,7 @@ export function isPreapprovedAcpMcpTool(input: {
     return false;
   }
 
-  const grants = input.toolPolicy?.preapproved ?? [];
+  const grants = (input.toolPolicy?.preapproved ?? []).filter((grant) => grant.kind === "mcp");
   if (grants.length === 0) {
     return false;
   }

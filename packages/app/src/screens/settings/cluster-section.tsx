@@ -1,30 +1,22 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { Switch } from "@/components/ui/switch";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { hostExclusionList, hostIsAnnounced, hostSyncsName } from "@/hosts/cluster-membership";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useSettings, type ClusterPreferences } from "@/hooks/use-settings";
 import { getHostRuntimeStore, useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE } from "@/styles/theme";
-import { StyleSheet } from "react-native-unistyles";
-import { Network } from "lucide-react-native";
+import { withUnistyles } from "react-native-unistyles";
+import Network from "lucide-react-native/icons/network";
 import { HostStatusDot } from "@/components/host-status-dot";
+import { mutedIconColorMapping } from "@/components/ui/icon-color";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import type { HostProfile } from "@/types/host-connection";
 
-const styles = StyleSheet.create((theme) => ({
-  hostIcon: { color: theme.colors.foregroundMuted },
-  hostRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[3],
-    paddingVertical: theme.spacing[4],
-    paddingHorizontal: theme.spacing[4],
-  },
-}));
+const ThemedNetwork = withUnistyles(Network);
 
 interface ClusterSectionProps {
   /** When set, shows the per-daemon flags for that host in addition to the device preferences. */
@@ -46,20 +38,16 @@ function ClusterToggleCard({
 }) {
   const handleValueChange = useCallback((next: boolean) => onChange(next), [onChange]);
   return (
-    <View style={settingsStyles.card} testID={testID}>
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{title}</Text>
-          <Text style={settingsStyles.rowHint}>{hint}</Text>
-        </View>
+    <SettingsCard testID={testID}>
+      <SettingsRow label={title} hint={hint}>
         <Switch
           value={value}
           onValueChange={handleValueChange}
           accessibilityLabel={title}
           testID={`${testID}-switch`}
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -78,25 +66,19 @@ function ClusterHostToggle({
 }) {
   const handleValueChange = useCallback((next: boolean) => onChange(next), [onChange]);
   return (
-    <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {title}
-        </Text>
-      </View>
+    <SettingsRow label={title}>
       <Switch
         value={value}
         onValueChange={handleValueChange}
         accessibilityLabel={accessibilityLabel}
         testID={testID}
       />
-    </View>
+    </SettingsRow>
   );
 }
 
 function ClusterHostRow({
   host,
-  divided,
   showSync,
   showAnnounce,
   syncsName,
@@ -105,7 +87,6 @@ function ClusterHostRow({
   onAnnounceChange,
 }: {
   host: HostProfile;
-  divided: boolean;
   showSync: boolean;
   showAnnounce: boolean;
   syncsName: boolean;
@@ -123,37 +104,36 @@ function ClusterHostRow({
     (next: boolean) => onAnnounceChange(host.serverId, next),
     [host.serverId, onAnnounceChange],
   );
+  const leading = useMemo(
+    () => <ThemedNetwork size={ICON_SIZE.md} uniProps={mutedIconColorMapping} />,
+    [],
+  );
   return (
-    <View style={divided ? settingsStyles.rowBorder : undefined}>
-      <View style={styles.hostRow}>
-        <Network size={ICON_SIZE.md} color={styles.hostIcon.color} />
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-            {label}
-          </Text>
-          <Text style={settingsStyles.rowHint} numberOfLines={1}>
-            {host.serverId}
-          </Text>
-        </View>
+    <View>
+      <SettingsRow label={label} hint={host.serverId} leading={leading}>
         <HostStatusDot serverId={host.serverId} />
-      </View>
+      </SettingsRow>
       {showSync ? (
-        <ClusterHostToggle
-          title={t("settings.cluster.hostSyncName")}
-          accessibilityLabel={t("settings.cluster.hostSyncNameA11y", { host: label })}
-          value={syncsName}
-          onChange={onSync}
-          testID={`cluster-host-sync-${host.serverId}`}
-        />
+        <View style={settingsStyles.rowBorder}>
+          <ClusterHostToggle
+            title={t("settings.cluster.hostSyncName")}
+            accessibilityLabel={t("settings.cluster.hostSyncNameA11y", { host: label })}
+            value={syncsName}
+            onChange={onSync}
+            testID={`cluster-host-sync-${host.serverId}`}
+          />
+        </View>
       ) : null}
       {showAnnounce ? (
-        <ClusterHostToggle
-          title={t("settings.cluster.hostAnnounce")}
-          accessibilityLabel={t("settings.cluster.hostAnnounceA11y", { host: label })}
-          value={announced}
-          onChange={onAnnounce}
-          testID={`cluster-host-announce-${host.serverId}`}
-        />
+        <View style={settingsStyles.rowBorder}>
+          <ClusterHostToggle
+            title={t("settings.cluster.hostAnnounce")}
+            accessibilityLabel={t("settings.cluster.hostAnnounceA11y", { host: label })}
+            value={announced}
+            onChange={onAnnounce}
+            testID={`cluster-host-announce-${host.serverId}`}
+          />
+        </View>
       ) : null}
     </View>
   );
@@ -166,6 +146,7 @@ export function ClusterSection({ serverId }: ClusterSectionProps) {
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const { config, patchConfig } = useDaemonConfig(serverId ?? "");
   const cluster = settings.cluster;
+  const hasConfig = Boolean(config);
 
   const saveCluster = useCallback(
     (next: ClusterPreferences, mirror: boolean) => {
@@ -229,6 +210,9 @@ export function ClusterSection({ serverId }: ClusterSectionProps) {
 
   return (
     <>
+      {serverId ? (
+        <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected && hasConfig} />
+      ) : null}
       <SettingsSection title={t("settings.cluster.title")}>
         <ClusterToggleCard
           title={t("settings.cluster.autoSyncNamesTitle")}
@@ -244,58 +228,45 @@ export function ClusterSection({ serverId }: ClusterSectionProps) {
           onChange={onAnnounceChange}
           testID="cluster-announce-hosts-card"
         />
-        {serverId && isConnected ? (
-          <View style={settingsStyles.card} testID="cluster-daemon-config-card">
-            <View style={settingsStyles.row}>
-              <View style={settingsStyles.rowContent}>
-                <Text style={settingsStyles.rowTitle}>
-                  {t("settings.cluster.daemonConfigTitle")}
-                </Text>
-                <Text style={settingsStyles.rowHint}>{t("settings.cluster.daemonConfigHint")}</Text>
-              </View>
-            </View>
-            <View style={settingsStyles.row}>
-              <View style={settingsStyles.rowContent}>
-                <Text style={settingsStyles.rowTitle}>
-                  {t("settings.cluster.daemonAnnounceTitle")}
-                </Text>
-              </View>
+        {serverId && hasConfig ? (
+          <SettingsCard testID="cluster-daemon-config-card">
+            <SettingsRow
+              label={t("settings.cluster.daemonConfigTitle")}
+              hint={t("settings.cluster.daemonConfigHint")}
+            />
+            <SettingsRow label={t("settings.cluster.daemonAnnounceTitle")}>
               <Switch
                 value={config?.cluster?.announceHosts === true}
                 onValueChange={onDaemonAnnounceChange}
+                disabled={!isConnected}
                 accessibilityLabel={t("settings.cluster.daemonAnnounceTitle")}
                 testID="cluster-daemon-announce-switch"
               />
-            </View>
-            <View style={settingsStyles.row}>
-              <View style={settingsStyles.rowContent}>
-                <Text style={settingsStyles.rowTitle}>
-                  {t("settings.cluster.daemonSyncNamesTitle")}
-                </Text>
-              </View>
+            </SettingsRow>
+            <SettingsRow label={t("settings.cluster.daemonSyncNamesTitle")}>
               <Switch
                 value={config?.cluster?.syncHostNames === true}
                 onValueChange={onDaemonSyncChange}
+                disabled={!isConnected}
                 accessibilityLabel={t("settings.cluster.daemonSyncNamesTitle")}
                 testID="cluster-daemon-sync-switch"
               />
-            </View>
-          </View>
+            </SettingsRow>
+          </SettingsCard>
         ) : null}
       </SettingsSection>
 
       <SettingsSection title={t("settings.cluster.hostsTitle")}>
         {hosts.length === 0 ? (
-          <View style={settingsStyles.card}>
-            <Text style={settingsStyles.rowHint}>{t("settings.cluster.hostsEmpty")}</Text>
-          </View>
+          <SettingsCard>
+            <SettingsRow hint={t("settings.cluster.hostsEmpty")} />
+          </SettingsCard>
         ) : (
-          <View style={settingsStyles.card} testID="cluster-hosts-card">
-            {hosts.map((host, index) => (
+          <SettingsCard testID="cluster-hosts-card">
+            {hosts.map((host) => (
               <ClusterHostRow
                 key={host.serverId}
                 host={host}
-                divided={index > 0}
                 showSync={cluster.autoSyncNames}
                 showAnnounce={cluster.announceHosts}
                 syncsName={hostSyncsName(cluster, host.serverId)}
@@ -304,7 +275,7 @@ export function ClusterSection({ serverId }: ClusterSectionProps) {
                 onAnnounceChange={onHostAnnounceChange}
               />
             ))}
-          </View>
+          </SettingsCard>
         )}
       </SettingsSection>
     </>

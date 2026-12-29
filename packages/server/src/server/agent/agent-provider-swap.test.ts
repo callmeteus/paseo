@@ -1,9 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { AgentStorage } from "./agent-storage.js";
 import {
   buildPortedTimelineRows,
@@ -18,12 +16,12 @@ describe("swapAgentProvider", () => {
   let storage: AgentStorage;
 
   beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), "paseo-swap-"));
+    dir = createTempDirSync("paseo-swap-", { cleanup: "manual" });
     storage = new AgentStorage(dir, createTestLogger());
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDirSync(dir);
   });
 
   async function seed() {
@@ -386,7 +384,7 @@ describe("buildPortingTranscript", () => {
       { type: "user_message" as const, text: `pergunta ${index}` },
       { type: "assistant_message" as const, text: `resposta ${index} ${"x".repeat(800)}` },
     ]).flat();
-    const dir = mkdtempSync(path.join(os.tmpdir(), "paseo-swap-limit-"));
+    const dir = createTempDirSync("paseo-swap-limit-", { cleanup: "manual" });
     try {
       const storage = new AgentStorage(dir, createTestLogger());
       const base = {
@@ -426,7 +424,7 @@ describe("buildPortingTranscript", () => {
       expect(openCodePrompt).toContain("earlier turns omitted");
       expect(openCodePrompt.length).toBeLessThanOrEqual(48_000);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDirSync(dir);
     }
   });
 
@@ -546,7 +544,7 @@ describe("buildPortedTimelineRows", () => {
 
 describe("swapAgentProvider archive deferral", () => {
   it("keeps the source unarchived when the caller archives it after switching", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "paseo-swap-defer-"));
+    const dir = createTempDirSync("paseo-swap-defer-", { cleanup: "manual" });
     const storage = new AgentStorage(dir, createTestLogger());
     try {
       await storage.upsert({
@@ -577,7 +575,7 @@ describe("swapAgentProvider archive deferral", () => {
       expect(ported?.lastModeId).toBeNull();
       expect(ported?.runtimeInfo?.modeId).toBeUndefined();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDirSync(dir);
     }
   });
 });

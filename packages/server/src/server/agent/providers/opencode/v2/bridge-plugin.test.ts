@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import { createTempDir } from "../../../../../test-utils/temp-dir.js";
 
 import plugin, {
   budgetToolSurface,
@@ -93,15 +93,8 @@ describe("OpenCode compaction scope", () => {
 });
 
 describe("OpenCode cursor rules hook", () => {
-  const roots = new Set<string>();
-
-  afterAll(async () => {
-    await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })));
-  });
-
   test("attaches a nested rule when the request already read a file in that directory", async () => {
-    const root = await mkdtemp(join(tmpdir(), "paseo-cursor-rules-hook-"));
-    roots.add(root);
+    const root = await createTempDir("paseo-cursor-rules-hook-");
     await writeFile(join(root, ".git"), "gitdir: /unused\n");
     const ruleDirectory = join(root, "packages", "server", ".cursor", "rules");
     await mkdir(ruleDirectory, { recursive: true });

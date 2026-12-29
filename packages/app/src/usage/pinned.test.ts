@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_USAGE_PREFERENCES, unifiedUsagePin, type UsagePreferences } from "./preferences";
 import {
+  canPinBalance,
   choosePinnedUsageLayout,
   resolvePinnedUsage,
   resolvePinnedUsageItems,
+  resolveSidebarUsageSources,
+  resolveUsageSidebarItem,
   type PinnedUsageSource,
-  type PinnedUsageWindow,
+  type PinnedUsageValue,
 } from "./pinned";
-import type { UsageReportEntry, UsageWindow } from "./types";
+import type { UsageBalance, UsageReportEntry, UsageWindow } from "./types";
 import { resolveUnifiedUsageBySource } from "./unified";
 
 function report(input: {
@@ -16,6 +19,7 @@ function report(input: {
   account?: string;
   icon?: string;
   windows: UsageWindow[];
+  balances?: UsageBalance[];
 }): UsageReportEntry {
   return {
     id: `${input.sourceId}:${input.account ?? "default"}`,
@@ -24,7 +28,11 @@ function report(input: {
     sourceId: input.sourceId,
     sourceLabel: input.sourceLabel,
     ...(input.icon ? { icon: input.icon } : {}),
-    report: { status: "available", windows: input.windows },
+    report: {
+      status: "available",
+      windows: input.windows,
+      ...(input.balances ? { balances: input.balances } : {}),
+    },
   };
 }
 
@@ -43,8 +51,12 @@ const codex = report({
   windows: [{ id: "weekly", label: "Weekly", remainingPct: 88 }],
 });
 
-function windows(reports: UsageReportEntry[], prefs: UsagePreferences): PinnedUsageWindow[] {
-  return resolvePinnedUsage(reports, prefs).flatMap((source) => source.windows);
+function windows(reports: UsageReportEntry[], prefs: UsagePreferences): PinnedUsageValue[] {
+  return resolvePinnedUsage(reports, prefs).flatMap((source) => source.values);
+}
+
+function sidebarSourceValues(source: PinnedUsageSource): [string, string[]] {
+  return [source.key, source.values.map((value) => value.valueText)];
 }
 
 function preferences(
@@ -55,7 +67,7 @@ function preferences(
 }
 
 describe("choosePinnedUsageLayout", () => {
-  const widths = { labelsWidth: 200, compactWidth: 200, percentsWidth: 120, windowCount: 2 };
+  const widths = { labelsWidth: 200, compactWidth: 200, valuesWidth: 120, meterCount: 2 };
 
   it("shows meters only when every window's meter fits beside the labels", () => {
     expect(choosePinnedUsageLayout({ ...widths, available: 240 })).toBe("meters");
@@ -63,30 +75,73 @@ describe("choosePinnedUsageLayout", () => {
   });
 
   it("drops the labels before it lets the line overflow", () => {
-    expect(choosePinnedUsageLayout({ ...widths, available: 199 })).toBe("percents");
+    expect(choosePinnedUsageLayout({ ...widths, available: 199 })).toBe("values");
   });
 
   it("uses compact period shorthands when full labels overflow but compact labels fit", () => {
-    const scoped = { labelsWidth: 485, compactWidth: 388, percentsWidth: 268, windowCount: 6 };
+    const scoped = { labelsWidth: 485, compactWidth: 388, valuesWidth: 268, meterCount: 6 };
     expect(choosePinnedUsageLayout({ ...scoped, available: 485 })).toBe("labels");
     expect(choosePinnedUsageLayout({ ...scoped, available: 399 })).toBe("compact");
     expect(choosePinnedUsageLayout({ ...scoped, available: 388 })).toBe("compact");
-    expect(choosePinnedUsageLayout({ ...scoped, available: 387 })).toBe("percents");
+    expect(choosePinnedUsageLayout({ ...scoped, available: 387 })).toBe("values");
   });
 
   it("skips compact mode when no window has a compact label", () => {
-    const noPeriod = { labelsWidth: 220, compactWidth: 120, percentsWidth: 120, windowCount: 2 };
-    expect(choosePinnedUsageLayout({ ...noPeriod, available: 180 })).toBe("percents");
+    const noPeriod = { labelsWidth: 220, compactWidth: 120, valuesWidth: 120, meterCount: 2 };
+    expect(choosePinnedUsageLayout({ ...noPeriod, available: 180 })).toBe("values");
   });
 
-  it("shows labels until the widths are measured", () => {
-    expect(choosePinnedUsageLayout({ ...widths, available: null })).toBe("labels");
-    expect(choosePinnedUsageLayout({ ...widths, available: 999, labelsWidth: null })).toBe(
-      "labels",
-    );
-    expect(choosePinnedUsageLayout({ ...widths, available: 999, compactWidth: null })).toBe(
-      "labels",
-    );
+  it("wraps onto two lines only once values alone no longer fit on one", () => {
+    expect(choosePinnedUsageLayout({ ...widths, available: 120 })).toBe("values");
+    expect(choosePinnedUsageLayout({ ...widths, available: 119 })).toBe("wrapped");
+  });
+
+  it("wraps instead of clipping when the labels are already as short as the values", () => {
+    const bare = { labelsWidth: 300, compactWidth: 300, valuesWidth: 300, meterCount: 0 };
+    expect(choosePinnedUsageLayout({ ...bare, available: 300 })).toBe("labels");
+    expect(choosePinnedUsageLayout({ ...bare, available: 299 })).toBe("wrapped");
+  });
+
+  it("counts only windows when it makes room for meters, since balances have none", () => {
+    const withBalance = { labelsWidth: 200, compactWidth: 200, valuesWidth: 120, meterCount: 1 };
+    expect(choosePinnedUsageLayout({ ...withBalance, available: 220 })).toBe("meters");
+  });
+
+  it("chooses no layout until every width is measured, so no guessed line is shown", () => {
+    expect(choosePinnedUsageLayout({ ...widths, available: null })).toBeNull();
+    expect(choosePinnedUsageLayout({ ...widths, available: 999, labelsWidth: null })).toBeNull();
+    expect(choosePinnedUsageLayout({ ...widths, available: 999, compactWidth: null })).toBeNull();
+    expect(choosePinnedUsageLayout({ ...widths, available: 999, valuesWidth: null })).toBeNull();
+  });
+});
+
+describe("resolveUsageSidebarItem", () => {
+  const summary: PinnedUsageSource[] = [
+    { key: "claude:default", icon: null, tag: null, hasError: false, values: [], windows: [] },
+  ];
+
+  it("holds a placeholder while the host connects or its first report list loads", () => {
+    expect(
+      resolveUsageSidebarItem({ hostPending: true, reportsSettled: true, sources: [] }),
+    ).toEqual({ kind: "loading" });
+    expect(
+      resolveUsageSidebarItem({ hostPending: false, reportsSettled: false, sources: [] }),
+    ).toEqual({ kind: "loading" });
+  });
+
+  it("shows the summary as soon as a pinned value has data, even while other reports load", () => {
+    expect(
+      resolveUsageSidebarItem({ hostPending: false, reportsSettled: false, sources: summary }),
+    ).toEqual({ kind: "summary", sources: summary, complete: false });
+    expect(
+      resolveUsageSidebarItem({ hostPending: false, reportsSettled: true, sources: summary }),
+    ).toEqual({ kind: "summary", sources: summary, complete: true });
+  });
+
+  it("is a plain Usage entry once loading settles with nothing pinned to show", () => {
+    expect(
+      resolveUsageSidebarItem({ hostPending: false, reportsSettled: true, sources: [] }),
+    ).toEqual({ kind: "entry" });
   });
 });
 
@@ -109,7 +164,7 @@ describe("resolvePinnedUsage", () => {
     expect(
       windows([claude, codex, work, empty], preferences(null)).map((item) => [
         item.key,
-        item.percentText,
+        item.valueText,
       ]),
     ).toEqual([
       ["claude:default/five-hour", "31%"],
@@ -148,7 +203,7 @@ describe("resolvePinnedUsage", () => {
       ]),
     );
 
-    const windowKeys = (source: PinnedUsageSource) => source.windows.map((window) => window.key);
+    const windowKeys = (source: PinnedUsageSource) => source.values.map((window) => window.key);
     expect(sources.map((source) => [source.key, windowKeys(source)])).toEqual([
       ["claude:default", ["claude:default/five-hour", "claude:default/weekly"]],
       ["claude:work", ["claude:work/weekly"]],
@@ -157,45 +212,27 @@ describe("resolvePinnedUsage", () => {
     expect(sources[0]).toEqual({
       key: "claude:default",
       icon: "<svg/>",
+      tag: null,
       hasError: false,
-      windows: [
+      values: [
         {
           key: "claude:default/five-hour",
           label: "Claude Session 31% used",
           shortLabel: "5h",
           compactLabel: "5h",
-          percent: 31,
-          percentText: "31%",
-          tone: "default",
-          sourceId: "claude",
-          sourceLabel: "Claude",
-          accountLabel: null,
-          icon: "<svg/>",
-          windowLabel: "Session",
-          usedPercent: 31,
-          resetsAt: null,
-          runsOutAt: null,
-          shortfallPct: null,
+          valueText: "31%",
+          meter: { percent: 31, tone: "default" },
         },
         {
           key: "claude:default/weekly",
           label: "Claude Weekly 80% used",
           shortLabel: "wk",
           compactLabel: "wk",
-          percent: 80,
-          percentText: "80%",
-          tone: "warning",
-          sourceId: "claude",
-          sourceLabel: "Claude",
-          accountLabel: null,
-          icon: "<svg/>",
-          windowLabel: "Weekly",
-          usedPercent: 80,
-          resetsAt: null,
-          runsOutAt: null,
-          shortfallPct: null,
+          valueText: "80%",
+          meter: { percent: 80, tone: "warning" },
         },
       ],
+      windows: expect.any(Array),
     });
   });
 
@@ -220,7 +257,7 @@ describe("resolvePinnedUsage", () => {
 
     const percentsBySource = (source: PinnedUsageSource) => [
       source.key,
-      source.windows.map((window) => window.percentText),
+      source.values.map((window) => window.valueText),
     ];
     expect(sources.map(percentsBySource)).toEqual([
       ["claude:default", ["31%", "80%"]],
@@ -239,6 +276,12 @@ describe("resolvePinnedUsage", () => {
     expect(
       resolvePinnedUsageItems([claude, codex], preferencesOnlyUnified).map((item) => item.kind),
     ).toEqual(["unified", "unified"]);
+    expect(
+      resolveSidebarUsageSources([claude, codex], preferencesOnlyUnified).map(sidebarSourceValues),
+    ).toEqual([
+      ["claude:default", ["80%"]],
+      ["codex:default", ["12%"]],
+    ]);
   });
 
   it("renders a pinned unified item over all windows and a pinned window separately", () => {
@@ -370,7 +413,7 @@ describe("resolvePinnedUsage", () => {
       ),
     );
 
-    expect(items.map((item) => item.percentText)).toEqual(["69%", "88%"]);
+    expect(items.map((item) => item.valueText)).toEqual(["69%", "88%"]);
     expect(items.map((item) => item.label)).toEqual([
       "Claude Session 69% left",
       "Codex Weekly 88% left",
@@ -413,7 +456,7 @@ describe("resolvePinnedUsage", () => {
       preferences([{ sourceId: "claude", windowId: "five-hour" }]),
     );
 
-    expect(items.map((item) => [item.label, item.percentText])).toEqual([
+    expect(items.map((item) => [item.label, item.valueText])).toEqual([
       ["Claude (personal) 5-hour 10% used", "10%"],
       ["Claude (work) 5-hour 90% used", "90%"],
     ]);
@@ -444,7 +487,7 @@ it("shows retained windows and marks errored sources in the sidebar summary", ()
     resolvePinnedUsage([expired, failed], preferences(pins)).map((source) => ({
       key: source.key,
       hasError: source.hasError,
-      windows: source.windows.map((window) => window.percentText),
+      windows: source.values.map((window) => window.valueText),
     }));
 
   expect(summarize(null)).toEqual(expected);
@@ -460,6 +503,17 @@ it("shows retained windows and marks errored sources in the sidebar summary", ()
       preferences([{ sourceId: "codex", windowId: "weekly" }]),
     ),
   ).toEqual([]);
+
+  const deferred: UsageReportEntry = {
+    ...claude,
+    refreshDeferred: {
+      reason: "Rate limited by Claude.",
+      retryAt: "2026-01-01T00:10:00.000Z",
+    },
+  };
+  expect(
+    resolvePinnedUsage([deferred], preferences([{ sourceId: "claude", windowId: "five-hour" }])),
+  ).toMatchObject([{ key: "claude:default", hasError: false, values: [{ valueText: "31%" }] }]);
 });
 
 it("localizes pinned labels and meanings while preserving custom window names", async () => {
@@ -486,4 +540,232 @@ it("localizes pinned labels and meanings while preserving custom window names", 
   } finally {
     await i18n.changeLanguage("en");
   }
+});
+
+describe("telling apart logins of one source", () => {
+  const weekly = [{ id: "weekly", label: "Weekly", usedPct: 40 }];
+
+  function login(input: { key: string; instances?: string[]; account?: string }): UsageReportEntry {
+    const entry = report({
+      sourceId: "acme",
+      sourceLabel: "Acme",
+      icon: "<acme/>",
+      windows: weekly,
+      ...(input.account ? { account: input.account } : {}),
+    });
+    return {
+      ...entry,
+      id: `acme:${input.key}`,
+      ...(input.instances
+        ? { providerInstances: input.instances.map((label) => ({ id: label, label })) }
+        : {}),
+    };
+  }
+
+  function tags(reports: UsageReportEntry[]): (string | null)[] {
+    return resolvePinnedUsage(reports, preferences([{ sourceId: "acme", windowId: "weekly" }])).map(
+      (source) => source.tag,
+    );
+  }
+
+  it("leaves a single login untagged", () => {
+    expect(tags([login({ key: "a", instances: ["Acme (Work)"] })])).toEqual([null]);
+  });
+
+  it("tags each with what its provider name adds to the source's", () => {
+    expect(
+      tags([
+        login({ key: "a", instances: ["Acme"] }),
+        login({ key: "b", instances: ["Acme (Work)"] }),
+        login({ key: "c", instances: ["Acme - Home", "Side projects"] }),
+      ]),
+    ).toEqual([null, "Work", "Home · Side projects"]);
+  });
+
+  it("tags logins no provider owns by their account", () => {
+    expect(
+      tags([
+        login({ key: "a", account: "ada@example.com" }),
+        login({ key: "b", account: "Acme Labs" }),
+      ]),
+    ).toEqual(["Labs", "ada"]);
+  });
+
+  it("numbers them when their names would not tell them apart", () => {
+    expect(tags([login({ key: "a" }), login({ key: "b" })])).toEqual(["1", "2"]);
+    expect(
+      tags([
+        login({ key: "a", account: "ada@example.com" }),
+        login({ key: "b", account: "ada@other.example" }),
+      ]),
+    ).toEqual(["1", "2"]);
+  });
+
+  it("leaves different sources untagged", () => {
+    const other = report({ sourceId: "other", sourceLabel: "Other", windows: weekly });
+    const sources = resolvePinnedUsage(
+      [login({ key: "a" }), other],
+      preferences([
+        { sourceId: "acme", windowId: "weekly" },
+        { sourceId: "other", windowId: "weekly" },
+      ]),
+    );
+    expect(sources.map((source) => source.tag)).toEqual([null, null]);
+  });
+
+  it("names a value's source by the providers that run on it", () => {
+    const [value] = windows(
+      [login({ key: "a", instances: ["Acme", "Acme (Work)"] })],
+      preferences([{ sourceId: "acme", windowId: "weekly" }]),
+    );
+    expect(value?.label).toBe("Acme · Acme (Work) Weekly 40% used");
+  });
+});
+
+describe("pinned balances", () => {
+  const claudeWithExtra = report({
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    windows: [{ id: "five-hour", label: "Session", shortLabel: "5h", usedPct: 31, summary: true }],
+    balances: [
+      {
+        id: "extra_usage_monthly",
+        label: "Extra usage",
+        shortLabel: "extra",
+        used: 14,
+        remaining: 36,
+        limit: 50,
+        unit: "usd",
+        tone: "default",
+      },
+    ],
+  });
+  const codexCredits = report({
+    sourceId: "codex",
+    sourceLabel: "Codex",
+    windows: [{ id: "weekly", label: "Weekly", shortLabel: "wk", usedPct: 12, summary: true }],
+    balances: [
+      { id: "credits", label: "Credits", shortLabel: "cr", remaining: 420, unit: "credits" },
+      { id: "empty", label: "Empty", unit: "credits" },
+    ],
+  });
+
+  it("never pins a balance by default", () => {
+    expect(
+      windows([claudeWithExtra, codexCredits], preferences(null)).map((item) => item.key),
+    ).toEqual(["claude:default/five-hour", "codex:default/weekly"]);
+  });
+
+  it("shows a pinned balance after its source's windows, with its amount and no meter", () => {
+    const sources = resolvePinnedUsage(
+      [claudeWithExtra, codexCredits],
+      preferences([
+        { sourceId: "codex", balanceId: "credits" },
+        { sourceId: "claude", balanceId: "extra_usage_monthly" },
+        { sourceId: "claude", windowId: "five-hour" },
+      ]),
+    );
+
+    expect(sources).toEqual([
+      {
+        key: "claude:default",
+        icon: null,
+        tag: null,
+        hasError: false,
+        values: [
+          {
+            key: "claude:default/five-hour",
+            label: "Claude Session 31% used",
+            shortLabel: "5h",
+            compactLabel: "5h",
+            valueText: "31%",
+            meter: { percent: 31, tone: "default" },
+          },
+          {
+            key: "claude:default/balance/extra_usage_monthly",
+            label: "Claude Extra usage $14.00 / $50.00",
+            shortLabel: "extra",
+            compactLabel: "",
+            valueText: "$14/$50",
+            meter: null,
+          },
+        ],
+        windows: [
+          {
+            accountLabel: null,
+            compactLabel: "5h",
+            icon: null,
+            key: "claude:default/five-hour",
+            label: "Claude Session 31% used",
+            percent: 31,
+            percentText: "31%",
+            resetsAt: null,
+            runsOutAt: null,
+            shortLabel: "5h",
+            shortfallPct: null,
+            sourceId: "claude",
+            sourceLabel: "Claude",
+            tone: "default",
+            usedPercent: 31,
+            windowLabel: "Session",
+          },
+        ],
+      },
+      {
+        key: "codex:default",
+        icon: null,
+        tag: null,
+        hasError: false,
+        values: [
+          {
+            key: "codex:default/balance/credits",
+            label: "Codex Credits 420 left",
+            shortLabel: "cr",
+            compactLabel: "",
+            valueText: "420",
+            meter: null,
+          },
+        ],
+        windows: [],
+      },
+    ]);
+  });
+
+  it("keeps a balance pin apart from a window pin with the same id", () => {
+    const cursor = report({
+      sourceId: "cursor",
+      sourceLabel: "Cursor",
+      windows: [{ id: "plan_usage", label: "Total", usedPct: 40 }],
+      balances: [{ id: "plan_usage", label: "Plan usage", used: 12.5, unit: "usd" }],
+    });
+
+    expect(
+      windows([cursor], preferences([{ sourceId: "cursor", balanceId: "plan_usage" }])).map(
+        (item) => [item.key, item.valueText, item.shortLabel],
+      ),
+    ).toEqual([["cursor:default/balance/plan_usage", "$12.50", "Plan usage"]]);
+  });
+
+  it("lets a balance pin only when the sidebar has an amount to show for it", () => {
+    const balance = (amounts: Partial<UsageBalance>): UsageBalance => ({
+      id: "credits",
+      label: "Credits",
+      unit: "credits",
+      ...amounts,
+    });
+
+    expect(canPinBalance(balance({ used: 14, limit: 50 }))).toBe(true);
+    expect(canPinBalance(balance({ remaining: 36, limit: 50 }))).toBe(true);
+    expect(canPinBalance(balance({ remaining: 420 }))).toBe(true);
+    expect(canPinBalance(balance({ used: 3.2 }))).toBe(true);
+    // The card reads "— / 100": a limit with nothing used or left gives the sidebar nothing to show.
+    expect(canPinBalance(balance({ limit: 100 }))).toBe(false);
+    expect(canPinBalance(balance({}))).toBe(false);
+  });
+
+  it("leaves out a pinned balance with no amount to show", () => {
+    expect(
+      resolvePinnedUsage([codexCredits], preferences([{ sourceId: "codex", balanceId: "empty" }])),
+    ).toEqual([]);
+  });
 });

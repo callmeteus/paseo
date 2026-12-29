@@ -39,4 +39,18 @@ describe("workspace-draft-agent-config", () => {
       }),
     ).not.toHaveProperty("workflowModeId");
   });
+
+  it("includes systemPrompt when set", () => {
+    expect(
+      buildWorkspaceDraftAgentConfig({
+        provider: "codex",
+        cwd: "/tmp/project",
+        systemPrompt: "Always write tests first.",
+      }),
+    ).toEqual({
+      provider: "codex",
+      cwd: "/tmp/project",
+      systemPrompt: "Always write tests first.",
+    });
+  });
 });

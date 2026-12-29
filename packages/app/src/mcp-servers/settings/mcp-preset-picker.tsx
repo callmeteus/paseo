@@ -2,9 +2,9 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SearchField } from "@/components/ui/search-field";
-import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import {
   MCP_SERVER_PRESETS,
@@ -60,16 +60,11 @@ export function McpPresetPicker({
             <Text style={styles.groupTitle}>
               {t(`settings.host.mcp.presets.categories.${category}`)}
             </Text>
-            <View style={settingsStyles.card}>
-              {presets.map((preset, index) => (
-                <PresetRow
-                  key={preset.id}
-                  preset={preset}
-                  isFirst={index === 0}
-                  onSelect={onSelect}
-                />
+            <SettingsCard>
+              {presets.map((preset) => (
+                <PresetRow key={preset.id} preset={preset} onSelect={onSelect} />
               ))}
-            </View>
+            </SettingsCard>
           </View>
         ))
       )}
@@ -79,11 +74,9 @@ export function McpPresetPicker({
 
 function PresetRow({
   preset,
-  isFirst,
   onSelect,
 }: {
   preset: McpServerPreset;
-  isFirst: boolean;
   onSelect: (preset: McpServerPreset) => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -95,23 +88,15 @@ function PresetRow({
     return null;
   }, [preset]);
   return (
-    <PressHighlight
-      onPress={handleSelect}
-      highlightStyle={styles.rowHighlight}
-      style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}
-    >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{preset.label}</Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={2}>
-          {preset.description}
-        </Text>
-      </View>
-      <View style={styles.badges}>
-        {auth ? <Text style={styles.badge}>{auth}</Text> : null}
-        <Text style={styles.count}>
-          {t("settings.host.mcp.presets.variants", { count: preset.variants.length })}
-        </Text>
-      </View>
+    <PressHighlight onPress={handleSelect} highlightStyle={styles.rowHighlight}>
+      <SettingsRow label={preset.label} hint={preset.description}>
+        <View style={styles.badges}>
+          {auth ? <Text style={styles.badge}>{auth}</Text> : null}
+          <Text style={styles.count}>
+            {t("settings.host.mcp.presets.variants", { count: preset.variants.length })}
+          </Text>
+        </View>
+      </SettingsRow>
     </PressHighlight>
   );
 }

@@ -25,6 +25,25 @@ function buildForgeItem(attachment: ForgeAttachment): ForgeSearchItem {
   };
 }
 
+function rewindImageAttachment(image: UserMessageImageAttachment): UserComposerAttachment {
+  if (image.storageType !== "daemon-upload") {
+    return { kind: "image", metadata: image };
+  }
+  // The host already holds the bytes. Restoring the upload avoids treating the daemon path as a local file.
+  return {
+    kind: "agent_attachment",
+    attachment: {
+      type: "uploaded_file",
+      id: image.id,
+      fileName: image.fileName,
+      mimeType: image.mimeType,
+      size: image.size,
+      path: image.path,
+      role: "image",
+    },
+  };
+}
+
 /** Rebuild composer attachments from a rewound message's images and attachments. */
 export function buildRewindComposerAttachments(input: {
   images: readonly UserMessageImageAttachment[];
@@ -32,7 +51,7 @@ export function buildRewindComposerAttachments(input: {
 }): UserComposerAttachment[] {
   const restored: UserComposerAttachment[] = [];
   for (const image of input.images) {
-    restored.push({ kind: "image", metadata: image });
+    restored.push(rewindImageAttachment(image));
   }
   for (const attachment of input.attachments) {
     switch (attachment.type) {
@@ -67,6 +86,10 @@ function attachmentIdentity(attachment: UserComposerAttachment): string | null {
       return `image:${attachment.metadata.id}`;
     case "file":
       return `file:${attachment.attachment.id}`;
+    case "agent_attachment":
+      return attachment.attachment.type === "uploaded_file"
+        ? `file:${attachment.attachment.id}`
+        : null;
     case "forge_issue":
     case "forge_change_request":
     case "github_issue":

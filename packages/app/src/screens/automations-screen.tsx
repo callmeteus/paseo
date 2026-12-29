@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
-import { EditingTextInput as TextInput } from "@/components/ui/text-input";
+import { FormTextInput } from "@/components/ui/form-field";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Workflow } from "lucide-react-native";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import Workflow from "lucide-react-native/icons/workflow";
 import { StyleSheet } from "react-native-unistyles";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { SettingsCard } from "@/components/settings";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -46,6 +48,8 @@ export function AutomationsScreen(): ReactElement {
     .map((serverId) => connectionStatuses.get(serverId) ?? "connecting")
     .join("|");
   const [snapshots, setSnapshots] = useState<AutomationsHostSnapshot[] | null>(null);
+  const snapshotsRef = useRef(snapshots);
+  snapshotsRef.current = snapshots;
   const [install, setInstall] = useState<InstallState>({ status: "idle" });
   const [chosenOrigin, setChosenOrigin] = useState<string | null>(null);
   const [setupStep, setSetupStep] = useState<"ask" | "connect" | "install">("ask");
@@ -66,7 +70,18 @@ export function AutomationsScreen(): ReactElement {
           localRunning: false,
           localOrigin: null,
         };
-        if (!online) return base;
+        if (!online) {
+          const previous = snapshotsRef.current?.find((entry) => entry.serverId === host.serverId);
+          if (previous) {
+            return {
+              ...previous,
+              label: host.label,
+              online: false,
+              isLocalHost: localServerId === host.serverId,
+            };
+          }
+          return base;
+        }
         const client = runtime.getClient(host.serverId);
         if (client === null) return { ...base, relationship: "unavailable" as const };
         const [relationship, local] = await Promise.all([
@@ -177,21 +192,39 @@ export function AutomationsScreen(): ReactElement {
     // While a Hub is open, the local Hub is still reachable from the header: the
     // frame fills the page, so the setup choice cannot live in the body.
     if (view.kind !== "webview" && view.kind !== "choose") return undefined;
-    if (localSnapshot?.online !== true) return undefined;
+    if (localSnapshot === null) return undefined;
     const label =
       localSnapshot.localInstalled === true
         ? t("sidebar.automationsPage.startLocal")
         : t("sidebar.automationsPage.installLocal");
     return (
-      <Button variant="ghost" size="sm" onPress={openLocalSetup} testID="automations-open-local">
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={openLocalSetup}
+        disabled={localSnapshot.online !== true}
+        testID="automations-open-local"
+      >
         {label}
       </Button>
     );
   }, [localSnapshot, openLocalSetup, t, view.kind]);
 
+  const hostsOffline = snapshots !== null && snapshots.every((host) => !host.online);
+  const showCachedOfflineBanner =
+    hostsOffline && (view.kind === "webview" || view.kind === "choose" || view.kind === "setup");
+
   return (
     <View style={styles.container}>
       <MenuHeader title={t("sidebar.sections.automations")} rightContent={headerAction} />
+      {showCachedOfflineBanner ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("sidebar.automationsPage.offlineTitle")}
+          testID="automations-offline-banner"
+        />
+      ) : null}
       <AutomationsBody
         view={view}
         install={install}
@@ -384,16 +417,14 @@ function ConnectExistingHub({
         <Text style={styles.emptyTitle}>{t("sidebar.automationsPage.connectExisting")}</Text>
         <Text style={styles.emptyDescription}>{t("sidebar.automationsPage.originHelp")}</Text>
       </View>
-      <TextInput
+      <FormTextInput
         testID="automations-origin-input"
         accessibilityLabel={t("sidebar.automationsPage.originLabel")}
         initialValue={initialOrigin}
         onChangeText={setValue}
         placeholder={t("sidebar.automationsPage.originPlaceholder")}
-        placeholderTextColor={styles.emptyDescription.color}
         autoCapitalize="none"
         autoCorrect={false}
-        style={styles.originInput}
       />
       {error !== null ? <Text style={styles.errorText}>{error}</Text> : null}
       <Button onPress={submit} testID="automations-origin-continue">
@@ -705,18 +736,6 @@ const styles = StyleSheet.create((theme) => ({
   chooseChevron: {
     color: theme.colors.foregroundMuted,
     width: theme.iconSize.sm,
-  },
-  originInput: {
-    width: "100%",
-    maxWidth: 420,
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surface2,
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
   },
   errorText: {
     color: theme.colors.destructive,

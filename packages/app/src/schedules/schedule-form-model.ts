@@ -765,6 +765,7 @@ function toFormState(state: ScheduleFormState): FormState {
     workflowModeId: "agent",
     model: state.selectedModel,
     thinkingOptionId: state.selectedThinkingOptionId,
+    systemPrompt: "",
   };
 }
 

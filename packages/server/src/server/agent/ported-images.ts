@@ -4,6 +4,7 @@ import type {
   AgentTimelineItem,
 } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
+import { inlineTimelineUserImages } from "./timeline-user-images.js";
 
 /**
  * A provider session starts empty when a chat is ported to another provider: the
@@ -17,15 +18,15 @@ const MAX_PORTED_IMAGES_ON_FIRST_PROMPT = 8;
  * most recent ones: a chat with dozens of screenshots must not turn its first
  * prompt into a giant request.
  */
-export function collectPortedImages(
+export async function collectPortedImages(
   rows: readonly AgentTimelineRow[] | undefined,
-): Array<{ mimeType: string; data: string }> {
+): Promise<Array<{ mimeType: string; data: string }>> {
   if (!rows) return [];
   const images: Array<{ mimeType: string; data: string }> = [];
   for (const row of rows) {
     const item: AgentTimelineItem = row.item;
     if (item.type === "user_message" && item.images?.length) {
-      images.push(...item.images);
+      images.push(...(await inlineTimelineUserImages(item.images)));
     }
   }
   return images.length > MAX_PORTED_IMAGES_ON_FIRST_PROMPT
@@ -54,12 +55,12 @@ function isPlainTextBlock(block: AgentPromptContentBlock): boolean {
  * delivered (or chats that were never ported) pass through unchanged, so the
  * images reach the provider exactly once, on the turn that creates the session.
  */
-export function promptWithPortedImages(
+export async function promptWithPortedImages(
   agent: PortedImagesAgent,
   prompt: AgentPromptInput,
-): AgentPromptInput {
+): Promise<AgentPromptInput> {
   if (!agent.pendingPortedImages) return prompt;
-  const images = collectPortedImages(agent.portedTimeline);
+  const images = await collectPortedImages(agent.portedTimeline);
   if (images.length === 0) return prompt;
   const imageBlocks: AgentPromptContentBlock[] = images.map((image) => ({
     type: "image",

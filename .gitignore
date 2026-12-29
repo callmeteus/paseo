@@ -89,7 +89,9 @@ packages/server/src/server/fixtures/dictation/dictation-debug-largest.wav
 packages/server/src/server/fixtures/dictation/dictation-debug-largest.transcript.txt
 packages/protocol/src/generated/validation/*.aot.ts
 packages/protocol/src/generated/validation/ws-outbound-schema-metadata.ts
+packages/protocol/src/generated/validation/message-defaults.ts
 packages/protocol/codegen/generated/
+packages/highlight/src/generated/
 
 /artifacts
 packages/desktop/.cache/
@@ -108,7 +110,6 @@ app.json
 # Local Command Code agent state.
 .commandcode/
 
-
 # Stillmark
 .stillmark/plans/
 
@@ -117,3 +118,5 @@ app.json
 packages/app/expo-env.d.ts
 packages/app/.vitest-screenshots/
 packages/app/.vitest-attachments/
+
+!packages/app/gpui/app.json

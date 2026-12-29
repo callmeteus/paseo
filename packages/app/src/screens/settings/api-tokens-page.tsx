@@ -15,15 +15,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { useToast } from "@/contexts/toast-context";
 import { useDaemonApiTokens } from "@/hooks/use-daemon-api-tokens";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { Copy, KeyRound, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import KeyRound from "lucide-react-native/icons/key-round";
+import MoreHorizontal from "lucide-react-native/icons/ellipsis";
+import Pencil from "lucide-react-native/icons/pencil";
+import RefreshCw from "lucide-react-native/icons/refresh-cw";
+import Trash2 from "lucide-react-native/icons/trash";
 import { formatApiTokenCreatedAt, validateApiTokenName } from "./api-tokens-model";
 
 const ThemedCopy = withUnistyles(Copy);
@@ -51,8 +56,16 @@ export function HostApiTokensPage({ serverId }: HostApiTokensPageProps) {
   const toast = useToast();
   const supported = useHostFeature(serverId, "apiTokens");
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { tokens, isLoading, isError, createToken, renameToken, rotateToken, revokeToken } =
-    useDaemonApiTokens(serverId);
+  const {
+    tokens,
+    hasCachedTokens,
+    isLoading,
+    isError,
+    createToken,
+    renameToken,
+    rotateToken,
+    revokeToken,
+  } = useDaemonApiTokens(serverId);
   const [isCreateOpen, setCreateOpen] = useState(false);
   const [renamingToken, setRenamingToken] = useState<ApiTokenSummary | null>(null);
   const [revealed, setRevealed] = useState<RevealedSecret | null>(null);
@@ -146,64 +159,66 @@ export function HostApiTokensPage({ serverId }: HostApiTokensPageProps) {
   const closeReveal = useCallback(() => setRevealed(null), []);
   const sectionTrailing = useMemo(
     () => (
-      <Button variant="outline" onPress={openCreate} testID="api-tokens-create-button">
+      <Button
+        variant="outline"
+        onPress={openCreate}
+        disabled={!isConnected}
+        testID="api-tokens-create-button"
+      >
         {t("settings.host.apiTokens.create")}
       </Button>
     ),
-    [openCreate, t],
+    [isConnected, openCreate, t],
   );
 
-  if (!supported) {
+  if (isConnected && !supported) {
     return (
-      <View style={[settingsStyles.card, styles.notice]}>
-        <Text style={settingsStyles.rowHint}>{t("settings.host.apiTokens.unsupported")}</Text>
-      </View>
+      <SettingsCard>
+        <SettingsRow hint={t("settings.host.apiTokens.unsupported")} />
+      </SettingsCard>
     );
   }
 
-  if (!isConnected) {
+  if (!isConnected && !hasCachedTokens) {
     return (
-      <View style={[settingsStyles.card, styles.notice]}>
-        <Text style={settingsStyles.rowHint}>{t("settings.remoteAccess.disconnected")}</Text>
+      <View style={styles.page}>
+        <HostOfflineConnectionBanner serverId={serverId} showFallback />
+        <SettingsCard>
+          <SettingsRow hint={t("settings.remoteAccess.disconnected")} />
+        </SettingsCard>
       </View>
     );
   }
 
   return (
     <View style={styles.page}>
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
       <SettingsSection
         title={t("settings.host.apiTokens.title")}
         info={t("settings.host.apiTokens.info")}
         trailing={sectionTrailing}
       >
-        <View style={settingsStyles.card}>
+        <SettingsCard>
           {isLoading ? (
-            <View style={settingsStyles.row} testID="api-tokens-loading">
+            <SettingsRow testID="api-tokens-loading">
               <ThemedSpinner size={14} uniProps={mutedIconColor} />
-            </View>
+            </SettingsRow>
           ) : null}
-          {isError ? (
-            <View style={settingsStyles.row}>
-              <Text style={settingsStyles.rowError}>{t("settings.host.apiTokens.loadFailed")}</Text>
-            </View>
-          ) : null}
+          {isError ? <SettingsRow error={t("settings.host.apiTokens.loadFailed")} /> : null}
           {!isLoading && !isError && tokens.length === 0 ? (
-            <View style={settingsStyles.row}>
-              <Text style={settingsStyles.rowHint}>{t("settings.host.apiTokens.empty")}</Text>
-            </View>
+            <SettingsRow hint={t("settings.host.apiTokens.empty")} />
           ) : null}
-          {tokens.map((token, index) => (
+          {tokens.map((token) => (
             <TokenRow
               key={token.id}
               token={token}
-              isFirst={index === 0}
-              isBusy={busyId === token.id}
+              isBusy={busyId === token.id || !isConnected}
               onRename={openRename}
               onRotate={handleRotate}
               onRevoke={handleRevoke}
             />
           ))}
-        </View>
+        </SettingsCard>
       </SettingsSection>
 
       <TokenNameSheet
@@ -232,14 +247,13 @@ export function HostApiTokensPage({ serverId }: HostApiTokensPageProps) {
 
 interface TokenRowProps {
   token: ApiTokenSummary;
-  isFirst: boolean;
   isBusy: boolean;
   onRename: (token: ApiTokenSummary) => void;
   onRotate: (token: ApiTokenSummary) => void;
   onRevoke: (token: ApiTokenSummary) => void;
 }
 
-function TokenRow({ token, isFirst, isBusy, onRename, onRotate, onRevoke }: TokenRowProps) {
+function TokenRow({ token, isBusy, onRename, onRotate, onRevoke }: TokenRowProps) {
   const { t } = useTranslation();
   const handleRename = useCallback(() => onRename(token), [onRename, token]);
   const handleRotate = useCallback(() => onRotate(token), [onRotate, token]);
@@ -247,30 +261,24 @@ function TokenRow({ token, isFirst, isBusy, onRename, onRotate, onRevoke }: Toke
   const pencilLeading = useMemo(() => <ThemedPencil size={14} uniProps={mutedIconColor} />, []);
   const refreshLeading = useMemo(() => <ThemedRefreshCw size={14} uniProps={mutedIconColor} />, []);
   const trashLeading = useMemo(() => <ThemedTrash2 size={14} uniProps={dangerIconColor} />, []);
+  const leading = useMemo(() => <ThemedKeyRound size={16} uniProps={mutedIconColor} />, []);
+  const hint = token.rotatedAt
+    ? `${t("settings.host.apiTokens.created", {
+        date: formatApiTokenCreatedAt(token.createdAt),
+      })} · ${t("settings.host.apiTokens.rotatedOn", {
+        date: formatApiTokenCreatedAt(token.rotatedAt),
+      })}`
+    : t("settings.host.apiTokens.created", {
+        date: formatApiTokenCreatedAt(token.createdAt),
+      });
 
   return (
-    <View
-      style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}
+    <SettingsRow
+      label={token.name}
+      hint={hint}
+      leading={leading}
       testID={`api-token-row-${token.id}`}
     >
-      <ThemedKeyRound size={16} uniProps={mutedIconColor} />
-      <View style={styles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {token.name}
-        </Text>
-        <Text style={settingsStyles.rowHint}>
-          {t("settings.host.apiTokens.created", {
-            date: formatApiTokenCreatedAt(token.createdAt),
-          })}
-        </Text>
-        {token.rotatedAt ? (
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.apiTokens.rotatedOn", {
-              date: formatApiTokenCreatedAt(token.rotatedAt),
-            })}
-          </Text>
-        ) : null}
-      </View>
       <DropdownMenu>
         <DropdownMenuTrigger
           disabled={isBusy}
@@ -306,7 +314,7 @@ function TokenRow({ token, isFirst, isBusy, onRename, onRotate, onRevoke }: Toke
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -444,7 +452,7 @@ function RevealTokenSheet({ reveal, onCopy, onClose }: RevealTokenSheetProps) {
       desktopMaxWidth={480}
     >
       <View style={styles.sheetBody}>
-        <Text style={settingsStyles.rowHint}>{t("settings.host.apiTokens.revealHint")}</Text>
+        <Text style={styles.revealHint}>{t("settings.host.apiTokens.revealHint")}</Text>
         <View style={styles.secretBox}>
           <Text selectable style={styles.secretText} testID="api-token-secret">
             {reveal?.secret ?? ""}
@@ -468,13 +476,9 @@ const styles = StyleSheet.create((theme) => ({
   page: {
     gap: theme.spacing[4],
   },
-  notice: {
-    padding: theme.spacing[4],
-  },
-  rowContent: {
-    flex: 1,
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[2],
+  revealHint: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   sheetBody: {
     gap: theme.spacing[4],

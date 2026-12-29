@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Switch, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { RemoteAccessScope, RemoteDirection } from "@getpaseo/protocol/remote-access";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
-import { AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
+import { FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { Switch } from "@/components/ui/switch";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import type { HostProfile } from "@/types/host-connection";
 import {
   createRemoteAccessPatch,
@@ -41,6 +44,7 @@ export function RemoteAccessSection({ serverId }: RemoteAccessSectionProps) {
     },
   });
   const { mutate } = mutation;
+  const actionsDisabled = !isConnected || mutation.isPending;
 
   const patchInbound = useCallback(
     (patch: Partial<RemoteAccessScope>) => mutate({ direction: "inbound", patch }),
@@ -51,18 +55,26 @@ export function RemoteAccessSection({ serverId }: RemoteAccessSectionProps) {
     [mutate],
   );
 
-  if (!isConnected) {
-    return <DisconnectedNotice />;
+  if (!isConnected && !config) {
+    return (
+      <View>
+        <HostOfflineConnectionBanner serverId={serverId} showFallback />
+        <SettingsCard>
+          <SettingsRow hint={t("settings.remoteAccess.disconnected")} />
+        </SettingsCard>
+      </View>
+    );
   }
 
   return (
     <View>
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
       <DirectionCard
         direction="inbound"
         serverId={serverId}
         scope={remote.inbound}
         onPatch={patchInbound}
-        isPending={mutation.isPending}
+        disabled={actionsDisabled}
         error={mutation.error}
       />
       <DirectionCard
@@ -70,18 +82,9 @@ export function RemoteAccessSection({ serverId }: RemoteAccessSectionProps) {
         serverId={serverId}
         scope={remote.outbound}
         onPatch={patchOutbound}
-        isPending={mutation.isPending}
+        disabled={actionsDisabled}
         error={mutation.error}
       />
-    </View>
-  );
-}
-
-function DisconnectedNotice() {
-  const { t } = useTranslation();
-  return (
-    <View style={[settingsStyles.card, styles.notice]}>
-      <Text style={settingsStyles.rowHint}>{t("settings.remoteAccess.disconnected")}</Text>
     </View>
   );
 }
@@ -91,7 +94,7 @@ function DirectionCard(input: {
   serverId: string;
   scope: RemoteAccessScope;
   onPatch: (patch: Partial<RemoteAccessScope>) => void;
-  isPending: boolean;
+  disabled: boolean;
   error: unknown;
 }) {
   const { t } = useTranslation();
@@ -167,138 +170,153 @@ function DirectionCard(input: {
   );
 
   return (
-    <View style={styles.card}>
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t(`settings.remoteAccess.${prefix}Title`)}</Text>
-          <Text style={settingsStyles.rowHint}>{t(`settings.remoteAccess.${prefix}Hint`)}</Text>
-        </View>
-        <Switch
-          value={scope.enabled}
-          disabled={input.isPending}
-          onValueChange={handleToggleEnabled}
-          accessibilityLabel={t(`settings.remoteAccess.${prefix}Title`)}
-          testID={`remote-access-${prefix}-switch`}
-        />
-      </View>
+    <View style={styles.cardWrap}>
+      <SettingsCard>
+        <SettingsRow
+          label={t(`settings.remoteAccess.${prefix}Title`)}
+          hint={t(`settings.remoteAccess.${prefix}Hint`)}
+        >
+          <Switch
+            value={scope.enabled}
+            disabled={input.disabled}
+            onValueChange={handleToggleEnabled}
+            accessibilityLabel={t(`settings.remoteAccess.${prefix}Title`)}
+            testID={`remote-access-${prefix}-switch`}
+          />
+        </SettingsRow>
 
-      {scope.enabled ? (
-        <View style={styles.body}>
-          <FieldLabel text={t("settings.remoteAccess.peers")} />
-          {hosts.length === 0 ? (
-            <Text style={settingsStyles.rowHint}>{t("settings.remoteAccess.peersEmpty")}</Text>
-          ) : (
-            hosts.map((host) => (
-              <PeerRow
-                key={host.serverId}
-                host={host}
-                selected={scope.peers.includes(host.serverId)}
-                onToggle={handleTogglePeer}
-                testID={`remote-access-${prefix}-peer-${host.serverId}`}
+        {scope.enabled ? (
+          <View style={styles.body}>
+            <FieldLabel text={t("settings.remoteAccess.peers")} />
+            {hosts.length === 0 ? (
+              <Text style={styles.muted}>{t("settings.remoteAccess.peersEmpty")}</Text>
+            ) : (
+              hosts.map((host) => (
+                <PeerRow
+                  key={host.serverId}
+                  host={host}
+                  selected={scope.peers.includes(host.serverId)}
+                  disabled={input.disabled}
+                  onToggle={handleTogglePeer}
+                  testID={`remote-access-${prefix}-peer-${host.serverId}`}
+                />
+              ))
+            )}
+
+            <FieldLabel text={t("settings.remoteAccess.files")} />
+            <View style={styles.segments}>
+              <Segment
+                label={t("settings.remoteAccess.filesOff")}
+                active={scope.files === "off"}
+                disabled={input.disabled}
+                onPress={handleFilesOff}
               />
-            ))
-          )}
+              <Segment
+                label={t("settings.remoteAccess.filesRead")}
+                active={scope.files === "read"}
+                disabled={input.disabled}
+                onPress={handleFilesRead}
+              />
+              <Segment
+                label={t("settings.remoteAccess.filesWrite")}
+                active={scope.files === "write"}
+                disabled={input.disabled}
+                onPress={handleFilesWrite}
+              />
+            </View>
 
-          <FieldLabel text={t("settings.remoteAccess.files")} />
-          <View style={styles.segments}>
-            <Segment
-              label={t("settings.remoteAccess.filesOff")}
-              active={scope.files === "off"}
-              onPress={handleFilesOff}
-            />
-            <Segment
-              label={t("settings.remoteAccess.filesRead")}
-              active={scope.files === "read"}
-              onPress={handleFilesRead}
-            />
-            <Segment
-              label={t("settings.remoteAccess.filesWrite")}
-              active={scope.files === "write"}
-              onPress={handleFilesWrite}
-            />
-          </View>
-
-          <FieldLabel text={t("settings.remoteAccess.commands")} />
-          <View style={styles.segments}>
-            <Segment
-              label={t("settings.remoteAccess.commandsOff")}
-              active={scope.commands.mode === "off"}
-              onPress={handleCommandsOff}
-            />
-            <Segment
-              label={t("settings.remoteAccess.commandsAllowlist")}
-              active={scope.commands.mode === "allowlist"}
-              onPress={handleCommandsAllowlist}
-            />
-            <Segment
-              label={t("settings.remoteAccess.commandsAny")}
-              active={scope.commands.mode === "any"}
-              onPress={handleCommandsAny}
-            />
-          </View>
-          {confirmAny ? (
-            <View style={styles.confirmBox}>
-              <Text style={styles.confirmText}>{t("settings.remoteAccess.anyWarning")}</Text>
-              <View style={styles.segments}>
-                <Segment
-                  label={t("settings.remoteAccess.confirm")}
-                  active
-                  onPress={handleConfirmAny}
-                />
-                <Segment
-                  label={t("settings.remoteAccess.cancel")}
-                  active={false}
-                  onPress={handleCancelAny}
-                />
+            <FieldLabel text={t("settings.remoteAccess.commands")} />
+            <View style={styles.segments}>
+              <Segment
+                label={t("settings.remoteAccess.commandsOff")}
+                active={scope.commands.mode === "off"}
+                disabled={input.disabled}
+                onPress={handleCommandsOff}
+              />
+              <Segment
+                label={t("settings.remoteAccess.commandsAllowlist")}
+                active={scope.commands.mode === "allowlist"}
+                disabled={input.disabled}
+                onPress={handleCommandsAllowlist}
+              />
+              <Segment
+                label={t("settings.remoteAccess.commandsAny")}
+                active={scope.commands.mode === "any"}
+                disabled={input.disabled}
+                onPress={handleCommandsAny}
+              />
+            </View>
+            {confirmAny ? (
+              <View style={styles.confirmBox}>
+                <Text style={styles.confirmText}>{t("settings.remoteAccess.anyWarning")}</Text>
+                <View style={styles.segments}>
+                  <Segment
+                    label={t("settings.remoteAccess.confirm")}
+                    active
+                    disabled={input.disabled}
+                    onPress={handleConfirmAny}
+                  />
+                  <Segment
+                    label={t("settings.remoteAccess.cancel")}
+                    active={false}
+                    disabled={input.disabled}
+                    onPress={handleCancelAny}
+                  />
+                </View>
               </View>
-            </View>
-          ) : null}
-          {scope.commands.mode === "allowlist" ? (
-            <View>
-              <AdaptiveTextInput
-                initialValue={allowlistDraft}
-                resetKey={formatAllowlist(scope.commands.allowlist)}
-                onChangeText={setAllowlistDraft}
-                placeholder={t("settings.remoteAccess.allowlistHint")}
-                multiline
-                style={styles.input}
-                testID={`remote-access-${prefix}-allowlist`}
-              />
-              <Button variant="secondary" size="sm" onPress={handleApplyAllowlist}>
-                {t("settings.remoteAccess.apply")}
-              </Button>
-            </View>
-          ) : null}
+            ) : null}
+            {scope.commands.mode === "allowlist" ? (
+              <View>
+                <FormTextInput
+                  initialValue={allowlistDraft}
+                  resetKey={formatAllowlist(scope.commands.allowlist)}
+                  onChangeText={setAllowlistDraft}
+                  placeholder={t("settings.remoteAccess.allowlistHint")}
+                  multiline
+                  editable={!input.disabled}
+                  testID={`remote-access-${prefix}-allowlist`}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onPress={handleApplyAllowlist}
+                  disabled={input.disabled}
+                >
+                  {t("settings.remoteAccess.apply")}
+                </Button>
+              </View>
+            ) : null}
 
-          <Row
-            title={t("settings.remoteAccess.chats")}
-            hint={t("settings.remoteAccess.chatsHint")}
-            value={scope.chats}
-            disabled={input.isPending}
-            onChange={handleToggleChats}
-          />
-          <Row
-            title={t("settings.remoteAccess.agents")}
-            hint={t("settings.remoteAccess.agentsHint")}
-            value={scope.agents}
-            disabled={input.isPending}
-            onChange={handleToggleAgents}
-          />
-          <Row
-            title={t("settings.remoteAccess.restrictToWorkspaces")}
-            hint={t("settings.remoteAccess.restrictHint")}
-            value={scope.restrictToWorkspaces}
-            disabled={input.isPending}
-            onChange={handleToggleRestrict}
-          />
-        </View>
-      ) : null}
+            <Row
+              title={t("settings.remoteAccess.chats")}
+              hint={t("settings.remoteAccess.chatsHint")}
+              value={scope.chats}
+              disabled={input.disabled}
+              onChange={handleToggleChats}
+            />
+            <Row
+              title={t("settings.remoteAccess.agents")}
+              hint={t("settings.remoteAccess.agentsHint")}
+              value={scope.agents}
+              disabled={input.disabled}
+              onChange={handleToggleAgents}
+            />
+            <Row
+              title={t("settings.remoteAccess.restrictToWorkspaces")}
+              hint={t("settings.remoteAccess.restrictHint")}
+              value={scope.restrictToWorkspaces}
+              disabled={input.disabled}
+              onChange={handleToggleRestrict}
+            />
+          </View>
+        ) : null}
 
-      {input.error ? (
-        <Text style={[settingsStyles.rowError, styles.error]}>
-          {input.error instanceof Error ? input.error.message : String(input.error)}
-        </Text>
-      ) : null}
+        {input.error ? (
+          <Text style={[settingsStyles.rowError, styles.error]}>
+            {input.error instanceof Error ? input.error.message : String(input.error)}
+          </Text>
+        ) : null}
+      </SettingsCard>
     </View>
   );
 }
@@ -306,12 +324,13 @@ function DirectionCard(input: {
 function PeerRow(input: {
   host: HostProfile;
   selected: boolean;
+  disabled: boolean;
   onToggle: (serverId: string) => void;
   testID: string;
 }) {
-  const { host, selected, onToggle, testID } = input;
+  const { host, selected, disabled, onToggle, testID } = input;
   const handlePress = useCallback(() => onToggle(host.serverId), [host.serverId, onToggle]);
-  const accessibleState = useMemo(() => ({ checked: selected }), [selected]);
+  const accessibleState = useMemo(() => ({ checked: selected, disabled }), [disabled, selected]);
   const checkboxStyle = useMemo(
     () => [styles.checkbox, selected && styles.checkboxChecked],
     [selected],
@@ -320,6 +339,7 @@ function PeerRow(input: {
     <PressHighlight
       accessibilityRole="checkbox"
       accessibilityState={accessibleState}
+      disabled={disabled}
       onPress={handlePress}
       style={styles.peerRow}
       testID={testID}
@@ -336,10 +356,15 @@ function FieldLabel({ text }: { text: string }) {
   return <Text style={styles.fieldLabel}>{text}</Text>;
 }
 
-function Segment(input: { label: string; active: boolean; onPress: () => void }) {
-  const { label, active, onPress } = input;
+function Segment(input: {
+  label: string;
+  active: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  const { label, active, disabled, onPress } = input;
   const handlePress = useCallback(() => onPress(), [onPress]);
-  const accessibleState = useMemo(() => ({ selected: active }), [active]);
+  const accessibleState = useMemo(() => ({ selected: active, disabled }), [active, disabled]);
   const segmentStyle = useMemo(() => [styles.segment, active && styles.segmentActive], [active]);
   const textStyle = useMemo(
     () => [styles.segmentText, active && styles.segmentTextActive],
@@ -349,6 +374,7 @@ function Segment(input: { label: string; active: boolean; onPress: () => void })
     <PressHighlight
       accessibilityRole="button"
       accessibilityState={accessibleState}
+      disabled={disabled}
       onPress={handlePress}
       style={segmentStyle}
     >
@@ -365,31 +391,25 @@ function Row(input: {
   onChange: (value: boolean) => void;
 }) {
   return (
-    <View style={styles.row}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{input.title}</Text>
-        <Text style={settingsStyles.rowHint}>{input.hint}</Text>
-      </View>
+    <SettingsRow label={input.title} hint={input.hint}>
       <Switch value={input.value} disabled={input.disabled} onValueChange={input.onChange} />
-    </View>
+    </SettingsRow>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  card: {
-    backgroundColor: theme.colors.surface1,
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+  cardWrap: {
     marginBottom: theme.spacing[3],
-    overflow: "hidden",
   },
   body: {
     paddingHorizontal: theme.spacing[4],
     paddingBottom: theme.spacing[4],
     gap: theme.spacing[2],
   },
-  notice: { padding: theme.spacing[4] },
+  muted: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   fieldLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
@@ -424,18 +444,6 @@ const styles = StyleSheet.create((theme) => ({
   segmentActive: { backgroundColor: theme.colors.accent, borderColor: theme.colors.accent },
   segmentText: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   segmentTextActive: { color: theme.colors.foreground },
-  input: {
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-    marginBottom: theme.spacing[2],
-    marginTop: theme.spacing[2],
-    minHeight: 64,
-    padding: theme.spacing[2],
-    textAlignVertical: "top",
-  },
   confirmBox: {
     borderColor: theme.colors.statusDanger,
     borderRadius: theme.borderRadius.md,
@@ -444,11 +452,5 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[2],
   },
   confirmText: { color: theme.colors.statusDanger, fontSize: theme.fontSize.sm },
-  row: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingTop: theme.spacing[2],
-  },
   error: { paddingHorizontal: theme.spacing[4], paddingBottom: theme.spacing[3] },
 }));

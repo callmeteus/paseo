@@ -10,8 +10,14 @@ import type {
   PaseoAgentBackgroundWorkItem,
   PaseoAgentBackgroundWorkOutput,
 } from "@getpaseo/client";
+import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { createHostBackgroundWorkModel } from "./host";
-import { backgroundWorkText, consoleOutputText } from "./presentation";
+import {
+  backgroundWorkCount,
+  backgroundWorkText,
+  consoleOutputText,
+  listedBackgroundWork,
+} from "./presentation";
 export { createHostBackgroundWorkModel } from "./host";
 
 const OUTPUT_POLL_MS = 2000;
@@ -22,11 +28,19 @@ function kindKey(kind: string): "shell" | "monitor" | "heartbeat" | "other" {
 }
 
 export function BackgroundWorkTrack({
+  targetKey,
   model,
-  count,
+  summary,
+  bucket,
 }: {
+  targetKey?: string;
   model: ReturnType<typeof createHostBackgroundWorkModel>;
-  count: number;
+  summary: AgentBackgroundWorkSummary | undefined;
+  /**
+   * `running` while the agent's turn runs; `waiting` once only its counted background work is
+   * alive; `null` when nothing listed is running.
+   */
+  bucket: "running" | "waiting" | null;
 }) {
   const { t } = useTranslation();
   const { items, status, stops } = useSyncExternalStore(
@@ -34,19 +48,21 @@ export function BackgroundWorkTrack({
     model.getSnapshot,
     model.getSnapshot,
   );
+  const listed = items && listedBackgroundWork(items);
   const missing = Object.values(stops ?? {}).filter(
     (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
   );
-  const rows = [...(items ?? []), ...missing.map((entry) => entry.item)];
-  if (count === 0 && rows.length === 0) return null;
-  const visibleCount = items?.length || count;
+  const rows = [...(listed ?? []), ...missing.map((entry) => entry.item)];
+  const visibleCount = backgroundWorkCount({ listed, status, summary }) || rows.length;
+  if (visibleCount === 0) return null;
   return (
     <ComposerTrackPill
+      targetKey={targetKey}
       testID="background-work"
       panelTitle={t("message.backgroundWork.title")}
       segments={[
         {
-          bucket: "running",
+          bucket,
           text:
             visibleCount === 1
               ? t("message.backgroundWork.pillOne")

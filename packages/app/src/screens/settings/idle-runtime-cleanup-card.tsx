@@ -1,36 +1,19 @@
 import { useCallback, useMemo } from "react";
-import { Text, View } from "react-native";
-import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { StyleSheet } from "react-native-unistyles";
-import type {
-  IdleRuntimeCleanupAfter,
-  MutableDaemonConfigPatch,
-} from "@getpaseo/protocol/messages";
-import { SettingsCard, SettingsSelect } from "@/components/settings";
-import { SettingsInfoTip } from "@/components/settings/headings/settings-info-tip";
+import type { IdleRuntimeCleanupAfter } from "@getpaseo/protocol/messages";
+import { SettingsCard, SettingsInfoTip, SettingsRow, SettingsSelect } from "@/components/settings";
 import { Switch } from "@/components/ui/switch";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useDaemonConfig, useDaemonConfigMutation } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
 
-// Host-wide, persisted, and applied live by the daemon.
-export function IdleRuntimeCleanupCard({ serverId }: { serverId: string }) {
+function useIdleRuntimeCleanup(serverId: string) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const isSupported = useHostFeature(serverId, "idleRuntimeCleanupSetting");
   const durationSupported = useHostFeature(serverId, "idleRuntimeCleanupAfterSetting");
-  const { config, patchConfig } = useDaemonConfig(serverId);
-  const mutation = useMutation({
-    mutationFn: async (patch: MutableDaemonConfigPatch) => {
-      const result = await patchConfig(patch);
-      if (!result) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      return result;
-    },
-  });
+  const { config } = useDaemonConfig(serverId);
+  const mutation = useDaemonConfigMutation(serverId);
   const afterOptions = useMemo(
     (): Array<{ value: IdleRuntimeCleanupAfter; label: string }> => [
       { value: "15m", label: t("settings.host.agents.idleRuntimeCleanup.after.15m") },
@@ -59,60 +42,130 @@ export function IdleRuntimeCleanupCard({ serverId }: { serverId: string }) {
     [afterOptions, mutation],
   );
 
-  if (!isConnected || !isSupported || !config) return null;
+  const infoTip = useMemo(
+    () => (
+      <SettingsInfoTip
+        title={t("settings.host.agents.idleRuntimeCleanup.title")}
+        info={t("settings.host.agents.idleRuntimeCleanup.info")}
+      />
+    ),
+    [t],
+  );
+
+  return {
+    t,
+    isConnected,
+    isSupported,
+    durationSupported,
+    config,
+    mutation,
+    afterOptions,
+    handleValueChange,
+    handleAfterChange,
+    infoTip,
+  };
+}
+
+// Host-wide, persisted, and applied live by the daemon.
+export function IdleRuntimeCleanupRow({ serverId }: { serverId: string }) {
+  const {
+    t,
+    isConnected,
+    isSupported,
+    durationSupported,
+    config,
+    mutation,
+    afterOptions,
+    handleValueChange,
+    handleAfterChange,
+    infoTip,
+  } = useIdleRuntimeCleanup(serverId);
+
+  if (!isSupported || !config) return null;
 
   return (
-    <SettingsCard testID="host-page-idle-runtime-cleanup-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <View style={styles.titleRow}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.host.agents.idleRuntimeCleanup.title")}
-            </Text>
-            <SettingsInfoTip
-              title={t("settings.host.agents.idleRuntimeCleanup.title")}
-              info={t("settings.host.agents.idleRuntimeCleanup.info")}
-            />
-          </View>
-          <Text style={settingsStyles.rowHint}>
-            {t(
-              durationSupported
-                ? "settings.host.agents.idleRuntimeCleanup.hintChosen"
-                : "settings.host.agents.idleRuntimeCleanup.hint",
-            )}
-          </Text>
-          {mutation.error ? (
-            <Text style={settingsStyles.rowError} testID="host-page-idle-runtime-cleanup-error">
-              {mutation.error.message}
-            </Text>
-          ) : null}
-        </View>
+    <>
+      <SettingsRow
+        label={t("settings.host.agents.idleRuntimeCleanup.title")}
+        labelAccessory={infoTip}
+        hint={t(
+          durationSupported
+            ? "settings.host.agents.idleRuntimeCleanup.hintChosen"
+            : "settings.host.agents.idleRuntimeCleanup.hint",
+        )}
+        error={mutation.error?.message}
+        errorTestID="host-page-idle-runtime-cleanup-error"
+        testID="host-page-idle-runtime-cleanup-card"
+      >
         <Switch
           value={config.idleRuntimeCleanup !== false}
           onValueChange={handleValueChange}
-          disabled={mutation.isPending}
+          disabled={!isConnected || mutation.isPending}
           accessibilityLabel={t("settings.host.agents.idleRuntimeCleanup.title")}
           testID="host-page-idle-runtime-cleanup-switch"
         />
-      </View>
+      </SettingsRow>
       {durationSupported ? (
         <SettingsSelect
           label={t("settings.host.agents.idleRuntimeCleanup.after.label")}
           value={config.idleRuntimeCleanupAfter ?? "1h"}
           options={afterOptions}
           onValueChange={handleAfterChange}
-          disabled={mutation.isPending}
+          disabled={!isConnected || mutation.isPending}
+          testID="host-page-idle-runtime-cleanup-after"
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function IdleRuntimeCleanupCard({ serverId }: { serverId: string }) {
+  const {
+    t,
+    isConnected,
+    isSupported,
+    durationSupported,
+    config,
+    mutation,
+    afterOptions,
+    handleValueChange,
+    handleAfterChange,
+    infoTip,
+  } = useIdleRuntimeCleanup(serverId);
+
+  if (!isSupported || !config) return null;
+
+  return (
+    <SettingsCard testID="host-page-idle-runtime-cleanup-card">
+      <SettingsRow
+        label={t("settings.host.agents.idleRuntimeCleanup.title")}
+        labelAccessory={infoTip}
+        hint={t(
+          durationSupported
+            ? "settings.host.agents.idleRuntimeCleanup.hintChosen"
+            : "settings.host.agents.idleRuntimeCleanup.hint",
+        )}
+        error={mutation.error?.message}
+        errorTestID="host-page-idle-runtime-cleanup-error"
+      >
+        <Switch
+          value={config.idleRuntimeCleanup !== false}
+          onValueChange={handleValueChange}
+          disabled={!isConnected || mutation.isPending}
+          accessibilityLabel={t("settings.host.agents.idleRuntimeCleanup.title")}
+          testID="host-page-idle-runtime-cleanup-switch"
+        />
+      </SettingsRow>
+      {durationSupported ? (
+        <SettingsSelect
+          label={t("settings.host.agents.idleRuntimeCleanup.after.label")}
+          value={config.idleRuntimeCleanupAfter ?? "1h"}
+          options={afterOptions}
+          onValueChange={handleAfterChange}
+          disabled={!isConnected || mutation.isPending}
           testID="host-page-idle-runtime-cleanup-after"
         />
       ) : null}
     </SettingsCard>
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
-}));

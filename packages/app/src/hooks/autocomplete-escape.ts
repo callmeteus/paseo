@@ -1,5 +1,5 @@
 import type { SlashCommandRange } from "@/utils/agent-command-autocomplete";
-import type { FileMentionRange } from "@/utils/file-mention-autocomplete";
+import type { FileMentionRange } from "@/utils/chat-mention-autocomplete";
 
 export type AutocompleteMode = "command" | "file" | null;
 

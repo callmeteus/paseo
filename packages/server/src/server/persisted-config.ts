@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { PluginRegistriesSchema } from "@getpaseo/protocol/plugin-registry";
 import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
+import { getDaemonConfigPath, parseConfigText } from "./daemon-config-layout.js";
 
+import { BUNDLED_FORMER_ACP_PROVIDERS } from "./agent/former-acp-providers.js";
 import {
   AgentProviderRuntimeSettingsMapSchema,
   migrateProviderSettings,
@@ -17,7 +18,7 @@ import {
   writePrivateFileAtomicSync,
 } from "./private-files.js";
 import { AgentProfileSchema, AgentSkillSelectionSchema } from "@getpaseo/protocol/agent-profile";
-import { PluginIdSchema, PluginSourceSchema } from "@getpaseo/protocol/plugin-config";
+import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/plugin-config";
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { ModelRouterSettingsSchema } from "@getpaseo/protocol/model-router";
 import {
@@ -27,8 +28,26 @@ import {
   McpShareSchema,
 } from "@getpaseo/protocol/daemon-config-schemas";
 import { RemoteAccessConfigSchema } from "@getpaseo/protocol/remote-access";
+import { parseRelayEndpointInput } from "@getpaseo/protocol/relay-endpoints";
+import { DaemonPermissionSchema } from "@getpaseo/protocol/daemon-permissions";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { UPDATE_CHANNELS } from "@getpaseo/protocol/update-channel";
+
+const RelayEndpointSchema = z.string().superRefine((value, context) => {
+  const parsed = parseRelayEndpointInput(value);
+  if (!parsed.ok) context.addIssue({ code: "custom", message: parsed.error });
+});
+
+// config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
+// protocol are wire schemas there, which ignore unknown keys, so tighten them here.
+const ConfigServicePortAllocationSchema = PaseoServicePortAllocationSchema.strict();
+const ConfigPluginSourceSchema = z.discriminatedUnion("source", [
+  DirectoryPluginSourceSchema.strict(),
+]);
+const ConfigAgentSkillSelectionSchema = z.discriminatedUnion("mode", [
+  AgentSkillSelectionSchema.options[0].strict(),
+  AgentSkillSelectionSchema.options[1].strict(),
+]);
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -79,7 +98,7 @@ const ProvidersSchema = z
 const WorktreesConfigSchema = z
   .object({
     root: z.string().min(1).optional(),
-    servicePorts: PaseoServicePortAllocationSchema.optional(),
+    servicePorts: ConfigServicePortAllocationSchema.optional(),
   })
   .strict();
 
@@ -136,11 +155,19 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
   z
     .object({
       provider: z.literal("openai"),
-      ...OpenAiConnectionFields,
+      apiKey: OpenAiConnectionFields.apiKey.describe(
+        "Optional API key for custom OpenAI-compatible servers.",
+      ),
+      baseUrl: OpenAiConnectionFields.baseUrl.describe(
+        "Base URL of your OpenAI-compatible text-to-speech server (for example, https://your-server/v1). Must not be api.openai.com.",
+      ),
       model: SpeechModelSchema,
       voice: z.string().trim().min(1).optional(),
     })
-    .strict(),
+    .strict()
+    .describe(
+      "OpenAI-compatible text-to-speech server. OpenAI discontinued hosted /v1/audio/speech on api.openai.com (Jan 6, 2027), so a custom non-OpenAI baseUrl is required here or via OPENAI_TTS_BASE_URL / OPENAI_BASE_URL. Existing configs without baseUrl remain readable but TTS is marked unavailable until updated.",
+    ),
 ]);
 
 const FeatureDictationSchema = z
@@ -189,6 +216,7 @@ const StructuredGenerationProviderConfigSchema = z
 const AgentMetadataGenerationSchema = z
   .object({
     providers: z.array(StructuredGenerationProviderConfigSchema).optional(),
+    instructions: z.string().optional(),
   })
   .strict();
 
@@ -210,22 +238,18 @@ function isLegacyProviderEntry(value: unknown): boolean {
 function normalizeAgentProviders(value: unknown): unknown {
   if (!isConfigRecord(value)) return value;
 
-  let rawProviders = value;
-  const goose = configRecord(value.goose);
-  // COMPAT(gooseProvider): added in v0.17.0, remove after 2027-05-20 once legacy configs have migrated.
-  if (goose?.extends === "acp") {
-    const { extends: _base, description: _description, command, ...overrides } = goose;
+  const rawProviders: Record<string, unknown> = { ...value };
+  for (const { id: providerId, defaultCommand } of BUNDLED_FORMER_ACP_PROVIDERS) {
+    const entry = configRecord(rawProviders[providerId]);
+    if (entry?.extends !== "acp") continue;
+    const { extends: _base, description: _description, command, ...overrides } = entry;
     const usesDefaultCommand =
       Array.isArray(command) &&
-      command.length === 2 &&
-      command[0] === "goose" &&
-      command[1] === "acp";
-    rawProviders = {
-      ...value,
-      goose: {
-        ...overrides,
-        ...(command !== undefined && !usesDefaultCommand ? { command } : {}),
-      },
+      command.length === defaultCommand.length &&
+      command.every((arg, index) => arg === defaultCommand[index]);
+    rawProviders[providerId] = {
+      ...overrides,
+      ...(command !== undefined && !usesDefaultCommand ? { command } : {}),
     };
   }
 
@@ -258,6 +282,59 @@ function normalizeAgentProviders(value: unknown): unknown {
   };
 }
 
+export const DaemonMcpServerAuthConfigSchema = z
+  .object({
+    bearerTokens: z
+      .boolean()
+      .optional()
+      .describe(
+        "Accept Bearer tokens created in Paseo. Defaults to true. When this and oauth are both false, /mcp accepts requests without a token and grants them defaultPermissions.",
+      ),
+    oauth: z
+      .boolean()
+      .optional()
+      .describe(
+        "Accept OAuth 2.1 sign-ins, each approved by the owner from a connected device. Defaults to false.",
+      ),
+    defaultPermissions: z
+      .array(DaemonPermissionSchema)
+      .optional()
+      .describe(
+        "Permissions granted to every request while bearerTokens and oauth are both false.",
+      ),
+  })
+  .strict();
+
+export const DaemonMcpServerConfigSchema = z
+  .object({
+    enabled: z
+      .boolean()
+      .optional()
+      .describe("Serve Paseo tools to outside MCP clients at /mcp. Defaults to false."),
+    tunnelProviderId: z
+      .string()
+      .min(1)
+      .nullable()
+      .optional()
+      .describe(
+        "Tunnel provider that adds a public HTTPS URL for the MCP Server. Requires auth.bearerTokens or auth.oauth to stay true. null means none.",
+      ),
+    publicUrl: z
+      .url()
+      .nullable()
+      .optional()
+      .describe(
+        "Your own URL for a reverse proxy or domain in front of the daemon. null means none.",
+      ),
+    auth: DaemonMcpServerAuthConfigSchema.optional().describe(
+      "Authentication settings for the MCP Server.",
+    ),
+  })
+  .strict();
+
+export type DaemonMcpServerAuthConfig = z.infer<typeof DaemonMcpServerAuthConfigSchema>;
+export type DaemonMcpServerConfig = z.infer<typeof DaemonMcpServerConfigSchema>;
+
 export const PersistedConfigSchema = z
   .object({
     $schema: z.string().optional(),
@@ -277,6 +354,7 @@ export const PersistedConfigSchema = z
           .describe(
             'Express trusted proxy setting for X-Forwarded-* headers. Defaults to ["loopback"]. Use true only when the final trusted proxy overwrites client-supplied forwarded headers.',
           ),
+        // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
         mcp: z
           .object({
             enabled: z.boolean().optional(),
@@ -284,7 +362,23 @@ export const PersistedConfigSchema = z
           })
           .passthrough()
           .optional(),
+        tools: z
+          .object({
+            enabled: z.boolean().optional(),
+            groups: z
+              .object({
+                orchestration: z.boolean().optional(),
+                schedules: z.boolean().optional(),
+                changeRequests: z.boolean().optional(),
+                browser: z.boolean().optional(),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .optional(),
         usage: z.object({ enabled: z.boolean().optional() }).optional(),
+        // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
         browserTools: z
           .object({
             enabled: z.boolean().optional(),
@@ -302,6 +396,7 @@ export const PersistedConfigSchema = z
         enableTerminalAgentHooks: z.boolean().optional(),
         remoteAccess: RemoteAccessConfigSchema.optional(),
         appendSystemPrompt: z.string().optional(),
+        defaultSystemPrompt: z.boolean().optional(),
         // Name this daemon announces as its own host label (for example `@gio/home-pc`).
         selfLabel: z.string().optional(),
         terminalProfiles: z.array(TerminalProfileSchema).optional(),
@@ -322,40 +417,41 @@ export const PersistedConfigSchema = z
               .boolean()
               .optional()
               .describe(
-                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to false; older clients still connect while it is off.",
+                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
               ),
-            endpoint: z.string().optional(),
-            publicEndpoint: z.string().optional(),
+            endpoint: RelayEndpointSchema.optional(),
+            publicEndpoint: RelayEndpointSchema.optional(),
             useTls: z.boolean().optional(),
             publicUseTls: z.boolean().optional(),
           })
           .strict()
           .optional(),
+        // COMPAT(serviceProxyRemoved): added in v0.19.0, remove after 2027-06-01.
+        // Parsed and ignored so existing config.json files do not fail strict validation on boot.
         serviceProxy: z
           .object({
-            // COMPAT(serviceProxyEnabled): added 2026-06-02, remove after 2026-12-02.
-            // Parsed only to suppress optional public/listen layers for old configs;
-            // localhost service proxying remains always enabled.
             enabled: z
               .boolean()
               .optional()
-              .describe(
-                "Compatibility shim. false suppresses optional service proxy listen/public layers only; localhost proxying remains enabled.",
-              ),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
             listen: z
               .string()
               .optional()
-              .describe(
-                "Optional service-only listener address. Presence enables the standalone service proxy listener.",
-              ),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
             publicBaseUrl: z
               .url()
               .optional()
-              .describe("Optional public base URL for service host aliases."),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
           })
           .strict()
-          .optional(),
+          .optional()
+          .describe(
+            "Deprecated and ignored. Removed in favor of tunnel providers such as Cloudflare Tunnel and Tailscale Funnel.",
+          ),
         auth: DaemonAuthSchema.optional(),
+        mcpServer: DaemonMcpServerConfigSchema.optional().describe(
+          "MCP Server: Paseo's tools over HTTP at /mcp for clients outside Paseo.",
+        ),
       })
       .strict()
       .transform(({ allowedHosts, ...daemon }) => {
@@ -404,7 +500,7 @@ export const PersistedConfigSchema = z
     providers: ProvidersSchema.optional(),
     pluginRegistries: PluginRegistriesSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
-    plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
+    plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
     agents: z
       .object({
@@ -426,7 +522,10 @@ export const PersistedConfigSchema = z
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
         metadataGeneration: AgentMetadataGenerationSchema.optional(),
         modelRouters: ModelRouterSettingsSchema.optional(),
-        skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).strict().optional(),
+        skills: z
+          .object({ selection: ConfigAgentSkillSelectionSchema.optional() })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -451,7 +550,6 @@ export type PersistedConfig = Omit<PersistedConfigSchemaOutput, "agents"> & {
   };
 };
 
-const CONFIG_FILENAME = "config.json";
 const DEFAULT_PERSISTED_CONFIG = PersistedConfigSchema.parse({
   version: 1,
   daemon: {
@@ -475,7 +573,7 @@ interface LoggerLike {
 }
 
 function getConfigPath(paseoHome: string): string {
-  return path.join(paseoHome, CONFIG_FILENAME);
+  return getDaemonConfigPath(paseoHome);
 }
 
 function getLogger(logger: LoggerLike | undefined): LoggerLike | undefined {
@@ -600,7 +698,7 @@ export function loadPersistedConfig(paseoHome: string, logger?: LoggerLike): Per
     });
   }
 
-  const config = parseConfigFile(configPath, raw, log);
+  const config = parsePersistedConfigFile(configPath, raw, log);
   log?.info(`Loaded from ${configPath}`);
   return config;
 }
@@ -634,7 +732,7 @@ export async function loadPersistedConfigAsync(
       );
     }
   }
-  const config = parseConfigFile(configPath, raw, log);
+  const config = parsePersistedConfigFile(configPath, raw, log);
   log?.info(`Loaded from ${configPath}`);
   return config;
 }
@@ -653,7 +751,7 @@ export function readPersistedConfig(
       return options.defaultsIfMissing ? structuredClone(DEFAULT_PERSISTED_CONFIG) : {};
     throw error;
   }
-  return parseConfigFile(configPath, raw);
+  return parsePersistedConfigFile(configPath, raw);
 }
 
 /**
@@ -730,7 +828,11 @@ function repairMojibakeStrings(value: unknown): MojibakeRepairResult {
   return { value, changed: false };
 }
 
-function parseConfigFile(configPath: string, raw: string, logger?: LoggerLike): PersistedConfig {
+export function parsePersistedConfigFile(
+  configPath: string,
+  raw: string,
+  logger?: LoggerLike,
+): PersistedConfig {
   let parsed: unknown;
   try {
     parsed = parseConfigText(raw);
@@ -758,11 +860,6 @@ function parseConfigFile(configPath: string, raw: string, logger?: LoggerLike): 
     throw new Error(`[Config] Invalid config in ${configPath}:\n${issues}`);
   }
   return result.data as PersistedConfig;
-}
-
-/** Editors such as Windows Notepad save UTF-8 with a byte order mark, which JSON.parse rejects. */
-function parseConfigText(raw: string): unknown {
-  return JSON.parse(raw.replace(/^\uFEFF/, ""));
 }
 
 function configPathParts(field: string): string[] {

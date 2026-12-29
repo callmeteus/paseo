@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
+import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 import {
+  isUnattendedMode,
   resolveAgentControlsMode,
   resolveNextAgentModeId,
   resolveNextWorkflowModeId,
@@ -117,5 +119,84 @@ describe("resolveNextWorkflowModeId", () => {
     expect(
       resolveNextWorkflowModeId({ modeOptions: [{ id: "agent" }], selectedMode: "agent" }),
     ).toBeNull();
+  });
+});
+
+describe("isUnattendedMode", () => {
+  const providerDefinitions: AgentProviderDefinition[] = [
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      description: "Antigravity",
+      defaultModeId: "auto",
+      modes: [
+        {
+          id: "auto",
+          label: "Auto",
+          icon: "Shield",
+          colorTier: "dangerous",
+          isUnattended: false,
+        },
+        {
+          id: "full-access",
+          label: "Full access",
+          icon: "ShieldOff",
+          colorTier: "moderate",
+          isUnattended: true,
+        },
+      ],
+    },
+    {
+      id: "legacy-daemon",
+      label: "Legacy",
+      description: "Legacy daemon without isUnattended",
+      defaultModeId: "default",
+      modes: [
+        { id: "default", label: "Default", icon: "Shield", colorTier: "safe" },
+        { id: "bypass", label: "Bypass", icon: "ShieldOff", colorTier: "dangerous" },
+      ],
+    },
+  ];
+
+  it("uses explicit mode.isUnattended independently of colorTier", () => {
+    expect(
+      isUnattendedMode(
+        { id: "full-access", label: "Full access", colorTier: "moderate", isUnattended: true },
+        "custom",
+        [],
+      ),
+    ).toBe(true);
+    expect(
+      isUnattendedMode(
+        { id: "auto", label: "Auto", colorTier: "dangerous", isUnattended: false },
+        "custom",
+        [],
+      ),
+    ).toBe(false);
+  });
+
+  it("reads isUnattended from provider definitions when omitted on the mode entry", () => {
+    expect(
+      isUnattendedMode(
+        { id: "full-access", label: "Full access" },
+        "antigravity",
+        providerDefinitions,
+      ),
+    ).toBe(true);
+    expect(
+      isUnattendedMode({ id: "auto", label: "Auto" }, "antigravity", providerDefinitions),
+    ).toBe(false);
+  });
+
+  it("falls back to colorTier === 'dangerous' for older daemons that omit isUnattended", () => {
+    expect(
+      isUnattendedMode({ id: "bypass", label: "Bypass" }, "legacy-daemon", providerDefinitions),
+    ).toBe(true);
+    expect(
+      isUnattendedMode({ id: "default", label: "Default" }, "legacy-daemon", providerDefinitions),
+    ).toBe(false);
+    expect(
+      isUnattendedMode({ id: "yolo", label: "Yolo", colorTier: "dangerous" }, "unknown", []),
+    ).toBe(true);
   });
 });

@@ -47,7 +47,7 @@ export function mergeSlashCommandSources<
 
 export function resolvePluginClientSlashCommand<Command extends SlashCommandDescriptor>(input: {
   text: string;
-  hasAttachments: boolean;
+  hasAttachments?: boolean;
   commands: readonly Command[];
 }): { command: Command; args: string } | null {
   if (input.hasAttachments) return null;

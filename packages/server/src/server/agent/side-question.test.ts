@@ -1,8 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import type {
   AgentClient,
   AgentPromptInput,
@@ -11,9 +10,10 @@ import type {
   AgentStreamEvent,
 } from "./agent-sdk-types.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentStorage } from "./agent-storage.js";
+import type { AgentMessageDelivery } from "./agent-messages/index.js";
 import { readSideChat } from "./side-chat-store.js";
 import { resetSideQuestionsForTests, runSideQuestion } from "./side-question.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 
 const logger = createTestLogger();
@@ -22,7 +22,7 @@ const directories: string[] = [];
 afterEach(() => {
   resetSideQuestionsForTests();
   for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
+    removeTempDirSync(directory);
   }
 });
 
@@ -175,7 +175,7 @@ function promptText(prompt: AgentPromptInput): string {
 }
 
 async function setup(script: "answer" | "tool") {
-  const workdir = mkdtempSync(join(tmpdir(), "side-question-"));
+  const workdir = createTempDirSync("side-question-", { cleanup: "manual" });
   directories.push(workdir);
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const client = new ScriptedClient(script);
@@ -185,23 +185,35 @@ async function setup(script: "answer" | "tool") {
     logger,
     idFactory: () => randomUUID(),
   });
+  const agentMessages = {
+    sendDirect: async (direct, send) =>
+      send({
+        prompt: direct.prompt,
+        uploadedImages: direct.uploadedImages ?? [],
+        authorsByMessageId: new Map(),
+        messageId: direct.messageId,
+        sessionMode: direct.sessionMode,
+        unarchive: direct.unarchive ?? false,
+      }),
+  } as unknown as AgentMessageDelivery;
   const parent = await manager.createAgent(
     { provider: "codex", cwd: workdir, model: "test-model", title: "Parent" },
     undefined,
     { workspaceId: undefined },
   );
   await manager.appendTimelineItem(parent.id, { type: "user_message", text: "parent said this" });
-  return { manager, storage, client, parent };
+  return { manager, storage, client, parent, agentMessages };
 }
 
 test("a side question re-reads the parent and leaves its turn alone", async () => {
-  const { manager, storage, client, parent } = await setup("answer");
+  const { manager, storage, client, parent, agentMessages } = await setup("answer");
   const before = manager.getTimeline(parent.id);
   const lifecycle = manager.getAgent(parent.id)?.lifecycle;
 
   const answer = await runSideQuestion({
     agentManager: manager,
     agentStorage: storage,
+    agentMessages,
     parentAgentId: parent.id,
     text: "why did it fail",
     logger,
@@ -222,13 +234,14 @@ test("a side question re-reads the parent and leaves its turn alone", async () =
 });
 
 test("a side question tool call is denied without a permission on the parent", async () => {
-  const { manager, storage, client, parent } = await setup("tool");
+  const { manager, storage, client, parent, agentMessages } = await setup("tool");
   const before = manager.getTimeline(parent.id);
 
   await expect(
     runSideQuestion({
       agentManager: manager,
       agentStorage: storage,
+      agentMessages,
       parentAgentId: parent.id,
       text: "run a command",
       logger,

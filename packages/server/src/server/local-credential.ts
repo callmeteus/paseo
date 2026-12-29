@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { chmod, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   normalizeLoopbackToLocalhost,
@@ -30,9 +29,9 @@ export async function deleteLocalCredential(home: string): Promise<void> {
   });
 }
 
-export function readLocalCredential(home: string): string | null {
+export async function readLocalCredential(home: string): Promise<string | null> {
   try {
-    const token = readFileSync(join(home, FILE_NAME), "utf8").trim();
+    const token = (await readFile(join(home, FILE_NAME), "utf8")).trim();
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
   } catch {
     return null;
@@ -65,16 +64,19 @@ function normalizeTarget(target: string): string | null {
   }
 }
 
-export function readLocalCredentialForTarget(home: string, target: string): string | null {
+export async function readLocalCredentialForTarget(
+  home: string,
+  target: string,
+): Promise<string | null> {
   try {
-    const lock = JSON.parse(readFileSync(join(home, "paseo.pid"), "utf8")) as {
+    const lock = JSON.parse(await readFile(join(home, "paseo.pid"), "utf8")) as {
       listen?: unknown;
     };
     if (typeof lock.listen !== "string") return null;
     const selected = normalizeTarget(target);
     const listening = normalizeTarget(lock.listen);
     if (!selected || !listening || selected !== listening) return null;
-    return readLocalCredential(home);
+    return await readLocalCredential(home);
   } catch {
     return null;
   }

@@ -1,3 +1,4 @@
+import { formatShortTerminalId } from "@getpaseo/protocol/terminal-id";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { i18n } from "@/i18n/i18next";
 import { requestAgentChatExport } from "@/screens/workspace/agent-chat-export-request";
@@ -91,6 +92,11 @@ export type WorkspaceTabMenuEntry =
       key: string;
     }
   | {
+      /** Where a file tab's reveal, open, download and copy rows go. */
+      kind: "file-actions";
+      key: string;
+    }
+  | {
       /** Where the file tab's "Open with…" row goes; it renders only for files with several panels. */
       kind: "file-panel-open-with";
       key: string;
@@ -121,7 +127,7 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
-  onCopyFilePath: (path: string) => Promise<void> | void;
+  onCopyFilePath?: (filePath: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
@@ -141,7 +147,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
-  onCopyFilePath: (path: string) => Promise<void> | void;
+  onCopyFilePath?: (filePath: string) => Promise<void> | void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onDeleteAgent?: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
@@ -157,7 +163,6 @@ interface BuildWorkspaceDesktopTabActionsInput {
 export interface WorkspaceDesktopTabActions {
   contextMenuTestId: string;
   menuEntries: WorkspaceTabMenuEntry[];
-  closeButtonTestId: string;
 }
 
 function buildCloseBeforeLabel(
@@ -182,7 +187,7 @@ function buildCloseAfterTestIDSuffix(surface: WorkspaceTabMenuSurface): string {
   return surface === "mobile" ? "close-below" : "close-right";
 }
 
-function getCloseButtonTestId(tab: WorkspaceTabDescriptor): string {
+export function getCloseButtonTestId(tab: WorkspaceTabDescriptor): string {
   if (tab.target.kind === "agent") {
     return `workspace-agent-close-${tab.target.agentId}`;
   }
@@ -280,7 +285,7 @@ export function buildWorkspaceTabMenuEntries(
       key: "copy-terminal-id",
       label: labels.copyTerminalId,
       icon: "copy",
-      hint: terminalId.slice(0, 7),
+      hint: formatShortTerminalId(terminalId),
       testID: `${menuTestIDBase}-copy-terminal-id`,
       onSelect: () => {
         void onCopyTerminalId(terminalId);
@@ -297,7 +302,7 @@ export function buildWorkspaceTabMenuEntries(
       icon: "copy",
       testID: `${menuTestIDBase}-copy-file-path`,
       onSelect: () => {
-        void onCopyFilePath(filePath);
+        void onCopyFilePath?.(filePath);
       },
     });
     entries.push({
@@ -307,6 +312,7 @@ export function buildWorkspaceTabMenuEntries(
       label: labels.downloadFile,
       testID: `${menuTestIDBase}-download-file`,
     });
+    entries.push({ kind: "file-actions", key: "file-actions" });
     entries.push({ kind: "file-panel-open-with", key: "file-panel-open-with" });
     entries.push({
       kind: "file-open-directory",
@@ -315,6 +321,7 @@ export function buildWorkspaceTabMenuEntries(
       label: labels.openContainingDirectory,
       testID: `${menuTestIDBase}-open-directory`,
     });
+    entries.push({ kind: "separator", key: "file-separator" });
   }
 
   if (tab.target.kind === "agent" || tab.target.kind === "terminal") {
@@ -501,6 +508,5 @@ export function buildWorkspaceDesktopTabActions(
       onSetAgentChatMode: input.onSetAgentChatMode,
       labels: input.labels,
     }),
-    closeButtonTestId: getCloseButtonTestId(input.tab),
   };
 }

@@ -1,15 +1,13 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Alert, Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  Copy as CopyIcon,
-  MoreVertical,
-  Pencil,
-  Plus,
-  Share2,
-  Trash2,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import CopyIcon from "lucide-react-native/icons/copy";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Pencil from "lucide-react-native/icons/pencil";
+import Plus from "lucide-react-native/icons/plus";
+import Share2 from "lucide-react-native/icons/share-2";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type {
   McpBridge,
@@ -18,6 +16,12 @@ import type {
   McpShare,
 } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import {
+  SettingsCard,
+  SettingsDetailRow,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,11 +32,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
+import { HostOfflineConnectionBanner } from "@/screens/settings/host-page";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { useMcpServers, type CopyMcpServersMode } from "../internal/use-mcp-servers";
@@ -63,11 +65,11 @@ const deleteLeading = <ThemedTrash size={MENU_ICON_SIZE} uniProps={destructiveCo
 type WizardState = { mode: "create" } | { mode: "edit"; name: string; config: McpServerConfig };
 
 interface McpServerRowProps {
-  isFirst: boolean;
   serverName: string;
   type: string;
   canCopy: boolean;
   canShare: boolean;
+  disabled: boolean;
   onEdit: () => void;
   onCopy: () => void;
   onShare: () => void;
@@ -75,119 +77,73 @@ interface McpServerRowProps {
 }
 
 function McpServerRow({
-  isFirst,
   serverName,
   type,
   canCopy,
   canShare,
+  disabled,
   onEdit,
   onCopy,
   onShare,
   onDelete,
 }: McpServerRowProps): ReactElement {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  const [isHovered, setIsHovered] = useState(false);
-  const handlePointerEnter = useCallback(() => setIsHovered(true), []);
-  const handlePointerLeave = useCallback(() => setIsHovered(false), []);
-  const rowStyle = useMemo(
-    () => [
-      settingsStyles.row,
-      !isFirst && settingsStyles.rowBorder,
-      isHovered && !isCompact && styles.rowHovered,
-    ],
-    [isFirst, isHovered, isCompact],
+  const menu = useMemo(
+    () => ({
+      label: t("settings.host.mcp.servers.actions", { name: serverName }),
+      disabled,
+      items: (
+        <>
+          <DropdownMenuItem leading={editLeading} onSelect={onEdit}>
+            {t("settings.host.mcp.servers.edit")}
+          </DropdownMenuItem>
+          {canCopy ? (
+            <DropdownMenuItem leading={copyLeading} onSelect={onCopy}>
+              {t("settings.host.mcp.servers.copy")}
+            </DropdownMenuItem>
+          ) : null}
+          {canShare ? (
+            <DropdownMenuItem leading={shareLeading} onSelect={onShare}>
+              {t("settings.host.mcp.servers.share")}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem leading={deleteLeading} destructive onSelect={onDelete}>
+            {t("settings.host.mcp.servers.remove")}
+          </DropdownMenuItem>
+        </>
+      ),
+    }),
+    [canCopy, canShare, disabled, onCopy, onDelete, onEdit, onShare, serverName, t],
   );
 
   return (
-    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
-      <PressHighlight
-        style={rowStyle}
-        highlightStyle={styles.rowHighlight}
-        onPress={onEdit}
-        accessibilityRole="button"
-        accessibilityLabel={t("settings.host.mcp.servers.editAccessibility", { name: serverName })}
-      >
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-            {serverName}
-          </Text>
-          <Text style={settingsStyles.rowHint} numberOfLines={1}>
-            {type}
-          </Text>
-        </View>
-        <McpServerMenu
-          serverName={serverName}
-          canCopy={canCopy}
-          canShare={canShare}
-          onEdit={onEdit}
-          onCopy={onCopy}
-          onShare={onShare}
-          onDelete={onDelete}
-        />
-      </PressHighlight>
-    </View>
-  );
-}
-
-function McpServerMenu({
-  serverName,
-  canCopy,
-  canShare,
-  onEdit,
-  onCopy,
-  onShare,
-  onDelete,
-}: Omit<McpServerRowProps, "isFirst" | "type">): ReactElement {
-  const { t } = useTranslation();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        hitSlop={8}
-        style={kebabTriggerStyle}
-        accessibilityRole={isNative ? "button" : undefined}
-        accessibilityLabel={t("settings.host.mcp.servers.actions", { name: serverName })}
-      >
-        {renderKebabTriggerIcon}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" width={220}>
-        <DropdownMenuItem leading={editLeading} onSelect={onEdit}>
-          {t("settings.host.mcp.servers.edit")}
-        </DropdownMenuItem>
-        {canCopy ? (
-          <DropdownMenuItem leading={copyLeading} onSelect={onCopy}>
-            {t("settings.host.mcp.servers.copy")}
-          </DropdownMenuItem>
-        ) : null}
-        {canShare ? (
-          <DropdownMenuItem leading={shareLeading} onSelect={onShare}>
-            {t("settings.host.mcp.servers.share")}
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem leading={deleteLeading} destructive onSelect={onDelete}>
-          {t("settings.host.mcp.servers.remove")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <SettingsDetailRow
+      label={serverName}
+      hint={type}
+      onPress={onEdit}
+      disabled={disabled}
+      accessibilityLabel={t("settings.host.mcp.servers.editAccessibility", { name: serverName })}
+      menu={menu}
+    />
   );
 }
 
 interface BridgeRowProps {
-  isFirst: boolean;
   bridgeName: string;
   bridge: McpBridge;
   hostLabel: string;
   viaLabel: string | null;
+  disabled: boolean;
   onRemove: () => void;
 }
 
 function BridgeRow({
-  isFirst,
   bridgeName,
   bridge,
   hostLabel,
   viaLabel,
+  disabled,
   onRemove,
 }: BridgeRowProps): ReactElement {
   const { t } = useTranslation();
@@ -199,18 +155,11 @@ function BridgeRow({
       })
     : t("settings.host.mcp.bridges.meta", { server: bridge.server, host: hostLabel });
   return (
-    <View style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {bridgeName}
-        </Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={1}>
-          {meta}
-        </Text>
-      </View>
+    <SettingsRow label={bridgeName} hint={meta}>
       <DropdownMenu>
         <DropdownMenuTrigger
           hitSlop={8}
+          disabled={disabled}
           style={kebabTriggerStyle}
           accessibilityRole={isNative ? "button" : undefined}
           accessibilityLabel={t("settings.host.mcp.bridges.actions", { name: bridgeName })}
@@ -223,7 +172,7 @@ function BridgeRow({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -249,17 +198,11 @@ function HostOptionRow({ serverId, label, selected, onToggle }: HostOptionRowPro
       style={optionStyle}
       highlightStyle={styles.optionRowHighlight}
     >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {label}
-        </Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={1}>
-          {serverId}
-        </Text>
-      </View>
-      <View style={[styles.checkCircle, selected && styles.checkCircleSelected]}>
-        {selected ? <ThemedCheck size={14} uniProps={checkColorMapping} /> : null}
-      </View>
+      <SettingsRow label={label} hint={serverId}>
+        <View style={[styles.checkCircle, selected && styles.checkCircleSelected]}>
+          {selected ? <ThemedCheck size={14} uniProps={checkColorMapping} /> : null}
+        </View>
+      </SettingsRow>
     </PressHighlight>
   );
 }
@@ -296,9 +239,9 @@ function kebabTriggerStyle({
 interface McpServerListItemProps {
   serverName: string;
   type: string;
-  isFirst: boolean;
   canCopy: boolean;
   canShare: boolean;
+  disabled: boolean;
   onEdit: (name: string) => void;
   onCopy: (name: string) => void;
   onShare: (name: string) => void;
@@ -308,9 +251,9 @@ interface McpServerListItemProps {
 function McpServerListItem({
   serverName,
   type,
-  isFirst,
   canCopy,
   canShare,
+  disabled,
   onEdit,
   onCopy,
   onShare,
@@ -324,11 +267,11 @@ function McpServerListItem({
   }, [onDelete, serverName]);
   return (
     <McpServerRow
-      isFirst={isFirst}
       serverName={serverName}
       type={type}
       canCopy={canCopy}
       canShare={canShare}
+      disabled={disabled}
       onEdit={handleEdit}
       onCopy={handleCopy}
       onShare={handleShare}
@@ -340,18 +283,18 @@ function McpServerListItem({
 interface BridgeListItemProps {
   bridgeName: string;
   bridge: McpBridge;
-  isFirst: boolean;
   hostLabel: string;
   viaLabel: string | null;
+  disabled: boolean;
   onRemove: (name: string) => Promise<void>;
 }
 
 function BridgeListItem({
   bridgeName,
   bridge,
-  isFirst,
   hostLabel,
   viaLabel,
+  disabled,
   onRemove,
 }: BridgeListItemProps): ReactElement {
   const handleRemove = useCallback(() => {
@@ -359,11 +302,11 @@ function BridgeListItem({
   }, [bridgeName, onRemove]);
   return (
     <BridgeRow
-      isFirst={isFirst}
       bridgeName={bridgeName}
       bridge={bridge}
       hostLabel={hostLabel}
       viaLabel={viaLabel}
+      disabled={disabled}
       onRemove={handleRemove}
     />
   );
@@ -669,10 +612,11 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
         variant="ghost"
         leftIcon={addIcon}
         onPress={openCreate}
+        disabled={!isConnected}
         accessibilityLabel={t("settings.host.mcp.servers.add")}
       />
     ),
-    [openCreate, t],
+    [isConnected, openCreate, t],
   );
   const addBridgeButton = useMemo(
     () => (
@@ -681,10 +625,11 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
         variant="ghost"
         leftIcon={addIcon}
         onPress={openBridge}
+        disabled={!isConnected}
         accessibilityLabel={t("settings.host.mcp.bridges.add")}
       />
     ),
-    [openBridge, t],
+    [isConnected, openBridge, t],
   );
 
   const copyHeader = useMemo(
@@ -705,26 +650,23 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
   );
   const bridgeHeader = useMemo(() => ({ title: t("settings.host.mcp.bridge.addTitle") }), [t]);
 
-  if (!isConnected) {
+  if (!isConnected && servers === null) {
     return (
       <SettingsSection title={t("settings.host.mcp.servers.title")}>
-        <View style={settingsStyles.card}>
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>{t("settings.host.mcp.servers.unavailable")}</Text>
-          </View>
-        </View>
+        <HostOfflineConnectionBanner serverId={serverId} showFallback />
+        <SettingsCard>
+          <SettingsRow hint={t("settings.host.mcp.servers.unavailable")} />
+        </SettingsCard>
       </SettingsSection>
     );
   }
 
-  if (!isSupported) {
+  if (isConnected && !isSupported) {
     return (
       <SettingsSection title={t("settings.host.mcp.servers.title")}>
-        <View style={settingsStyles.card}>
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>{t("settings.host.mcp.servers.unsupported")}</Text>
-          </View>
-        </View>
+        <SettingsCard>
+          <SettingsRow hint={t("settings.host.mcp.servers.unsupported")} />
+        </SettingsCard>
       </SettingsSection>
     );
   }
@@ -732,15 +674,17 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
   const entries = Object.entries(servers ?? {});
   const bridgeEntries = Object.entries(bridges ?? {});
   const canCopy = otherHosts.length > 0;
+  const actionsDisabled = !isConnected;
 
   return (
     <View>
+      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
       <SettingsSection
         title={t("settings.host.mcp.servers.title")}
         info={t("settings.host.mcp.servers.info")}
         trailing={addServerButton}
       >
-        <View style={settingsStyles.card}>
+        <SettingsCard>
           {entries.length === 0 ? (
             <View style={styles.emptyCard}>
               <View style={styles.emptyTextGroup}>
@@ -749,19 +693,19 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
                   {t("settings.host.mcp.servers.emptyDescription")}
                 </Text>
               </View>
-              <Button size="sm" leftIcon={addIcon} onPress={openCreate}>
+              <Button size="sm" leftIcon={addIcon} onPress={openCreate} disabled={actionsDisabled}>
                 {t("settings.host.mcp.servers.add")}
               </Button>
             </View>
           ) : (
-            entries.map(([serverName, entry], index) => (
+            entries.map(([serverName, entry]) => (
               <McpServerListItem
                 key={serverName}
                 serverName={serverName}
                 type={entry.type}
-                isFirst={index === 0}
                 canCopy={canCopy}
                 canShare={isBridgeSupported}
+                disabled={actionsDisabled}
                 onEdit={openEdit}
                 onCopy={openCopy}
                 onShare={openShare}
@@ -769,7 +713,7 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
               />
             ))
           )}
-        </View>
+        </SettingsCard>
       </SettingsSection>
 
       {isBridgeSupported ? (
@@ -778,7 +722,7 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
           info={t("settings.host.mcp.bridges.info")}
           trailing={addBridgeButton}
         >
-          <View style={settingsStyles.card}>
+          <SettingsCard>
             {bridgeEntries.length === 0 ? (
               <View style={styles.emptyCard}>
                 <View style={styles.emptyTextGroup}>
@@ -787,24 +731,29 @@ export function McpServersSection({ serverId }: { serverId: string }): ReactElem
                     {t("settings.host.mcp.bridges.emptyDescription")}
                   </Text>
                 </View>
-                <Button size="sm" leftIcon={addIcon} onPress={openBridge}>
+                <Button
+                  size="sm"
+                  leftIcon={addIcon}
+                  onPress={openBridge}
+                  disabled={actionsDisabled}
+                >
                   {t("settings.host.mcp.bridges.add")}
                 </Button>
               </View>
             ) : (
-              bridgeEntries.map(([bridgeNameValue, bridge], index) => (
+              bridgeEntries.map(([bridgeNameValue, bridge]) => (
                 <BridgeListItem
                   key={bridgeNameValue}
                   bridgeName={bridgeNameValue}
                   bridge={bridge}
-                  isFirst={index === 0}
                   hostLabel={hostLabel(bridge.host)}
                   viaLabel={bridge.via ? hostLabel(bridge.via) : null}
+                  disabled={actionsDisabled}
                   onRemove={removeBridge}
                 />
               ))
             )}
-          </View>
+          </SettingsCard>
         </SettingsSection>
       ) : null}
 
@@ -940,12 +889,6 @@ const styles = StyleSheet.create((theme) => ({
   emptyText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-  },
-  rowHovered: {
-    backgroundColor: theme.colors.surface2,
-  },
-  rowHighlight: {
-    backgroundColor: theme.colors.surface3,
   },
   optionRow: {
     flexDirection: "row",

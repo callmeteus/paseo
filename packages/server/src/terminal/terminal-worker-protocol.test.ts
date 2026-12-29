@@ -12,22 +12,37 @@ describe("classifyTerminalWorkerProtocol", () => {
     expect(classifyTerminalWorkerProtocol(4, 5)).toBe("obsolete");
   });
   it.each([
-    [6, "current"],
-    [5, "previous"],
+    [7, "current"],
+    [6, "previous"],
+    [5, "obsolete"],
     [4, "obsolete"],
     [-1, "obsolete"],
-    [7, "newer"],
+    [8, "newer"],
     // A version this daemon cannot read comes from a Paseo it does not know.
-    ["6", "newer"],
+    ["7", "newer"],
     [4.5, "newer"],
     [Number.NaN, "newer"],
     [undefined, "newer"],
-  ])("a worker reporting %s to a daemon at 6 is %s", (reported, fit) => {
-    expect(classifyTerminalWorkerProtocol(reported, 6)).toBe(fit);
+  ])("a worker reporting %s to a daemon at 7 is %s", (reported, fit) => {
+    expect(classifyTerminalWorkerProtocol(reported, 7)).toBe(fit);
   });
 });
 
-it("drains v5 terminals while v6 supplies creation timestamps", () => {
-  expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(6);
-  expect(classifyTerminalWorkerProtocol(5)).toBe("previous");
+it("drains v10 workers under v11 and cuts v8, v9, and <= v7", () => {
+  expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(11);
+  expect(classifyTerminalWorkerProtocol(11)).toBe("current");
+  expect(classifyTerminalWorkerProtocol(10)).toBe("previous");
+  expect(classifyTerminalWorkerProtocol(9)).toBe("obsolete");
+  expect(classifyTerminalWorkerProtocol(8)).toBe("obsolete");
+  expect(classifyTerminalWorkerProtocol(7)).toBe("obsolete");
+  expect(classifyTerminalWorkerProtocol(12)).toBe("newer");
+  // COMPAT(terminal-worker-v8-drain): a v10 daemon still drains v8.
+  expect(classifyTerminalWorkerProtocol(10, 10)).toBe("current");
+  expect(classifyTerminalWorkerProtocol(9, 10)).toBe("previous");
+  expect(classifyTerminalWorkerProtocol(8, 10)).toBe("previous");
+  expect(classifyTerminalWorkerProtocol(7, 10)).toBe("obsolete");
+  // Downgrade safety: older v8, v9, and v10 daemons classify a v11 worker as newer and never connect.
+  expect(classifyTerminalWorkerProtocol(11, 8)).toBe("newer");
+  expect(classifyTerminalWorkerProtocol(11, 9)).toBe("newer");
+  expect(classifyTerminalWorkerProtocol(11, 10)).toBe("newer");
 });

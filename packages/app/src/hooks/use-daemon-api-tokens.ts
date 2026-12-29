@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ApiTokenSummary } from "@getpaseo/protocol/messages";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 export function daemonApiTokensQueryKey(serverId: string | null) {
@@ -14,14 +14,14 @@ export function useDaemonApiTokens(serverId: string | null) {
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => daemonApiTokensQueryKey(serverId), [serverId]);
 
-  const tokensQuery = useFetchQuery({
+  const tokensQuery = useHostQuery({
+    serverId,
     queryKey,
     enabled: Boolean(serverId && client && isConnected),
     dataShape: "list",
     staleTimeMs: 10_000,
-    queryFn: async (): Promise<ApiTokenSummary[]> => {
-      if (!client) throw new Error("Host is disconnected");
-      const result = await client.listDaemonApiTokens();
+    read: async (hostClient): Promise<ApiTokenSummary[]> => {
+      const result = await hostClient.listDaemonApiTokens();
       return result.tokens;
     },
   });
@@ -75,6 +75,7 @@ export function useDaemonApiTokens(serverId: string | null) {
 
   return {
     tokens: tokensQuery.data ?? [],
+    hasCachedTokens: tokensQuery.data !== undefined,
     isLoading: tokensQuery.isLoading,
     isError: tokensQuery.isError,
     createToken,

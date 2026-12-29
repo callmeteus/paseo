@@ -93,18 +93,18 @@ export function planTaskWorkers(input: {
  * @param input - Parent chat, its provider, the timeline, and the store the UI reads
  * @returns Store events to broadcast. Empty when nothing changed.
  */
-export function syncTaskWorkers(input: {
+export async function syncTaskWorkers(input: {
   parentAgentId: string;
   provider: AgentProvider;
   items: readonly AgentTimelineItem[];
   store: ProviderSubagentStore;
-}): ProviderSubagentStoreEvent[] {
+}): Promise<ProviderSubagentStoreEvent[]> {
   const existing = new Map<string, TaskWorkerSnapshot>();
-  for (const subagent of input.store.list(input.parentAgentId)) {
+  for (const subagent of await input.store.list(input.parentAgentId)) {
     if (!isTaskWorkerSubagentId(subagent.id)) {
       continue;
     }
-    const timeline = input.store.fetchTimeline(input.parentAgentId, subagent.id);
+    const timeline = await input.store.fetchTimeline(input.parentAgentId, subagent.id);
     const userTexts: string[] = [];
     let hasAssistantMessage = false;
     for (const row of timeline.rows) {
@@ -125,61 +125,58 @@ export function syncTaskWorkers(input: {
   const events: ProviderSubagentStoreEvent[] = [];
   for (const worker of planTaskWorkers({ items: input.items, existing })) {
     if (worker.upsert) {
-      events.push(
-        input.store.apply(input.parentAgentId, input.provider, {
-          type: "upsert",
-          id: worker.id,
-          description: worker.description,
-          status: worker.status,
-          toolCallId: worker.toolCallId,
-          ...(worker.title ? { title: worker.title } : {}),
-          ...(worker.subtitle ? { subtitle: worker.subtitle } : {}),
-        }),
-      );
+      const event = await input.store.apply(input.parentAgentId, input.provider, {
+        type: "upsert",
+        id: worker.id,
+        description: worker.description,
+        status: worker.status,
+        toolCallId: worker.toolCallId,
+        ...(worker.title ? { title: worker.title } : {}),
+        ...(worker.subtitle ? { subtitle: worker.subtitle } : {}),
+      });
+      if (event) events.push(event);
     }
-    if (worker.seedPrompt && !childHasPrompt(input, worker.id, worker.seedPrompt)) {
-      events.push(
-        input.store.apply(input.parentAgentId, input.provider, {
-          type: "timeline",
-          id: worker.id,
-          item: { type: "user_message", text: worker.seedPrompt },
-        }),
-      );
+    if (worker.seedPrompt && !(await childHasPrompt(input, worker.id, worker.seedPrompt))) {
+      const event = await input.store.apply(input.parentAgentId, input.provider, {
+        type: "timeline",
+        id: worker.id,
+        item: { type: "user_message", text: worker.seedPrompt },
+      });
+      if (event) events.push(event);
     }
-    if (worker.seedOutput && !childHasAssistantMessage(input, worker.id)) {
-      events.push(
-        input.store.apply(input.parentAgentId, input.provider, {
-          type: "timeline",
-          id: worker.id,
-          item: {
-            type: "assistant_message",
-            text: worker.seedOutput,
-            messageId: `task-output:${worker.toolCallId}`,
-          },
-        }),
-      );
+    if (worker.seedOutput && !(await childHasAssistantMessage(input, worker.id))) {
+      const event = await input.store.apply(input.parentAgentId, input.provider, {
+        type: "timeline",
+        id: worker.id,
+        item: {
+          type: "assistant_message",
+          text: worker.seedOutput,
+          messageId: `task-output:${worker.toolCallId}`,
+        },
+      });
+      if (event) events.push(event);
     }
   }
   return events;
 }
 
-function childHasPrompt(
+async function childHasPrompt(
   input: { parentAgentId: string; store: ProviderSubagentStore },
   subagentId: string,
   prompt: string,
-): boolean {
-  return input.store
-    .fetchTimeline(input.parentAgentId, subagentId)
-    .rows.some((row) => row.item.type === "user_message" && row.item.text === prompt);
+): Promise<boolean> {
+  return (await input.store.fetchTimeline(input.parentAgentId, subagentId)).rows.some(
+    (row) => row.item.type === "user_message" && row.item.text === prompt,
+  );
 }
 
-function childHasAssistantMessage(
+async function childHasAssistantMessage(
   input: { parentAgentId: string; store: ProviderSubagentStore },
   subagentId: string,
-): boolean {
-  return input.store
-    .fetchTimeline(input.parentAgentId, subagentId)
-    .rows.some((row) => row.item.type === "assistant_message");
+): Promise<boolean> {
+  return (await input.store.fetchTimeline(input.parentAgentId, subagentId)).rows.some(
+    (row) => row.item.type === "assistant_message",
+  );
 }
 
 function foldTaskWorkers(items: readonly AgentTimelineItem[]): Map<string, FoldedTaskWorker> {

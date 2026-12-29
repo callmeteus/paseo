@@ -9,6 +9,7 @@ import {
 } from "./structured-generation-providers.js";
 import type { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 import { buildMetadataPrompt } from "../../utils/build-metadata-prompt.js";
+import type { ProjectConfigStore } from "../../utils/paseo-config-file.js";
 
 const GoalObjectiveSchema = z.object({
   goal: z.string().min(1).max(600),
@@ -20,6 +21,7 @@ export interface GenerateGoalObjectiveInput {
   objective: string;
   providerSnapshotManager: Pick<ProviderSnapshotManager, "listProviders">;
   daemonConfig?: StructuredGenerationDaemonConfig | null;
+  projectConfigStore: Pick<ProjectConfigStore, "read">;
   logger: Logger;
   signal?: AbortSignal;
 }
@@ -58,6 +60,7 @@ export async function generateGoalObjective(
       styles: [],
       after: 'Return JSON only with the field "goal".',
       trailing: input.objective,
+      projectConfigStore: input.projectConfigStore,
     });
     const result = await generateStructuredAgentResponseWithFallback({
       manager: input.manager,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 const cursorStoreSchema = z.object({
-  store: z.enum(["env", "file", "sqlite"]),
+  store: z.enum(["env", "file", "sqlite", "keychain"]),
   locator: z.string().min(1),
 });
 export const inputSchema = cursorStoreSchema

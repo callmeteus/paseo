@@ -2,7 +2,10 @@ import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useRouter } from "expo-router";
-import { Bot, MessageCircle, Sparkles, SquareTerminal } from "lucide-react-native";
+import Bot from "lucide-react-native/icons/bot";
+import MessageCircle from "lucide-react-native/icons/message-circle";
+import Sparkles from "lucide-react-native/icons/sparkles";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   DropdownMenu,

@@ -13,6 +13,7 @@ import { renderTimelineAttachments } from "./prompt-attachments.js";
 import { MAX_PORTED_TRANSCRIPT_CHARS } from "./agent-provider-swap.js";
 import { PORTED_CONTEXT_MARKER, preserveSuffixSystemPrompt } from "./system-prompt.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
+import { inlineTimelineUserImages } from "./timeline-user-images.js";
 
 type SnapshotAgentManager = Pick<
   AgentManager,
@@ -57,18 +58,18 @@ function readTextBlocks(blocks: readonly AgentSnapshotBlock[]): string {
     .join("\n\n");
 }
 
-function buildSnapshotTurn(item: AgentTimelineItem): AgentSnapshotTurn | null {
+async function buildSnapshotTurn(item: AgentTimelineItem): Promise<AgentSnapshotTurn | null> {
   switch (item.type) {
     case "user_message": {
       const text = item.text.trim();
-      const images = item.images?.length ? item.images : undefined;
+      const images = await inlineTimelineUserImages(item.images);
       const attachments = item.attachments?.length ? item.attachments : undefined;
       // An image-only or attachment-only message keeps its place in the conversation.
-      if (!text && !images && !attachments) return null;
+      if (!text && images.length === 0 && !attachments) return null;
       return {
         role: "user",
         blocks: text ? [{ type: "text", text }] : [],
-        ...(images ? { images } : {}),
+        ...(images.length > 0 ? { images } : {}),
         ...(attachments ? { attachments } : {}),
       };
     }
@@ -111,10 +112,12 @@ function buildSnapshotTurn(item: AgentTimelineItem): AgentSnapshotTurn | null {
   }
 }
 
-export function buildSnapshotTurns(items: readonly AgentTimelineItem[]): AgentSnapshotTurn[] {
+export async function buildSnapshotTurns(
+  items: readonly AgentTimelineItem[],
+): Promise<AgentSnapshotTurn[]> {
   const turns: AgentSnapshotTurn[] = [];
   for (const item of items) {
-    const turn = buildSnapshotTurn(item);
+    const turn = await buildSnapshotTurn(item);
     if (turn) turns.push(turn);
   }
   return turns;
@@ -149,7 +152,7 @@ export async function exportAgentSnapshot(input: ExportAgentSnapshotInput): Prom
     cwd: record.cwd,
     ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
     createdAt: record.createdAt,
-    turns: buildSnapshotTurns(items),
+    turns: await buildSnapshotTurns(items),
     ...(record.migratedFrom ? { migratedFrom: record.migratedFrom } : {}),
   };
 }

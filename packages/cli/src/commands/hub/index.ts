@@ -22,6 +22,7 @@ import { hubStatusResult } from "./status-output.js";
 import { addHubResolutionHelp } from "./help.js";
 import { addHubInitCommand, continueHubGuidedSetup } from "./init.js";
 import { addHubPermissionsCommand } from "./permissions.js";
+import { addHubRunCommand, terminalRunPrompts } from "./run/index.js";
 
 interface HubCommandEnvironment {
   env: Readonly<Record<string, string | undefined>>;
@@ -119,6 +120,15 @@ export function createHubCommand(overrides: Partial<HubCommandEnvironment> = {})
     reporter: environment.reporter,
     isInteractive: environment.isInteractive,
     confirmDelete: environment.confirmDelete,
+  });
+  addHubRunCommand(hub, {
+    env: environment.env,
+    credentials: environment.credentials,
+    hub: environment.hub,
+    reporter: environment.reporter,
+    cwd: environment.cwd,
+    isInteractive: environment.isInteractive,
+    prompts: terminalRunPrompts,
   });
   addHubLogoutCommand(hub, {
     credentials: environment.credentials,

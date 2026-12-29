@@ -3,10 +3,9 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { workspaceLabelKey } from "@getpaseo/protocol/workspace-labels";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { Button } from "@/components/ui/button";
-import { settingsStyles } from "@/styles/settings";
 import {
   managerStyles,
   WorkspaceLabelEditView,
@@ -55,12 +54,10 @@ export function LabelsSection(): ReactElement {
         />
       ) : null}
       {isEditing && state.draft && state.editing ? (
-        <View style={settingsStyles.card} testID="settings-labels-edit">
-          <View style={settingsStyles.row}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("workspaceLabels.manage.editLabel", { name: state.editing.name })}
-            </Text>
-          </View>
+        <SettingsCard testID="settings-labels-edit">
+          <SettingsRow
+            label={t("workspaceLabels.manage.editLabel", { name: state.editing.name })}
+          />
           <View style={styles.form}>
             <WorkspaceLabelEditView
               draft={state.draft}
@@ -80,6 +77,7 @@ export function LabelsSection(): ReactElement {
             >
               {t("common.actions.cancel")}
             </Button>
+            <View style={styles.actionsSpacer} />
             <Button
               variant="outline"
               size="md"
@@ -100,7 +98,7 @@ export function LabelsSection(): ReactElement {
               {t("workspaceLabels.manage.save")}
             </Button>
           </View>
-        </View>
+        </SettingsCard>
       ) : null}
       <View style={managerStyles.list}>
         {state.labels.map((label) => (
@@ -140,12 +138,14 @@ const styles = StyleSheet.create((theme) => ({
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
+  },
+  actionsSpacer: {
+    flex: 1,
   },
   saveButton: {
     minWidth: 96,

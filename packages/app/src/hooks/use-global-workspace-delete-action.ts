@@ -1,13 +1,27 @@
 import { useCallback } from "react";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
-import { useHostFeature } from "@/runtime/host-features";
-import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { useWorkspaceFields } from "@/stores/session-store-hooks";
+import { useActionHandler } from "@/actions";
+import { useGetCurrentRouteLocation } from "@/navigation/route-location";
+import { selectHostFeature } from "@/runtime/host-features";
+import { useSessionStore } from "@/stores/session-store";
+import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
 import { useWorkspaceDelete } from "@/workspace/use-workspace-delete";
 
-const WORKSPACE_DELETE_ACTIONS: readonly KeyboardActionId[] = ["workspace.delete"];
+function resolveDeleteTarget(selection: { serverId: string; workspaceId: string } | null) {
+  if (!selection) return null;
+  const sessionState = useSessionStore.getState();
+  if (!selectHostFeature(sessionState, selection.serverId, "workspaceDelete")) {
+    return null;
+  }
+  const workspace = selectWorkspace(sessionState, selection.serverId, selection.workspaceId);
+  if (!workspace) return null;
+  return {
+    serverId: selection.serverId,
+    workspaceId: workspace.id,
+    workspaceKind: workspace.workspaceKind,
+    name: workspace.name,
+  };
+}
 
 /**
  * Like archive and pin, the delete shortcut is global: a collapsed project or status group,
@@ -16,48 +30,44 @@ const WORKSPACE_DELETE_ACTIONS: readonly KeyboardActionId[] = ["workspace.delete
  * confirmation and never removes a workspace silently.
  */
 export function useGlobalWorkspaceDeleteAction() {
-  const selection = useActiveWorkspaceSelection();
-  const serverId = selection?.serverId ?? null;
-  const routeWorkspaceId = selection?.workspaceId ?? null;
-  // `id` is the descriptor id, not the route id; see use-global-workspace-pin-action.ts.
-  const fields = useWorkspaceFields(serverId, routeWorkspaceId, (workspace) => ({
-    id: workspace.id,
-    workspaceKind: workspace.workspaceKind,
-    name: workspace.name,
-  }));
+  const getRouteLocation = useGetCurrentRouteLocation();
+  const target = resolveDeleteTarget(getRouteLocation().activeWorkspace);
 
-  const supportsDelete = useHostFeature(serverId, "workspaceDelete");
-  const activeWorkspaceId = fields?.id ?? null;
   const redirectAfterDelete = useCallback(() => {
+    const current = resolveDeleteTarget(getRouteLocation().activeWorkspace);
+    if (!current) return;
     redirectIfArchivingActiveWorkspace({
-      serverId: serverId ?? "",
-      workspaceId: activeWorkspaceId ?? routeWorkspaceId ?? "",
-      activeWorkspaceSelection:
-        serverId && activeWorkspaceId ? { serverId, workspaceId: activeWorkspaceId } : null,
+      serverId: current.serverId,
+      workspaceId: current.workspaceId,
+      activeWorkspaceSelection: {
+        serverId: current.serverId,
+        workspaceId: current.workspaceId,
+      },
     });
-  }, [activeWorkspaceId, routeWorkspaceId, serverId]);
+  }, [getRouteLocation]);
 
   const deleteController = useWorkspaceDelete({
-    serverId: serverId ?? "",
-    workspaceId: activeWorkspaceId ?? "",
-    workspaceKind: fields?.workspaceKind ?? "directory",
-    name: fields?.name ?? "",
+    serverId: target?.serverId ?? "",
+    workspaceId: target?.workspaceId ?? "",
+    workspaceKind: target?.workspaceKind ?? "directory",
+    name: target?.name ?? "",
     onDeleted: redirectAfterDelete,
   });
 
-  const canDelete = supportsDelete && fields !== null;
-
   const handle = useCallback(() => {
-    if (!canDelete || !serverId) return false;
+    const current = resolveDeleteTarget(getRouteLocation().activeWorkspace);
+    if (!current) {
+      return { handled: false } as const;
+    }
     deleteController.deleteWorkspace();
-    return true;
-  }, [canDelete, deleteController, serverId]);
+  }, [deleteController, getRouteLocation]);
 
-  useKeyboardActionHandler({
-    handlerId: "workspace-delete-global",
-    actions: WORKSPACE_DELETE_ACTIONS,
-    enabled: canDelete,
-    priority: 0,
-    handle,
+  const isEnabled = useCallback(
+    () => resolveDeleteTarget(getRouteLocation().activeWorkspace) !== null,
+    [getRouteLocation],
+  );
+
+  useActionHandler("paseo.workspace.delete", handle, {
+    enabled: isEnabled,
   });
 }

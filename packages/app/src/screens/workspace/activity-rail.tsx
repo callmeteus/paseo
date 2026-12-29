@@ -1,4 +1,7 @@
-import { FileDiff, Files, Globe, Terminal } from "lucide-react-native";
+import FileDiff from "lucide-react-native/icons/file-diff";
+import Files from "lucide-react-native/icons/files";
+import Globe from "lucide-react-native/icons/globe";
+import Terminal from "lucide-react-native/icons/terminal";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type PressableStateCallbackType } from "react-native";

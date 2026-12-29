@@ -1,7 +1,8 @@
 import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Sparkles, Workflow } from "lucide-react-native";
+import Sparkles from "lucide-react-native/icons/sparkles";
+import Workflow from "lucide-react-native/icons/workflow";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";

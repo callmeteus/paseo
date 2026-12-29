@@ -1,4 +1,8 @@
-import type { FileMentionRange } from "./file-mention-autocomplete";
+export interface FileMentionRange {
+  start: number;
+  end: number;
+  query: string;
+}
 
 export interface ChatMentionCandidate {
   serverId: string;

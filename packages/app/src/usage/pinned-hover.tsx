@@ -122,6 +122,7 @@ export function PinnedUsagePopoverBody({
             window={window}
             retained={resolved?.retained ?? false}
             displayAs={displayAs}
+            forecastAt={resolved?.forecastAt ?? null}
             pinnable={false}
             pinned={false}
             onTogglePin={ignorePin}
@@ -136,6 +137,11 @@ export function PinnedUsagePopoverBody({
                 key={balance.id}
                 balance={balance}
                 retained={resolved?.retained ?? false}
+                pinnable={false}
+                pinned={false}
+                onTogglePin={ignorePin}
+                pinLabel=""
+                pinTestID=""
                 shortReset
               />
             ))

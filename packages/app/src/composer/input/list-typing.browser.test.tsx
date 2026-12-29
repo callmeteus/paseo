@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
-import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { CoreActionsProvider } from "@/core-actions";
 import { MessageInput } from "./input";
 import type { TextReplacement } from "../types";
 
@@ -23,7 +23,12 @@ const toastApi = {
   copied: () => {},
   error: () => {},
 };
-const initialReplacement: TextReplacement = { kind: "initial", key: "draft:0", text: "" };
+const initialReplacement: TextReplacement = {
+  kind: "initial",
+  key: "draft:0",
+  documentKey: "draft:0",
+  text: "",
+};
 
 function ignoreText(): void {}
 
@@ -34,7 +39,7 @@ function Harness(props: { client: QueryClient; value: string }) {
     <QueryClientProvider client={props.client}>
       <I18nextProvider i18n={i18n}>
         <ToastApiProvider api={toastApi}>
-          <KeyboardActionDispatcherProvider>
+          <CoreActionsProvider>
             <MessageInput
               value={props.value}
               onChangeText={ignoreText}
@@ -46,7 +51,7 @@ function Harness(props: { client: QueryClient; value: string }) {
               defaultSendBehavior="queue"
               textReplacement={initialReplacement}
             />
-          </KeyboardActionDispatcherProvider>
+          </CoreActionsProvider>
         </ToastApiProvider>
       </I18nextProvider>
     </QueryClientProvider>

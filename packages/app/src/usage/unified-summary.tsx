@@ -1,4 +1,4 @@
-import { Activity } from "lucide-react-native";
+import Activity from "lucide-react-native/icons/activity";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";

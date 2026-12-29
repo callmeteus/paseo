@@ -1,7 +1,7 @@
-import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import {
   discardTimelineSnapshot,
   takeTimelineSnapshot,
@@ -11,10 +11,10 @@ import {
 
 let home: string;
 beforeEach(async () => {
-  home = await mkdtemp(path.join(os.tmpdir(), "timeline-snapshots-"));
+  home = await createTempDir("timeline-snapshots-", { cleanup: "manual" });
 });
 afterEach(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTempDir(home);
 });
 
 const snapshot: TimelineSnapshot = {

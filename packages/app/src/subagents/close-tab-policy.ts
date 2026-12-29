@@ -1,4 +1,5 @@
 import type { Agent } from "@/stores/session-store";
+import { isWorkspaceRootAgent } from "./workspace-root-policy";
 
 export type CloseAgentTabPolicy = { kind: "archive-on-close" } | { kind: "layout-only" };
 
@@ -8,7 +9,12 @@ export type CloseAgentTabPolicy = { kind: "archive-on-close" } | { kind: "layout
  * sidebar or stop its agent.
  */
 export function resolveCloseAgentTabPolicy(
-  _agent: Pick<Agent, "parentAgentId"> | null | undefined,
+  _agent:
+    | (Parameters<typeof isWorkspaceRootAgent>[0] & Partial<Pick<Agent, "archivedAt">>)
+    | Pick<Agent, "parentAgentId">
+    | null
+    | undefined,
+  _parentAgent?: Pick<Agent, "workspaceId" | "archivedAt">,
 ): CloseAgentTabPolicy {
   return { kind: "layout-only" };
 }

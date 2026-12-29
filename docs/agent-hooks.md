@@ -1,6 +1,6 @@
 # Agent session hooks
 
-User-configured commands that run on agent events. Distinct from [plugin hooks](../public-docs/plugins/hooks.md) and [terminal agent hooks](terminal-activity.md).
+User-configured commands that run on agent events. Distinct from [plugin hooks](../public-docs/reference/plugins.md) and [terminal agent hooks](terminal-activity.md).
 
 ## How delivery works
 

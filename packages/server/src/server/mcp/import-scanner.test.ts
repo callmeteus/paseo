@@ -1,14 +1,14 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import type { McpServerConfig } from "@getpaseo/protocol/messages";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { scanInstalledMcpServers } from "./import-scanner.js";
 
 const homes: string[] = [];
 
 async function createHome(): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), "paseo-mcp-scan-"));
+  const home = await createTempDir("paseo-mcp-scan-", { cleanup: "manual" });
   homes.push(home);
   return home;
 }
@@ -19,7 +19,7 @@ async function writeFileAt(path: string, contents: string): Promise<void> {
 }
 
 afterEach(async () => {
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 
 async function seedAllSources(home: string): Promise<void> {

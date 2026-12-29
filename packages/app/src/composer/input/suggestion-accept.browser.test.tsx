@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
-import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { CoreActionsProvider } from "@/core-actions";
 import { MessageInput } from "./input";
 import type { TextReplacement } from "../types";
 
@@ -29,7 +29,12 @@ const toastApi = {
   copied: () => {},
   error: () => {},
 };
-const initialReplacement: TextReplacement = { kind: "initial", key: "draft:0", text: "" };
+const initialReplacement: TextReplacement = {
+  kind: "initial",
+  key: "draft:0",
+  documentKey: "draft:0",
+  text: "",
+};
 const SHORT_SUGGESTION = "Abre a branch";
 const LONG_SUGGESTION =
   "Abre a branch no e7 com as três correções e os testes que faltam para o alerta do Redis";
@@ -59,7 +64,7 @@ function mountComposer(suggestion: string, onAccept: () => void) {
       <QueryClientProvider client={client}>
         <I18nextProvider i18n={i18n}>
           <ToastApiProvider api={toastApi}>
-            <KeyboardActionDispatcherProvider>
+            <CoreActionsProvider>
               <MessageInput
                 value=""
                 onChangeText={ignoreText}
@@ -73,7 +78,7 @@ function mountComposer(suggestion: string, onAccept: () => void) {
                 suggestedText={suggestion}
                 onAcceptSuggestedText={onAccept}
               />
-            </KeyboardActionDispatcherProvider>
+            </CoreActionsProvider>
           </ToastApiProvider>
         </I18nextProvider>
       </QueryClientProvider>,

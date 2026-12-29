@@ -1,10 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { DraggableList } from "@/components/draggable-list";
-import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
-import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
+import { SortableList, type SortableListRenderItemInfo } from "@/dnd";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { settingsStyles } from "@/styles/settings";
 import { UsageCard } from "./card";
 import type { UsageDisplay } from "./display";
@@ -17,8 +15,8 @@ function reportKey(entry: UsageReportEntry): string {
 }
 
 /**
- * One card per report (source + account), in the user's order. Each card drags by its handle and
- * turns off from its switch. Window rows pin while the sidebar summary is on.
+ * One card per shown report (source + account), in the user's order. Each card drags by its handle.
+ * Window rows pin while the sidebar summary is on.
  */
 export function UsageList({
   serverId,
@@ -33,35 +31,32 @@ export function UsageList({
   const { arrange, arrangeCards } = display;
   // Our health ordering is the base; cards the user arranged keep their explicit order on top.
   const arranged = useMemo(() => arrange(sortUsageReports(reports)), [arrange, reports]);
-  const handleDragEnd = useCallback(
+  const handleReorder = useCallback(
     (next: UsageReportEntry[], moved: string) =>
       arrangeCards({ moved, after: next.map(reportKey) }),
     [arrangeCards],
   );
   const renderItem = useCallback(
-    ({ item, isActive }: DraggableRenderItemInfo<UsageReportEntry>) => (
-      <View style={styles.item}>
-        <UsageListCard
-          serverId={serverId}
-          entry={item}
-          display={display}
-          pinnable={inSidebar}
-          dragging={isActive}
-        />
-      </View>
+    ({ item, isDragging }: SortableListRenderItemInfo<UsageReportEntry>) => (
+      <UsageListCard
+        serverId={serverId}
+        entry={item}
+        display={display}
+        pinnable={inSidebar}
+        dragging={isDragging}
+      />
     ),
     [display, inSidebar, serverId],
   );
   return (
-    <DraggableList
+    <SortableList
       data={arranged}
       keyExtractor={reportKey}
       renderItem={renderItem}
-      onDragEnd={handleDragEnd}
-      extraData={display}
-      scrollEnabled={false}
-      useDragHandle
-      containerStyle={styles.list}
+      onReorder={handleReorder}
+      handleOnly
+      style={styles.list}
+      itemStyle={styles.item}
       testID="usage-list"
     />
   );
@@ -84,7 +79,7 @@ function UsageListCard({
   pinnable: boolean;
   dragging: boolean;
 }) {
-  const isCompact = useIsCompactFormFactor();
+  const revealsWithoutHover = useRevealsWithoutHover();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -93,7 +88,7 @@ function UsageListCard({
   const handleFocus = useCallback(() => setHasFocus(true), []);
   const handleBlur = useCallback(() => setHasFocus(false), []);
   const { isCardOn, setCardOn } = display;
-  const on = isCardOn(entry.id);
+  const on = isCardOn(entry);
   const handleSetOn = useCallback(
     (next: boolean) => setCardOn(entry.id, next),
     [entry.id, setCardOn],
@@ -102,9 +97,9 @@ function UsageListCard({
     () => ({
       on,
       onSetOn: handleSetOn,
-      handleVisible: isHovered || hasFocus || dragging || isNative || isCompact,
+      handleVisible: isHovered || hasFocus || dragging || revealsWithoutHover,
     }),
-    [dragging, handleSetOn, hasFocus, isCompact, isHovered, on],
+    [dragging, handleSetOn, hasFocus, isHovered, on, revealsWithoutHover],
   );
   return (
     <View

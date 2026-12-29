@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, type ReactElement } from "react";
 import { ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
-import { LayoutDashboard, Server } from "lucide-react-native";
+import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
+import Server from "lucide-react-native/icons/server";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { SortableInlineList } from "@/components/sortable-inline-list";
@@ -67,9 +68,9 @@ function orderHostsForTabs(
   localServerId: string | null,
 ): HostProfile[] {
   if (savedOrder.length === 0) {
-    return orderHostsLocalFirst(hosts.slice(), localServerId);
+    return [...orderHostsLocalFirst(hosts.slice(), localServerId)];
   }
-  return orderBySavedHostTabOrder(hosts, savedOrder, (host) => host.serverId);
+  return [...orderBySavedHostTabOrder(hosts, savedOrder, (host) => host.serverId)];
 }
 
 /**

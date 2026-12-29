@@ -8,21 +8,21 @@ import {
 import { useTranslation } from "react-i18next";
 import { View, type GestureResponderEvent, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import {
-  Archive,
-  Circle,
-  CircleCheck,
-  Copy,
-  FolderInput,
-  MoreVertical,
-  Pencil,
-  Pin,
-  PinOff,
-  Settings2,
-  Tag,
-  Trash2,
-} from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import CheckSquare from "lucide-react-native/icons/square-check-big";
+import Circle from "lucide-react-native/icons/circle";
+import CircleCheck from "lucide-react-native/icons/circle-check";
+import Copy from "lucide-react-native/icons/copy";
+import FolderInput from "lucide-react-native/icons/folder-input";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Pencil from "lucide-react-native/icons/pencil";
+import Pin from "lucide-react-native/icons/pin";
+import PinOff from "lucide-react-native/icons/pin-off";
+import Settings2 from "lucide-react-native/icons/settings-2";
+import Tag from "lucide-react-native/icons/tag";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import { getIsElectron, isWeb } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import {
   isWorkspaceMenuSeparator,
   workspaceMenuRows,
@@ -33,6 +33,7 @@ import { openMoveWorkspaceToFolder } from "@/screens/workspace/move-workspace-to
 import { openEditWorkspace } from "@/projects/edit-workspace-store";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import { useMountedOnceNeeded } from "@/hooks/use-mounted-once-needed";
 import { useAppSettings } from "@/hooks/use-settings";
 import { densityIconProps } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
@@ -54,11 +55,12 @@ import {
 } from "@/components/ui/context-menu";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { Shortcut } from "@/components/ui/shortcut";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
+import { useActionHandler, useActionScope } from "@/actions";
+import { useViewportWindowHold } from "@/components/viewport-window";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
 import { resolveSidebarWorkspaceAccessibilityLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { bySizing } from "@/components/ui/control-geometry";
+import { trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
 import {
   workspaceServiceLabelKey,
   type WorkspaceServiceSummary,
@@ -75,10 +77,15 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 });
 
 const ThemedMoreVertical = withUnistyles(MoreVertical);
+/** Larger on touch so the kebab is an easy tap target. */
+const KEBAB_BOX = { touch: 32, pointer: 18 };
+/** Trimmed top slop prevents overlap with the touch project '+' button immediately above. */
+const KEBAB_HIT_SLOP = { top: 4, bottom: 8, left: 8, right: 8 } as const;
 const ThemedCopy = withUnistyles(Copy);
 const ThemedFolderInput = withUnistyles(FolderInput);
 const ThemedArchive = withUnistyles(Archive);
 const ThemedTrash2 = withUnistyles(Trash2);
+const ThemedCheckSquare = withUnistyles(CheckSquare);
 const ThemedCircle = withUnistyles(Circle);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedSettings2 = withUnistyles(Settings2);
@@ -99,6 +106,7 @@ const markAsReadLeadingIcon = (
   <ThemedCircleCheck size={14} uniProps={foregroundMutedColorMapping} />
 );
 const markAsUnreadLeadingIcon = <ThemedCircle size={14} uniProps={foregroundMutedColorMapping} />;
+const selectLeadingIcon = <ThemedCheckSquare size={14} uniProps={foregroundMutedColorMapping} />;
 const archiveLeadingIcon = <ThemedArchive size={14} uniProps={foregroundMutedColorMapping} />;
 const deleteLeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const pinLeadingIcon = <ThemedPin size={14} uniProps={foregroundMutedColorMapping} />;
@@ -198,6 +206,7 @@ export interface SidebarWorkspaceMenuProps {
   onRename?: () => void;
   onMarkAsRead?: () => void;
   onMarkAsUnread?: () => void;
+  onSelectWorkspace?: () => void;
   onArchive: () => void;
   archiveLabel?: string;
   archiveStatus?: "idle" | "pending" | "success";
@@ -230,7 +239,9 @@ function WorkspaceMenuItem({
   children,
   ...props
 }: PropsWithChildren<
-  Omit<ComponentProps<typeof DropdownMenuItem>, "children"> & { surface: MenuSurface }
+  Omit<ComponentProps<typeof DropdownMenuItem>, "children"> & {
+    surface: MenuSurface;
+  }
 >) {
   if (surface === "context") {
     return <ContextMenuItem {...props}>{children}</ContextMenuItem>;
@@ -309,6 +320,7 @@ function SidebarWorkspaceMenuItems({
   onRename,
   onMarkAsRead,
   onMarkAsUnread,
+  onSelectWorkspace,
   onArchive,
   archiveLabel,
   archiveStatus,
@@ -329,19 +341,20 @@ function SidebarWorkspaceMenuItems({
     () => (deleteShortcutKeys ? <Shortcut chord={deleteShortcutKeys} /> : null),
     [deleteShortcutKeys],
   );
-  // The items are mounted only while the menu is open. Claim Delete here at a higher
-  // priority than the global handler so the key acts on the row whose menu is on screen,
-  // not on whichever workspace happens to be routed. It opens the same confirmation.
-  useKeyboardActionHandler({
-    handlerId: `workspace-menu-delete-${workspaceKey}`,
-    actions: ["workspace.delete" as KeyboardActionId],
-    enabled: Boolean(onDelete),
-    priority: 10,
-    handle: () => {
-      onDelete?.();
-      return true;
-    },
+  // The items are mounted only while the menu is open. Claim Delete here so the
+  // key acts on the row whose menu is on screen, not on whichever workspace
+  // happens to be routed. It opens the same confirmation.
+  const deleteActionScope = useActionScope(`workspace-menu-delete-${workspaceKey}`, {
+    active: Boolean(onDelete),
+    covers: true,
   });
+  useActionHandler(
+    "paseo.workspace.delete",
+    () => {
+      onDelete?.();
+    },
+    { enabled: Boolean(onDelete), scope: deleteActionScope },
+  );
   const labelLeading = useMemo(
     () => <ThemedTag size={14} uniProps={foregroundMutedColorMapping} />,
     [],
@@ -493,6 +506,7 @@ function SidebarWorkspaceMenuItems({
         return (
           <OpenInFileManagerMenuItem
             key={action}
+            serverId={serverId}
             surface={surface}
             path={openInFileManagerPath}
             testID={`sidebar-workspace-menu-open-folder-${workspaceKey}`}
@@ -539,6 +553,16 @@ function SidebarWorkspaceMenuItems({
           renderAction(row)
         ),
       )}
+      {onSelectWorkspace ? (
+        <WorkspaceMenuItem
+          surface={surface}
+          testID={`sidebar-workspace-menu-select-${workspaceKey}`}
+          leading={selectLeadingIcon}
+          onSelect={onSelectWorkspace}
+        >
+          {t("sidebar.workspace.actions.select")}
+        </WorkspaceMenuItem>
+      ) : null}
     </>
   );
 }
@@ -554,6 +578,7 @@ export function SidebarWorkspaceMenu({
   onRename,
   onMarkAsRead,
   onMarkAsUnread,
+  onSelectWorkspace,
   onArchive,
   archiveLabel,
   archiveStatus,
@@ -577,7 +602,7 @@ export function SidebarWorkspaceMenu({
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
-        hitSlop={8}
+        hitSlop={KEBAB_HIT_SLOP}
         style={triggerStyle}
         accessibilityRole={isWeb ? undefined : "button"}
         accessibilityLabel={t("sidebar.workspace.actions.menu")}
@@ -603,6 +628,7 @@ export function SidebarWorkspaceMenu({
           onRename={onRename}
           onMarkAsRead={onMarkAsRead}
           onMarkAsUnread={onMarkAsUnread}
+          onSelectWorkspace={onSelectWorkspace}
           onArchive={onArchive}
           onDelete={onDelete}
           archiveLabel={archiveLabel}
@@ -638,6 +664,7 @@ export function SidebarWorkspaceContextMenu({
   onRename,
   onMarkAsRead,
   onMarkAsUnread,
+  onSelectWorkspace,
   onArchive,
   archiveLabel,
   archiveStatus,
@@ -684,44 +711,60 @@ export function SidebarWorkspaceContextMenu({
       : null,
     t,
   });
-  const workspaceTarget = useMemo<WorkspaceLabelTarget>(
-    () => ({
-      serverId: workspace.serverId,
-      workspaceId: workspace.workspaceId,
-      labels: workspace.labels ?? [],
-    }),
-    [workspace],
-  );
-  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const { finePointer } = usePointerCapabilities();
+  const menuMounted = useMountedOnceNeeded(contextMenuOpen);
+  useViewportWindowHold(contextMenuOpen);
+  const checkboxSpaceKeyProps = useMemo(() => {
+    if (!isWeb || triggerProps.accessibilityRole !== "checkbox" || !triggerProps.onPress) {
+      return {};
+    }
+    const onPress = triggerProps.onPress;
+    return {
+      // React Native Web's Pressable activates Space only for role="button", not checkbox.
+      onKeyDown: (event: {
+        key?: string;
+        repeat?: boolean;
+        target?: unknown;
+        currentTarget?: unknown;
+        preventDefault?: () => void;
+      }) => {
+        if (triggerProps.disabled) return;
+        if (event.target !== event.currentTarget) return;
+        if (event.key === " " || event.key === "Spacebar") {
+          event.preventDefault?.();
+          if (!event.repeat) {
+            onPress(event as unknown as GestureResponderEvent);
+          }
+        }
+      },
+    };
+  }, [triggerProps.accessibilityRole, triggerProps.disabled, triggerProps.onPress]);
 
   return (
-    <ContextMenu open={contextMenuOpen} onOpenChange={onContextMenuOpenChange}>
+    <ContextMenu
+      open={contextMenuOpen}
+      onOpenChange={onContextMenuOpenChange}
+      enabledOnMobile={false}
+    >
       <ContextMenuTrigger
         {...triggerProps}
-        enabledOnMobile={false}
+        {...checkboxSpaceKeyProps}
         accessibilityLabel={accessibilityLabel ?? rowAccessibilityLabel}
         highlightStyle={highlightStyle}
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent
-        align="start"
-        width={260}
-        testID={`sidebar-workspace-context-menu-${workspaceKey}`}
-        pages={pages}
-      >
-        <SidebarWorkspaceMenuItems
-          surface="context"
+      {finePointer && menuMounted ? (
+        <SidebarWorkspaceContextMenuContent
+          workspace={workspace}
           workspaceKey={workspaceKey}
-          serverId={workspaceTarget.serverId}
-          workspaceId={workspaceTarget.workspaceId}
-          projectViewKey={workspace.projectViewKey}
-          workspaceLabels={workspaceTarget.labels}
+          projectViewKey={workspace.projectViewKey ?? undefined}
           onCopyPath={onCopyPath}
           onCopyBranchName={onCopyBranchName}
           onRename={onRename}
           onMarkAsRead={onMarkAsRead}
           onMarkAsUnread={onMarkAsUnread}
+          onSelectWorkspace={onSelectWorkspace}
           onArchive={onArchive}
           onDelete={onDelete}
           archiveLabel={archiveLabel}
@@ -733,8 +776,40 @@ export function SidebarWorkspaceContextMenu({
           onTogglePin={onTogglePin}
           openInFileManagerPath={openInFileManagerPath}
         />
-      </ContextMenuContent>
+      ) : null}
     </ContextMenu>
+  );
+}
+
+function SidebarWorkspaceContextMenuContent({
+  workspace,
+  workspaceKey,
+  ...items
+}: SidebarWorkspaceMenuItemsProps & { workspace: SidebarWorkspaceEntry }) {
+  const workspaceTarget = useMemo<WorkspaceLabelTarget>(
+    () => ({
+      serverId: workspace.serverId,
+      workspaceId: workspace.workspaceId,
+      labels: workspace.labels ?? [],
+    }),
+    [workspace],
+  );
+  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  return (
+    <ContextMenuContent
+      align="start"
+      width={260}
+      testID={`sidebar-workspace-context-menu-${workspaceKey}`}
+      pages={pages}
+    >
+      <SidebarWorkspaceMenuItems
+        {...items}
+        surface="context"
+        workspaceKey={workspaceKey}
+        serverId={workspace.serverId}
+        workspaceId={workspace.workspaceId}
+      />
+    </ContextMenuContent>
   );
 }
 
@@ -744,20 +819,16 @@ function triggerStyle({ hovered = false }: PressableStateCallbackType & { hovere
 
 const styles = StyleSheet.create((theme) => ({
   trigger: {
-    // Larger on touch so the kebab is an easy tap target.
-    width: bySizing({ touch: 32, pointer: 18 }),
-    height: bySizing({ touch: 32, pointer: 18 }),
+    width: bySizing(KEBAB_BOX),
+    height: bySizing(KEBAB_BOX),
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 4,
-    // Center the touch box on the 20px title line it is anchored to.
-    marginTop: bySizing({ touch: -6, pointer: 0 }),
-    // MoreVertical paints only around the center of its SVG. Keep the padded hit box, but
-    // pull the painted dots through that unused view-box space onto the trailing-content rail.
-    marginRight: bySizing({ touch: -14, pointer: -7 }),
+    // The padded hit box grows out from the dots, which sit on the trailing glyph rail.
+    marginRight: trailingRailMargin(KEBAB_BOX),
   },
   triggerHovered: {
-    backgroundColor: theme.colors.surface2,
+    backgroundColor: theme.colors.interactionHighlight,
   },
   hoverActions: {
     flexDirection: "row",

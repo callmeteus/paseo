@@ -1,17 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { runCommand } from "./runner.js";
 
 let cwd: string;
 
 beforeAll(async () => {
-  cwd = await mkdtemp(path.join(os.tmpdir(), "paseo-run-command-"));
+  cwd = await createTempDir("paseo-run-command-", { cleanup: "manual" });
 });
 
 afterAll(async () => {
-  await rm(cwd, { recursive: true, force: true });
+  await removeTempDir(cwd);
 });
 
 describe("runCommand", () => {

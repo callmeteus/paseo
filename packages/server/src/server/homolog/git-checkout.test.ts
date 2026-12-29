@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import {
   cloneHomologCheckout,
   fastForwardHomologCheckout,
@@ -19,14 +19,12 @@ import {
 const directories = new Set<string>();
 
 afterEach(async () => {
-  await Promise.all(
-    [...directories].map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all([...directories].map((directory) => removeTempDir(directory)));
   directories.clear();
 });
 
 async function tempDir(label: string): Promise<string> {
-  const directory = await mkdtemp(path.join(os.tmpdir(), `paseo-homolog-${label}-`));
+  const directory = await createTempDir(`paseo-homolog-${label}-`, { cleanup: "manual" });
   directories.add(directory);
   return directory;
 }

@@ -34,7 +34,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: true });
+    ).toEqual({ presentClientIndices: [], shouldPush: true, suppressedByFocus: false });
   });
 
   it("suppresses notifications when a focused client is present", () => {
@@ -54,7 +54,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: false });
+    ).toEqual({ presentClientIndices: [], shouldPush: false, suppressedByFocus: true });
   });
 
   it("notifies a present backgrounded client even when it focuses the target", () => {
@@ -71,7 +71,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0], shouldPush: false, suppressedByFocus: false });
   });
 
   it("treats present clients focused on different agents as eligible", () => {
@@ -87,7 +87,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0], shouldPush: false, suppressedByFocus: false });
   });
 
   it("notifies every present client instead of electing one", () => {
@@ -102,7 +102,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false, suppressedByFocus: false });
   });
 
   it("notifies both present clients with identical timestamps", () => {
@@ -116,7 +116,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false, suppressedByFocus: false });
   });
 
   it("clamps future timestamps to now and treats them as present", () => {
@@ -130,7 +130,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false, suppressedByFocus: false });
   });
 
   it("never treats no-heartbeat clients as present", () => {
@@ -141,7 +141,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: true });
+    ).toEqual({ presentClientIndices: [], shouldPush: true, suppressedByFocus: false });
   });
 
   it("falls back to push for non-error attention when no clients are present", () => {
@@ -152,7 +152,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: true });
+    ).toEqual({ presentClientIndices: [], shouldPush: true, suppressedByFocus: false });
   });
 
   it("does not push error attention when no clients are present", () => {
@@ -163,7 +163,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: false,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: false });
+    ).toEqual({ presentClientIndices: [], shouldPush: false, suppressedByFocus: false });
   });
 
   it("notifies both foreground mobile-style clients with recent activity", () => {
@@ -177,7 +177,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0, 1], shouldPush: false, suppressedByFocus: false });
   });
 
   it("pushes when two web-style clients are stale", () => {
@@ -188,7 +188,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: true });
+    ).toEqual({ presentClientIndices: [], shouldPush: true, suppressedByFocus: false });
   });
 
   it("never suppresses when focusTarget is null even if a client focuses a matching id", () => {
@@ -199,7 +199,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [0], shouldPush: false });
+    ).toEqual({ presentClientIndices: [0], shouldPush: false, suppressedByFocus: false });
   });
 
   it("suppresses terminal notifications when a present visible client focuses the terminal", () => {
@@ -210,7 +210,7 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: false });
+    ).toEqual({ presentClientIndices: [], shouldPush: false, suppressedByFocus: true });
   });
 
   it("pushes for a null-focus target when no client is present and push is eligible", () => {
@@ -221,14 +221,14 @@ describe("computeNotificationPlan", () => {
         pushEligible: true,
         nowMs,
       }),
-    ).toEqual({ presentClientIndices: [], shouldPush: true });
+    ).toEqual({ presentClientIndices: [], shouldPush: true, suppressedByFocus: false });
   });
 });
 
 describe("isPushEligibleAttentionReason", () => {
-  it("allows push for finished and permission but not error", () => {
+  it("allows push for finished, permission, and error", () => {
     expect(isPushEligibleAttentionReason("finished")).toBe(true);
     expect(isPushEligibleAttentionReason("permission")).toBe(true);
-    expect(isPushEligibleAttentionReason("error")).toBe(false);
+    expect(isPushEligibleAttentionReason("error")).toBe(true);
   });
 });

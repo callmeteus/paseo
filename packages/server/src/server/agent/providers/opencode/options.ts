@@ -2,6 +2,7 @@ import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types
 import { z } from "zod";
 
 import { openCodeDeniedPermissions } from "../../denied-tools.js";
+import { preapprovedMcpTools } from "../../tool-policy.js";
 
 const PermissionActionSchema = z.enum(["ask", "allow", "deny"]);
 const PermissionRuleSchema = z.union([
@@ -52,6 +53,7 @@ export interface OpenCodePermissionRule {
   action: "ask" | "allow" | "deny";
 }
 
+/** The session ruleset. OpenCode takes the last matching rule, so what Paseo adds goes last. */
 export function buildOpenCodePermissionRules(
   options: OpenCodeProviderOptions | undefined,
   toolPolicy: ToolPolicy | undefined,
@@ -64,32 +66,40 @@ export function buildOpenCodePermissionRules(
     sanitize: false,
   });
   const deniedNames = new Set(denied.map((rule) => rule.permission));
-  const grants = (toolPolicy?.preapproved ?? [])
-    .map((grant) => ({
-      permission: `${grant.server}_${grant.tool}`,
-      pattern: "*",
-      action: "allow" as const,
-    }))
-    .filter((grant) => !deniedNames.has(grant.permission));
-  const permission = options?.permission;
-  let authored: OpenCodePermissionRule[] = [];
-  if (typeof permission === "string") {
-    authored = [{ permission: "*", pattern: "*", action: permission }];
-  } else if (permission && typeof permission === "object" && !Array.isArray(permission)) {
-    authored = Object.entries(permission).flatMap(([name, rule]) => {
-      if (typeof rule === "string") {
-        return [{ permission: name, pattern: "*", action: rule }];
-      }
-      if (!rule || typeof rule !== "object" || Array.isArray(rule)) return [];
-      return Object.entries(rule).flatMap(([pattern, action]) =>
-        typeof action === "string" ? [{ permission: name, pattern, action }] : [],
-      );
-    });
-  }
   const rules = [
-    ...grants,
-    ...authored.filter((rule) => !deniedNames.has(rule.permission)),
-    ...denied,
+    ...authoredPermissionRules(options?.permission).filter(
+      (rule) => !deniedNames.has(rule.permission),
+    ),
+    ...preapprovedMcpTools(toolPolicy)
+      .map((grant) => ({
+        permission: `${grant.server}_${grant.tool}`,
+        pattern: "*",
+        action: "allow" as const,
+      }))
+      .filter((grant) => !deniedNames.has(grant.permission)),
   ];
+  // Rejecting an open question ends the OpenCode turn, so when nobody can answer, it cannot ask.
+  if (toolPolicy?.unmatched === "deny") {
+    rules.push({ permission: "question", pattern: "*", action: "deny" });
+  }
+  rules.push(...denied);
   return rules.length > 0 ? rules : undefined;
+}
+
+function authoredPermissionRules(
+  permission: OpenCodeProviderOptions["permission"],
+): OpenCodePermissionRule[] {
+  if (typeof permission === "string") {
+    return [{ permission: "*", pattern: "*", action: permission }];
+  }
+  if (!permission || typeof permission !== "object" || Array.isArray(permission)) return [];
+  return Object.entries(permission).flatMap(([name, rule]) => {
+    if (typeof rule === "string") {
+      return [{ permission: name, pattern: "*", action: rule }];
+    }
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return [];
+    return Object.entries(rule).flatMap(([pattern, action]) =>
+      typeof action === "string" ? [{ permission: name, pattern, action }] : [],
+    );
+  });
 }

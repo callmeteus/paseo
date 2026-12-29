@@ -10,7 +10,7 @@ import {
 } from "@getpaseo/protocol/inline-chip";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
-import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { CoreActionsProvider } from "@/core-actions";
 import { MessageInput, type MessageInputRef } from "./input";
 import type { TextReplacement } from "../types";
 
@@ -35,8 +35,18 @@ const toastApi = {
   copied: () => {},
   error: () => {},
 };
-const initialReplacement: TextReplacement = { kind: "initial", key: "draft:0", text: "" };
-const chipReplacement: TextReplacement = { kind: "replace", key: "draft:1", text: chipText };
+const initialReplacement: TextReplacement = {
+  kind: "initial",
+  key: "draft:0",
+  documentKey: "draft:0",
+  text: "",
+};
+const chipReplacement: TextReplacement = {
+  kind: "replace",
+  key: "draft:1",
+  documentKey: "draft:1",
+  text: chipText,
+};
 
 function ignoreText(): void {}
 
@@ -51,7 +61,7 @@ function Harness(props: {
     <QueryClientProvider client={props.client}>
       <I18nextProvider i18n={i18n}>
         <ToastApiProvider api={toastApi}>
-          <KeyboardActionDispatcherProvider>
+          <CoreActionsProvider>
             <MessageInput
               ref={props.inputRef}
               value=""
@@ -64,7 +74,7 @@ function Harness(props: {
               defaultSendBehavior="queue"
               textReplacement={props.replacement}
             />
-          </KeyboardActionDispatcherProvider>
+          </CoreActionsProvider>
         </ToastApiProvider>
       </I18nextProvider>
     </QueryClientProvider>

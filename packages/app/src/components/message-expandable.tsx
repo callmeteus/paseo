@@ -1,18 +1,21 @@
+import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import type { QualifierPaint, RenderQualifier } from "@/components/row-qualifier";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { buildToolCallPresentation } from "@/tool-calls/presentation";
-import { resolveToolCallIcon } from "@/utils/tool-call-icon";
-import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
+import { useToolCallExpanded } from "@/tool-calls/expansion-context";
+import { useToolCallPresentation } from "@/tool-calls/use-tool-call-presentation";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import type { McpToolIdentity, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import MaskedView from "@react-native-masked-view/masked-view";
 import type { ComponentType, ReactNode } from "react";
 import * as React from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Square } from "lucide-react-native";
+import Square from "lucide-react-native/icons/square";
 import {
   Pressable,
   StyleProp,
@@ -53,6 +56,7 @@ import {
   ThemedFileSymlinkIcon,
   ThemedTriangleAlertIcon,
   ThemedChevronRightIcon,
+  ThemedChevronDownIcon,
   foregroundColorMapping,
   foregroundMutedColorMapping,
   mutedForegroundColorMapping,
@@ -82,12 +86,18 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.lg,
     borderWidth: theme.borderWidth[1],
     borderColor: "transparent",
-    paddingHorizontal: theme.spacing[2],
-    paddingVertical: theme.spacing[1],
     overflow: "hidden",
   },
   pressablePressed: {
     opacity: 0.9,
+  },
+  disclosureButton: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[1],
+    flexDirection: "row",
+    alignItems: "center",
   },
   headerRow: {
     flexDirection: "row",
@@ -98,6 +108,13 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
+  },
+  // The secondary label gives up its width first. The cap leaves it room beside a very long
+  // qualifier.
+  qualifier: {
+    flexShrink: 0,
+    maxWidth: "50%",
+    paddingStart: theme.spacing[2],
   },
   iconBadge: {
     width: 22,
@@ -114,6 +131,10 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.normal,
     flexShrink: 0,
   },
+  labelShrinkable: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
   labelActive: {
     color: theme.colors.foreground,
   },
@@ -121,13 +142,19 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     opacity: 0.72,
   },
-  secondaryLabel: {
+  // Shared by the secondary label and the qualifier.
+  secondaryText: {
     flexShrink: 1,
     minWidth: 0,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,
+  },
+  secondaryLabel: {
     marginLeft: theme.spacing[2],
+  },
+  secondaryTextActive: {
+    color: theme.colors.foreground,
   },
   secondaryLabelActive: {
     color: theme.colors.foreground,
@@ -144,6 +171,7 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   openFileButton: {
+    marginRight: theme.spacing[2],
     marginLeft: theme.spacing[1],
     padding: theme.spacing[1],
     borderRadius: theme.borderRadius.md,
@@ -167,7 +195,7 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     ...(isWeb ? { cursor: "auto" as const, userSelect: "text" as const } : {}),
   },
   pressableExpanded: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceHover,
   },
   pressableExpandedAttached: {
     borderColor: theme.colors.border,
@@ -380,6 +408,8 @@ export interface ExpandableBadgeLabelContext {
 interface ExpandableBadgeProps {
   label: string;
   secondaryLabel?: string;
+  /** Sits between the labels and keeps its width while the secondary label truncates. Memoize it. */
+  renderQualifier?: RenderQualifier;
   icon?: ComponentType<{ size?: number; color?: string }>;
   /**
    * Renders the label instead of the plain string. Group badges use it to interleave a
@@ -415,7 +445,7 @@ interface ExpandableBadgeSecondaryLabelProps {
   secondaryLabel?: string;
   secondaryLabelStyle: StyleProp<TextStyle>;
   shouldMeasureWebShimmer: boolean;
-  onSecondaryLayout: (event: LayoutChangeEvent) => void;
+  onSecondaryLayout?: (event: LayoutChangeEvent) => void;
 }
 
 function ExpandableBadgeSecondaryLabel({
@@ -653,6 +683,9 @@ function ExpandableBadgeLabelRow({
 // with a tight viewBox per icon — see option (2) in the design discussion.
 const LUCIDE_TOOL_ICON_NUDGE_LEFT: ViewStyle = { marginLeft: -1 };
 const LUCIDE_CHEVRON_NUDGE_LEFT: ViewStyle = { marginLeft: -4 };
+// 1.3× the 12px tool icons. The chevron takes its size and direction from the icon itself because a
+// scale or rotate transform inside a scroll view stops GPUI from compositing its scroll layer.
+const DISCLOSURE_CHEVRON_SIZE = 15.6;
 
 function renderExpandableBadgeIcon({
   isError,
@@ -685,17 +718,18 @@ function renderExpandableBadgeIcon({
 
 function renderExpandableBadgeIconSlot({
   showChevron,
-  chevronStyle,
+  isExpanded,
   iconNode,
 }: {
   showChevron: boolean;
-  chevronStyle: StyleProp<ViewStyle>;
+  isExpanded: boolean;
   iconNode: ReactNode;
 }): ReactNode {
   if (showChevron) {
+    const Chevron = isExpanded ? ThemedChevronDownIcon : ThemedChevronRightIcon;
     return (
-      <View style={chevronStyle}>
-        <ThemedChevronRightIcon size={12} uniProps={foregroundColorMapping} />
+      <View style={LUCIDE_CHEVRON_NUDGE_LEFT}>
+        <Chevron size={DISCLOSURE_CHEVRON_SIZE} uniProps={foregroundColorMapping} />
       </View>
     );
   }
@@ -808,10 +842,152 @@ function shouldShowStopButton(onStop: (() => void) | undefined, isLoading: boole
   return onStop !== undefined && isLoading;
 }
 
+function resolveDetailContent(
+  hasDetailContent: boolean,
+  isExpanded: boolean,
+  renderDetails: (() => ReactNode) | undefined,
+): ReactNode {
+  if (!hasDetailContent || !isExpanded) {
+    return null;
+  }
+  return renderDetails?.() ?? null;
+}
+
+function badgePointerHandler(enabled: boolean, handler: () => void): (() => void) | undefined {
+  return enabled ? handler : undefined;
+}
+
+function resolveEffectiveToolCallDetail(
+  detail: ToolCallDetail | undefined,
+  args: unknown,
+  result: unknown,
+): ToolCallDetail | undefined {
+  if (detail) {
+    return detail;
+  }
+  if (args !== undefined || result !== undefined) {
+    return {
+      type: "unknown",
+      input: args ?? null,
+      output: result ?? null,
+    };
+  }
+  return undefined;
+}
+
+interface DefaultExpandableBadgeLabelRowProps {
+  label: string;
+  labelStyle: StyleProp<TextStyle>;
+  secondaryLabel?: string;
+  secondaryLabelStyle: StyleProp<TextStyle>;
+  renderQualifier?: RenderQualifier;
+  qualifierPaint: QualifierPaint;
+  isLoading: boolean;
+  showStopButton: boolean;
+  onStopPress: (event: GestureResponderEvent) => void;
+}
+
+function DefaultExpandableBadgeLabelRow({
+  label,
+  labelStyle,
+  secondaryLabel,
+  secondaryLabelStyle,
+  renderQualifier,
+  qualifierPaint,
+  isLoading,
+  showStopButton,
+  onStopPress,
+}: DefaultExpandableBadgeLabelRowProps) {
+  const { t } = useTranslation();
+  const measuring = useLabelMeasurements(isLoading);
+  const restingSecondaryLabelStyle = useMemo(
+    () => [expandableBadgeStylesheet.secondaryText, expandableBadgeStylesheet.secondaryLabel],
+    [],
+  );
+  return (
+    <View style={expandableBadgeStylesheet.labelRow} onLayout={measuring.onRowLayout}>
+      <Text style={labelStyle} numberOfLines={1} onLayout={measuring.onLabelLayout}>
+        {label}
+      </Text>
+      {renderQualifier ? (
+        <View style={expandableBadgeStylesheet.qualifier}>{renderQualifier(qualifierPaint)}</View>
+      ) : null}
+      <ExpandableBadgeSecondaryLabel
+        secondaryLabel={secondaryLabel}
+        secondaryLabelStyle={secondaryLabelStyle}
+        shouldMeasureWebShimmer={Boolean(measuring.onSecondaryLayout)}
+        onSecondaryLayout={measuring.onSecondaryLayout}
+      />
+      {showStopButton ? (
+        <Pressable
+          onPress={onStopPress}
+          accessibilityRole="button"
+          accessibilityLabel={t("message.actions.stopTool")}
+          testID="tool-call-stop"
+          style={expandableBadgeStylesheet.openFileButton}
+          hitSlop={6}
+        >
+          <ThemedSquareIcon size={12} uniProps={foregroundColorMapping} />
+        </Pressable>
+      ) : null}
+      {isLoading ? (
+        <LabelShimmer
+          label={label}
+          secondaryLabel={secondaryLabel}
+          labelStyle={expandableBadgeStylesheet.label}
+          secondaryLabelStyle={restingSecondaryLabelStyle}
+          renderQualifier={renderQualifier}
+          qualifierStyle={expandableBadgeStylesheet.qualifier}
+          qualifierTextStyle={expandableBadgeStylesheet.secondaryText}
+          measurements={measuring.measurements}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+interface ExpandableBadgeDisclosureLabelProps extends ExpandableBadgeLabelRowProps {
+  renderQualifier?: RenderQualifier;
+  qualifierPaint: QualifierPaint;
+  isLoading: boolean;
+}
+
+function ExpandableBadgeDisclosureLabel({
+  renderLabel,
+  renderQualifier,
+  qualifierPaint,
+  isLoading,
+  ...labelRowProps
+}: ExpandableBadgeDisclosureLabelProps) {
+  if (renderLabel) {
+    return (
+      <ExpandableBadgeLabelRow
+        {...labelRowProps}
+        renderLabel={renderLabel}
+        showOpenFileButton={false}
+      />
+    );
+  }
+  return (
+    <DefaultExpandableBadgeLabelRow
+      label={labelRowProps.label}
+      labelStyle={labelRowProps.labelStyle}
+      secondaryLabel={labelRowProps.secondaryLabel}
+      secondaryLabelStyle={labelRowProps.secondaryLabelStyle}
+      renderQualifier={renderQualifier}
+      qualifierPaint={qualifierPaint}
+      isLoading={isLoading}
+      showStopButton={labelRowProps.showStopButton}
+      onStopPress={labelRowProps.onStopPress}
+    />
+  );
+}
+
 export const ExpandableBadge = memo(function ExpandableBadge({
   label,
   style,
   secondaryLabel,
+  renderQualifier,
   icon,
   renderLabel,
   isExpanded,
@@ -828,14 +1004,16 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   quietDetails = false,
   testID,
 }: ExpandableBadgeProps) {
+  const { t } = useTranslation();
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
+  const { finePointer } = usePointerCapabilities();
   const [isHovered, setIsHovered] = useState(false);
   const [isOpenFileHovered, setIsOpenFileHovered] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
   const isInteractive = Boolean(onToggle);
   const hasDetailContent = Boolean(renderDetails);
   const showDetailChrome = isExpanded && !quietDetails;
-  const detailContent = hasDetailContent && isExpanded ? renderDetails?.() : null;
+  const detailContent = resolveDetailContent(hasDetailContent, isExpanded, renderDetails);
   const detailWrapperRef = useRef<View | null>(null);
 
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
@@ -1030,18 +1208,32 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   const labelStyle = useMemo(
     () => [
       expandableBadgeStylesheet.label,
+      !secondaryLabel && expandableBadgeStylesheet.labelShrinkable,
       isActive && expandableBadgeStylesheet.labelActive,
       isLoading && expandableBadgeStylesheet.labelLoading,
     ],
-    [isActive, isLoading],
+    [isActive, isLoading, secondaryLabel],
+  );
+
+  const secondaryTextStyle = useMemo(
+    () => [
+      expandableBadgeStylesheet.secondaryText,
+      isActive && expandableBadgeStylesheet.secondaryTextActive,
+    ],
+    [isActive],
   );
 
   const secondaryLabelStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.secondaryLabel,
-      isActive && expandableBadgeStylesheet.secondaryLabelActive,
-    ],
-    [isActive],
+    () => [...secondaryTextStyle, expandableBadgeStylesheet.secondaryLabel],
+    [secondaryTextStyle],
+  );
+
+  const qualifierPaint = useMemo<QualifierPaint>(
+    () => ({
+      textStyle: secondaryTextStyle,
+      iconColorMapping: isActive ? foregroundColorMapping : foregroundMutedColorMapping,
+    }),
+    [isActive, secondaryTextStyle],
   );
 
   const shimmerLabelTextStyle = useMemo(
@@ -1094,22 +1286,11 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [isLoading],
   );
 
-  const chevronStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.chevron,
-      LUCIDE_CHEVRON_NUDGE_LEFT,
-      inlineUnistylesStyle({
-        transform: isExpanded ? [{ scale: 1.3 }, { rotate: "90deg" }] : [{ scale: 1.3 }],
-      }),
-    ],
-    [isExpanded],
-  );
-
   const ThemedIcon = useMemo(() => (icon ? withUnistyles(icon) : null), [icon]);
   const iconNode = renderExpandableBadgeIcon({ isError, isActive, ThemedIcon });
   const iconSlotNode = renderExpandableBadgeIconSlot({
-    showChevron: isInteractive && (isHovered || isExpanded),
-    chevronStyle,
+    showChevron: isInteractive && isActive,
+    isExpanded,
     iconNode,
   });
 
@@ -1122,25 +1303,29 @@ export const ExpandableBadge = memo(function ExpandableBadge({
       }
     : {};
 
+  const allowsBadgePointerHover = finePointer || isWeb;
+  const showOpenFileButton = Boolean(onOpenFile && isHovered);
+  const showStopButton = shouldShowStopButton(onStop, isLoading);
+
   return (
     <View
       style={containerStyle}
       testID={testID}
-      onPointerEnter={isWeb ? handleHoverIn : undefined}
-      onPointerLeave={isWeb ? handleHoverOut : undefined}
+      onPointerEnter={badgePointerHandler(allowsBadgePointerHover, handleHoverIn)}
+      onPointerLeave={badgePointerHandler(allowsBadgePointerHover, handleHoverOut)}
     >
-      <Pressable
-        {...pressHandlers}
-        disabled={!isInteractive}
-        accessibilityState={accessibilityState}
-        style={pressableStyle}
-      >
-        <View style={expandableBadgeStylesheet.headerRow}>
+      <View style={[pressableStyle, expandableBadgeStylesheet.headerRow]}>
+        <Pressable
+          {...pressHandlers}
+          disabled={!isInteractive}
+          accessibilityState={accessibilityState}
+          style={expandableBadgeStylesheet.disclosureButton}
+        >
           <View style={expandableBadgeStylesheet.iconBadge}>{iconSlotNode}</View>
-          <ExpandableBadgeLabelRow
+          <ExpandableBadgeDisclosureLabel
+            renderLabel={renderLabel}
             label={label}
             labelStyle={labelStyle}
-            renderLabel={renderLabel}
             buildSegmentShimmer={buildSegmentShimmer}
             shimmerSegmentTextStyle={shimmerSegmentTextStyle}
             secondaryLabel={secondaryLabel}
@@ -1159,16 +1344,36 @@ export const ExpandableBadge = memo(function ExpandableBadge({
             onLabelRowLayout={handleLabelRowLayout}
             onLabelLayout={handleLabelLayout}
             onSecondaryLayout={handleSecondaryLayout}
-            showOpenFileButton={Boolean(onOpenFile && isHovered)}
             isOpenFileHovered={isOpenFileHovered}
             onOpenFilePress={handleOpenFilePress}
             onOpenFileHoverIn={handleOpenFileHoverIn}
             onOpenFileHoverOut={handleOpenFileHoverOut}
-            showStopButton={shouldShowStopButton(onStop, isLoading)}
+            renderQualifier={renderQualifier}
+            qualifierPaint={qualifierPaint}
+            isLoading={isLoading}
+            showOpenFileButton={showOpenFileButton}
+            showStopButton={showStopButton}
             onStopPress={handleStopPress}
           />
-        </View>
-      </Pressable>
+        </Pressable>
+        {showOpenFileButton ? (
+          <Pressable
+            onPress={handleOpenFilePress}
+            onHoverIn={handleOpenFileHoverIn}
+            onHoverOut={handleOpenFileHoverOut}
+            accessibilityRole="button"
+            accessibilityLabel={t("message.actions.openFile")}
+            testID="tool-call-open-file"
+            style={expandableBadgeStylesheet.openFileButton}
+            hitSlop={6}
+          >
+            <ThemedFileSymlinkIcon
+              size={14}
+              uniProps={isOpenFileHovered ? foregroundColorMapping : foregroundMutedColorMapping}
+            />
+          </Pressable>
+        ) : null}
+      </View>
       {detailContent ? (
         <Pressable
           ref={detailWrapperRef}
@@ -1187,6 +1392,7 @@ function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: Expa
   if (previous.label !== next.label) return false;
   if (previous.secondaryLabel !== next.secondaryLabel) return false;
   if (previous.renderLabel !== next.renderLabel) return false;
+  if (previous.renderQualifier !== next.renderQualifier) return false;
   if (previous.icon !== next.icon) return false;
   if (previous.isExpanded !== next.isExpanded) return false;
   if (previous.style !== next.style) return false;
@@ -1199,6 +1405,7 @@ function areExpandableBadgePropsEqual(previous: ExpandableBadgeProps, next: Expa
   if (previous.testID !== next.testID) return false;
   if (previous.onToggle !== next.onToggle) return false;
   if (previous.onOpenFile !== next.onOpenFile) return false;
+  if (previous.onStop !== next.onStop) return false;
   if (previous.onDetailHoverChange !== next.onDetailHoverChange) return false;
   if (previous.renderDetails !== next.renderDetails) return false;
   return true;
@@ -1208,6 +1415,7 @@ interface ToolCallProps {
   agentMessage?: AgentMessage;
   serverId?: string;
   toolName: string;
+  mcp?: McpToolIdentity;
   args?: unknown;
   result?: unknown;
   error?: unknown;
@@ -1225,6 +1433,9 @@ interface ToolCallProps {
   defaultExpanded?: boolean;
   forceInline?: boolean;
   maxDetailHeight?: number;
+  itemId: string;
+  /** Shown as its own row rather than inside a tool call group. */
+  standalone?: boolean;
   /** Replaces the derived label. Reasoning badges use it to show their own title. */
   labelOverride?: string;
   /** Replaces the derived summary, such as a reasoning block's duration. */
@@ -1245,14 +1456,119 @@ function canOpenToolCallDetails(
   return hasDetails || fullDetailKey !== null;
 }
 
+function resolveToolCallFullDetailKey(input: {
+  detailPreview?: boolean;
+  serverId?: string;
+  agentId?: string;
+  callId?: string;
+  turnId?: string;
+}): ToolCallFullDetailKey | null {
+  if (!input.detailPreview || !input.serverId || !input.agentId || !input.callId) {
+    return null;
+  }
+  return {
+    serverId: input.serverId,
+    agentId: input.agentId,
+    callId: input.callId,
+    ...(input.turnId ? { turnId: input.turnId } : {}),
+  };
+}
+
+function resolveThinkingBody(toolName: string, args: unknown): string | null {
+  if (toolName === "thinking" && typeof args === "string") {
+    return args;
+  }
+  return null;
+}
+
+function toolCallToggleHandler(
+  canToggle: boolean,
+  handleToggle: () => void,
+): (() => void) | undefined {
+  return canToggle ? handleToggle : undefined;
+}
+
+function toolCallRenderDetails(
+  showDetails: boolean,
+  renderDetails: () => ReactNode,
+): (() => ReactNode) | undefined {
+  return showDetails ? renderDetails : undefined;
+}
+
 function isToolCallExpanded(hasMcpApp: boolean, inline: boolean, expanded: boolean): boolean {
   return hasMcpApp ? inline : inline && expanded;
 }
 
+interface ToolCallInlineDetailsInput {
+  shouldRenderInline: boolean;
+  thinkingBody: string | null;
+  showMcpApp: boolean;
+  mcpAppHtml: string | null;
+  mcpAppInput: unknown;
+  mcpAppResult: unknown;
+  mcpToolName: string;
+  fullDetailKey: ToolCallFullDetailKey | null;
+  toolName: string;
+  mcp?: McpToolIdentity;
+  status: ToolCallProps["status"];
+  detail: ToolCallDetail | undefined;
+  errorText?: string;
+  maxDetailHeight: number;
+  showLoadingSkeleton: boolean;
+}
+
+function renderToolCallInlineDetails(input: ToolCallInlineDetailsInput): ReactNode {
+  if (!input.shouldRenderInline) return null;
+  if (input.thinkingBody !== null) {
+    if (!input.thinkingBody.trim()) return null;
+    return (
+      <Text selectable style={expandableBadgeStylesheet.thinkingBody}>
+        {input.thinkingBody}
+      </Text>
+    );
+  }
+  if (input.showMcpApp && input.mcpAppHtml) {
+    return (
+      <View style={expandableBadgeStylesheet.mcpAppFrame}>
+        <McpAppFrame
+          html={input.mcpAppHtml}
+          input={input.mcpAppInput}
+          result={input.mcpAppResult}
+          toolName={input.mcpToolName}
+        />
+      </View>
+    );
+  }
+  if (input.fullDetailKey) {
+    return (
+      <ToolCallFullDetails
+        fetchKey={input.fullDetailKey}
+        toolName={input.toolName}
+        status={input.status}
+        previewDetail={input.detail}
+        errorText={input.errorText}
+        maxHeight={input.maxDetailHeight}
+        mcpAppFrameStyle={expandableBadgeStylesheet.mcpAppFrame}
+      />
+    );
+  }
+  return (
+    <ToolCallDetailsContent
+      borderless
+      toolName={input.toolName}
+      mcp={input.mcp}
+      detail={input.detail}
+      errorText={input.errorText}
+      maxHeight={input.maxDetailHeight}
+      showLoadingSkeleton={input.showLoadingSkeleton}
+    />
+  );
+}
+
 export const ToolCall = memo(function ToolCall({
-  agentMessage,
   serverId,
   toolName,
+  mcp,
   args,
   result,
   error,
@@ -1269,6 +1585,8 @@ export const ToolCall = memo(function ToolCall({
   defaultExpanded,
   forceInline = false,
   maxDetailHeight = 400,
+  itemId,
+  standalone = true,
   labelOverride,
   secondaryLabelOverride,
   agentId,
@@ -1277,61 +1595,41 @@ export const ToolCall = memo(function ToolCall({
   detailPreview,
 }: ToolCallProps) {
   const { openToolCall } = useToolCallSheet();
-  const fullDetailKey = useMemo<ToolCallFullDetailKey | null>(
-    () =>
-      detailPreview && serverId && agentId && callId
-        ? { serverId, agentId, callId, ...(turnId ? { turnId } : {}) }
-        : null,
+  const fullDetailKey = useMemo(
+    () => resolveToolCallFullDetailKey({ detailPreview, serverId, agentId, callId, turnId }),
     [detailPreview, serverId, agentId, callId, turnId],
   );
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded ?? false);
+  const { expanded: isExpanded, toggle: toggleExpanded } = useToolCallExpanded({
+    callId: itemId,
+    defaultExpanded: defaultExpanded ?? false,
+    standalone,
+  });
   const mcpAppHtml = useMcpAppHtml({ serverId, agentId, metadata });
   const mcpToolName = readMcpToolName(metadata, toolName);
 
   const isMobile = useIsCompactFormFactor();
   const shouldRenderInline = !isMobile || forceInline;
+  const hold = useDisclosureHold();
 
-  useEffect(() => {
-    if (defaultExpanded === undefined) {
-      return;
-    }
-    setIsExpanded(defaultExpanded);
-  }, [defaultExpanded]);
-
-  const effectiveDetail = useMemo<ToolCallDetail | undefined>(() => {
-    if (detail) {
-      return detail;
-    }
-    if (args !== undefined || result !== undefined) {
-      return {
-        type: "unknown",
-        input: args ?? null,
-        output: result ?? null,
-      };
-    }
-    return undefined;
-  }, [detail, args, result]);
+  const effectiveDetail = useMemo(
+    () => resolveEffectiveToolCallDetail(detail, args, result),
+    [detail, args, result],
+  );
 
   const { input: mcpAppInput } = readUnknownDetail(effectiveDetail);
   const mcpAppResult = readMcpAppResult(metadata) ?? readUnknownDetail(effectiveDetail).result;
   const showMcpApp = shouldRenderMcpApp(mcpAppHtml, status, mcpAppResult);
 
-  const targetAgentTitle = useTargetAgentTitle({ serverId, toolName, detail: effectiveDetail });
-  const presentation = useMemo(
-    () =>
-      buildToolCallPresentation({
-        agentMessage,
-        toolName,
-        status,
-        error: error ?? null,
-        detail: effectiveDetail,
-        metadata,
-        cwd,
-        targetAgentTitle,
-        resolveIcon: resolveToolCallIcon,
-      }),
-    [toolName, status, error, effectiveDetail, metadata, cwd, agentMessage, targetAgentTitle],
-  );
+  const presentation = useToolCallPresentation({
+    serverId,
+    toolName,
+    mcp,
+    status,
+    error: error ?? null,
+    detail: effectiveDetail,
+    metadata,
+    cwd,
+  });
   const handleOpenFile = useMemo(() => {
     const openFilePath = presentation.openFilePath;
     if (!openFilePath || !onOpenFilePath) {
@@ -1344,6 +1642,7 @@ export const ToolCall = memo(function ToolCall({
     if (!shouldRenderInline) {
       openToolCall({
         toolName,
+        mcp,
         displayName: presentation.displayName,
         summary: presentation.summary,
         detail: presentation.detail,
@@ -1353,14 +1652,17 @@ export const ToolCall = memo(function ToolCall({
         ...(fullDetailKey ? { fullDetail: { fetchKey: fullDetailKey, status } } : {}),
       });
     } else {
-      setIsExpanded((prev) => !prev);
+      hold(toggleExpanded);
     }
   }, [
+    hold,
     shouldRenderInline,
+    toggleExpanded,
     openToolCall,
     fullDetailKey,
     status,
     toolName,
+    mcp,
     presentation.detail,
     presentation.displayName,
     presentation.summary,
@@ -1398,67 +1700,44 @@ export const ToolCall = memo(function ToolCall({
 
   // A thought is the sentence under "Pensei". ToolCallDetailsContent draws that sentence
   // inside the tool-output card (fill, border, full width).
-  const thinkingBody = toolName === "thinking" && typeof args === "string" ? args : null;
-  const renderDetails = useCallback(() => {
-    if (!shouldRenderInline) return null;
-    if (thinkingBody !== null) {
-      if (!thinkingBody.trim()) return null;
-      return (
-        <Text selectable style={expandableBadgeStylesheet.thinkingBody}>
-          {thinkingBody}
-        </Text>
-      );
-    }
-    if (showMcpApp && mcpAppHtml) {
-      return (
-        <View style={expandableBadgeStylesheet.mcpAppFrame}>
-          <McpAppFrame
-            html={mcpAppHtml}
-            input={mcpAppInput}
-            result={mcpAppResult}
-            toolName={mcpToolName}
-          />
-        </View>
-      );
-    }
-    if (fullDetailKey) {
-      return (
-        <ToolCallFullDetails
-          fetchKey={fullDetailKey}
-          toolName={toolName}
-          status={status}
-          previewDetail={presentation.detail}
-          errorText={presentation.errorText}
-          maxHeight={maxDetailHeight}
-          mcpAppFrameStyle={expandableBadgeStylesheet.mcpAppFrame}
-        />
-      );
-    }
-    return (
-      <ToolCallDetailsContent
-        toolName={toolName}
-        detail={presentation.detail}
-        errorText={presentation.errorText}
-        maxHeight={maxDetailHeight}
-        showLoadingSkeleton={presentation.isLoadingDetails}
-      />
-    );
-  }, [
-    shouldRenderInline,
-    fullDetailKey,
-    status,
-    thinkingBody,
-    showMcpApp,
-    mcpAppHtml,
-    mcpAppInput,
-    mcpAppResult,
-    mcpToolName,
-    toolName,
-    presentation.detail,
-    presentation.errorText,
-    presentation.isLoadingDetails,
-    maxDetailHeight,
-  ]);
+  const thinkingBody = resolveThinkingBody(toolName, args);
+  const renderDetails = useCallback(
+    () =>
+      renderToolCallInlineDetails({
+        shouldRenderInline,
+        thinkingBody,
+        showMcpApp,
+        mcpAppHtml,
+        mcpAppInput,
+        mcpAppResult,
+        mcpToolName,
+        fullDetailKey,
+        toolName,
+        mcp,
+        status,
+        detail: presentation.detail,
+        errorText: presentation.errorText,
+        maxDetailHeight,
+        showLoadingSkeleton: presentation.isLoadingDetails,
+      }),
+    [
+      shouldRenderInline,
+      fullDetailKey,
+      status,
+      thinkingBody,
+      showMcpApp,
+      mcpAppHtml,
+      mcpAppInput,
+      mcpAppResult,
+      mcpToolName,
+      toolName,
+      mcp,
+      presentation.detail,
+      presentation.errorText,
+      presentation.isLoadingDetails,
+      maxDetailHeight,
+    ],
+  );
 
   if (presentation.isPlan && effectiveDetail?.type === "plan") {
     return (
@@ -1478,14 +1757,16 @@ export const ToolCall = memo(function ToolCall({
       testID="tool-call-badge"
       label={labelOverride ?? presentation.displayName}
       secondaryLabel={secondaryLabelOverride ?? presentation.summary}
+      renderQualifier={presentation.renderQualifier}
       icon={presentation.icon}
       isExpanded={isToolCallExpanded(showMcpApp, shouldRenderInline, isExpanded)}
-      onToggle={!showMcpApp && canOpenDetails ? handleToggle : undefined}
+      onToggle={toolCallToggleHandler(!showMcpApp && canOpenDetails, handleToggle)}
       onOpenFile={handleOpenFile}
       onStop={onStop}
-      renderDetails={
-        showMcpApp || (canOpenDetails && shouldRenderInline) ? renderDetails : undefined
-      }
+      renderDetails={toolCallRenderDetails(
+        showMcpApp || (canOpenDetails && shouldRenderInline),
+        renderDetails,
+      )}
       isLoading={status === "running" || status === "executing"}
       isError={status === "failed"}
       isLastInSequence={isLastInSequence}
@@ -1500,6 +1781,7 @@ export const ToolCall = memo(function ToolCall({
 // purpose: they are recreated by parents and only report state upward.
 const TOOL_CALL_COMPARED_PROPS = [
   "toolName",
+  "mcp",
   "serverId",
   "agentMessage",
   "args",
@@ -1516,6 +1798,8 @@ const TOOL_CALL_COMPARED_PROPS = [
   "defaultExpanded",
   "forceInline",
   "maxDetailHeight",
+  "itemId",
+  "standalone",
   "labelOverride",
   "secondaryLabelOverride",
   "agentId",

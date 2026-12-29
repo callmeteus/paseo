@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import {
   filterAndRankChatMentions,
   type ChatMentionCandidate,
@@ -51,13 +51,13 @@ export function useChatMentionSuggestions(
     return names;
   }, [projects.projects]);
 
-  const searchQuery = useFetchQuery({
+  const searchQuery = useHostQuery({
+    serverId,
     queryKey: ["chatMentionSearch", serverId, normalizedQuery],
     dataShape: "list",
     staleTimeMs: 30_000,
-    queryFn: async (): Promise<ChatMentionCandidate[]> => {
-      if (!client) return [];
-      const response = await client.searchChats({
+    read: async (hostClient): Promise<ChatMentionCandidate[]> => {
+      const response = await hostClient.searchChats({
         query: normalizedQuery,
         includeArchived: true,
         limit: input.limit ?? 5,

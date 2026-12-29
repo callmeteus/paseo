@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useActiveHostServerId } from "@/hooks/use-active-host-server-id";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useHostRegistryLoaded } from "@/runtime/host-runtime";
 import {
+  isUsageHostPending,
   resolveUsageHostId,
   resolveUsageModalHostId,
   type UsageHost,
@@ -52,9 +54,15 @@ function useUsageHostChoice(): UsageHostChoice {
   };
 }
 
-/** The host the sidebar Usage row reads, or null when none reports usage. */
-export function useUsageHostId(): string | null {
-  return resolveUsageHostId(useUsageHostChoice());
+/**
+ * The host the sidebar Usage row reads, or null when none reports usage; `pending` while that is
+ * only because the saved hosts are still loading or one is still connecting.
+ */
+export function useSidebarUsageHost(): { serverId: string | null; pending: boolean } {
+  const choice = useUsageHostChoice();
+  const hostsLoaded = useHostRegistryLoaded();
+  const serverId = resolveUsageHostId(choice);
+  return { serverId, pending: serverId === null && (!hostsLoaded || isUsageHostPending(choice)) };
 }
 
 /**

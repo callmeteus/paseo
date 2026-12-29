@@ -3,9 +3,11 @@ import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import {
   BLANK_TERMINAL_PROFILE_ID,
   CHAT_LAUNCH_TARGET,
+  formatLaunchTarget,
   isBlankTerminalTarget,
   maestroLaunchTarget,
   OPENUI_CHAT_LAUNCH_TARGET,
+  parseLaunchTarget,
   resolveLaunchPresentation,
   resolveLaunchProfile,
   resolveLaunchTarget,
@@ -100,5 +102,20 @@ describe("resolveLaunchPresentation", () => {
       "terminal",
     );
     expect(resolveLaunchPresentation(terminalLaunchTarget("codex"))).toBe("terminal");
+  });
+});
+
+describe("a launch target as a string", () => {
+  it.each([
+    CHAT_LAUNCH_TARGET,
+    terminalLaunchTarget("claude"),
+    terminalLaunchTarget("chat"),
+    terminalLaunchTarget(BLANK_TERMINAL_PROFILE_ID),
+  ])("reads back %o", (target) => {
+    expect(parseLaunchTarget(formatLaunchTarget(target))).toEqual(target);
+  });
+
+  it.each([undefined, "", "terminal:", "unknown"])("ignores %o", (value) => {
+    expect(parseLaunchTarget(value)).toBeNull();
   });
 });

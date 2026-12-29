@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
-import path from "node:path";
+import type { Logger } from "pino";
 import { SYSTEM_ERROR_PREFIX } from "@getpaseo/protocol/provider-error";
-import { z } from "zod";
-import { writeJsonFileAtomic } from "../atomic-file.js";
+import type { DaemonDatabase } from "../database/index.js";
+import { ReceiptLifecycle } from "../receipt-lifecycle.js";
+import { importLegacyReceipts } from "./legacy-import.js";
+import { MessageReceiptsTable } from "./receipts-table.js";
 
-const ReceiptSchema = z.object({
-  fingerprint: z.string(),
-  state: z.enum(["pending", "completed"]),
-  agentId: z.string(),
-});
+export { messageReceiptsSchema } from "./receipts-table.js";
+
+const PRUNE_BATCH_SIZE = 5000;
+
 interface SendMessageInput {
   agentId: string;
   messageId: string;
@@ -17,8 +17,30 @@ interface SendMessageInput {
   /**
    * Delivers the message. It awaits `beforeDispatch` immediately before the provider can receive
    * the message; a failure before that call proves nothing was submitted and leaves no receipt.
+   * Returning `"queued"` hands delivery ownership to the queue, so no completed receipt is written
+   * until `complete` is called on dispatch.
    */
-  send: (beforeDispatch: () => Promise<void>) => Promise<void>;
+  send: (beforeDispatch: () => Promise<void>) => Promise<"queued" | void>;
+}
+
+interface AcceptMessageInput {
+  agentId: string;
+  messageId: string;
+  request: unknown;
+  /** Saves the message with its new owner. */
+  admit: () => Promise<void>;
+}
+
+/** The identity `send` and `accept` compare a retried request against. */
+export function fingerprintRequest(request: unknown): string {
+  return digest(request);
+}
+
+export interface LegacyAgentCreation {
+  fingerprint: string;
+  agentId: string;
+  /** `pending` when the daemon stopped before it knew whether the agent was created. */
+  state: "pending" | "completed";
 }
 
 export type DeliveredProbe = (agentId: string, messageId: string) => Promise<boolean> | boolean;
@@ -51,24 +73,91 @@ export function failedTurnReceiptShouldRedrive(
   );
 }
 
+export interface MessageReceiptsOptions {
+  database: DaemonDatabase;
+  /** The JSON receipts of daemons from before `paseo.db`, imported once. */
+  legacyDirectory: string;
+  logger: Logger;
+  /** Resolves an ambiguous pending receipt when the prompt is already in the agent's timeline. */
+  hasDelivered?: DeliveredProbe;
+  /** A completed receipt still delivers again when the failed turn is what the user is retrying. */
+  shouldRedrive?: DeliveredProbe;
+}
+
 /** Owns message delivery receipts; creation is owned by CreationService. */
 export class MessageReceipts {
   private readonly pending = new Map<string, Promise<void>>();
-  constructor(
-    private readonly directory: string,
-    /** Resolves an ambiguous pending receipt when the prompt is already in the agent's timeline. */
-    private readonly hasDelivered?: DeliveredProbe,
-    /** A completed receipt still delivers again when the failed turn is what the user is retrying. */
-    private readonly shouldRedrive?: DeliveredProbe,
-  ) {}
+  private readonly table: MessageReceiptsTable;
+  private readonly lifecycle: ReceiptLifecycle;
+  private readonly hasDelivered?: DeliveredProbe;
+  private readonly shouldRedrive?: DeliveredProbe;
+
+  constructor(options: MessageReceiptsOptions) {
+    const { database, legacyDirectory } = options;
+    const table = new MessageReceiptsTable(database);
+    const logger = options.logger.child({ module: "message-receipts" });
+    this.table = table;
+    this.hasDelivered = options.hasDelivered;
+    this.shouldRedrive = options.shouldRedrive;
+    this.lifecycle = new ReceiptLifecycle({
+      meta: table,
+      legacyDirectory,
+      logger,
+      pruneBatchSize: PRUNE_BATCH_SIZE,
+      prune: (beforeMs, limit) => table.pruneCompleted(beforeMs, limit),
+      importLegacy: (cutoffMs, signal) =>
+        importLegacyReceipts({ directory: legacyDirectory, table, cutoffMs, signal, logger }),
+    });
+  }
+
+  /** Imports older receipts now instead of on the first message. */
+  initialize(): Promise<void> {
+    return this.lifecycle.ready();
+  }
+
+  /** Stops pruning. Call before closing the database. */
+  close(): void {
+    this.lifecycle.close();
+  }
+
+  // COMPAT(agentRequestReceipts): added in v0.8.0, remove after 2027-03-11 once old creation receipts can expire.
+  /** The receipt of an agent created under `idempotencyKey` before creation had its own store. */
+  async findLegacyAgentCreation(idempotencyKey: string): Promise<LegacyAgentCreation | null> {
+    await this.lifecycle.ready();
+    return this.table.get(digest(["create", idempotencyKey]));
+  }
 
   send(input: SendMessageInput): Promise<void> {
-    // Preserve the existing on-disk identity and shape across daemon upgrades.
-    const key = digest(["send", input.agentId, input.messageId]);
-    const previous = this.pending.get(key);
-    const result = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() =>
-      this.sendOnce(key, input),
+    const key = receiptKey(input);
+    return this.exclusive(key, () => this.sendOnce(key, input));
+  }
+
+  /**
+   * Hands a message to an owner that delivers it later. A delivered message is not handed over
+   * again, and no receipt is written until that owner calls `complete`.
+   */
+  accept(input: AcceptMessageInput): Promise<void> {
+    const key = receiptKey(input);
+    return this.exclusive(key, async () => {
+      if (!(await this.isDelivered(key, digest(input.request), input))) await input.admit();
+    });
+  }
+
+  /** Records the delivery of an accepted message, so a client's retry reads as done. */
+  complete(input: { agentId: string; messageId: string; fingerprint: string }): Promise<void> {
+    const { agentId, fingerprint } = input;
+    const key = receiptKey(input);
+    return this.exclusive(key, async () =>
+      this.table.save(key, { fingerprint, agentId, state: "completed" }),
     );
+  }
+
+  /** One operation per message at a time. */
+  private exclusive(key: string, action: () => Promise<void>): Promise<void> {
+    const previous = this.pending.get(key);
+    const result = (previous ? previous.catch(() => undefined) : Promise.resolve())
+      .then(() => this.lifecycle.ready())
+      .then(action);
     this.pending.set(key, result);
     void result
       .finally(() => {
@@ -78,45 +167,44 @@ export class MessageReceipts {
     return result;
   }
 
-  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
-    const file = path.join(this.directory, `${key}.json`);
-    const fingerprint = digest(input.request);
-    const existing = await readReceipt(file);
-    if (existing) {
-      if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
-      if (existing.state === "completed") {
-        if (!this.shouldRedrive || !(await this.shouldRedrive(input.agentId, input.messageId))) {
-          return;
-        }
-        await rm(file, { force: true });
-      } else {
-        // The prompt reached the timeline but the completion write was lost, e.g. to a restart.
-        // Treat it as delivered so a retry does not block the chat or duplicate the prompt.
-        if (this.hasDelivered && (await this.hasDelivered(input.agentId, input.messageId))) {
-          await writeJsonFileAtomic(file, { ...existing, state: "completed" });
-          return;
-        }
-        // A provider may have accepted the message before its receipt was committed.
-        throw new Error("agent_request_outcome_unknown");
+  private async isDelivered(
+    key: string,
+    fingerprint: string,
+    input: { agentId: string; messageId: string },
+  ): Promise<boolean> {
+    const existing = this.table.get(key);
+    if (!existing) return false;
+    if (existing.fingerprint !== fingerprint) throw new Error("agent_request_key_conflict");
+    if (existing.state === "completed") {
+      if (this.shouldRedrive && (await this.shouldRedrive(input.agentId, input.messageId))) {
+        return false;
       }
+      return true;
     }
+    // The prompt reached the timeline but the completion write was lost, e.g. to a restart.
+    // Treat it as delivered so a retry does not block the chat or duplicate the prompt.
+    if (this.hasDelivered && (await this.hasDelivered(input.agentId, input.messageId))) {
+      this.table.save(key, { ...existing, state: "completed" });
+      return true;
+    }
+    // A provider may have accepted the message before its receipt was committed.
+    throw new Error("agent_request_outcome_unknown");
+  }
+
+  private async sendOnce(key: string, input: SendMessageInput): Promise<void> {
+    const fingerprint = digest(input.request);
+    if (await this.isDelivered(key, fingerprint, input)) return;
     const receipt = { fingerprint, agentId: input.agentId };
-    let pending: Promise<void> | null = null;
-    await input.send(() => {
-      pending ??= writeJsonFileAtomic(file, { ...receipt, state: "pending" });
-      return pending;
-    });
-    await writeJsonFileAtomic(file, { ...receipt, state: "completed" });
+    const outcome = await input.send(async () =>
+      this.table.save(key, { ...receipt, state: "pending" }),
+    );
+    if (outcome !== "queued") this.table.save(key, { ...receipt, state: "completed" });
   }
 }
 
-async function readReceipt(file: string): Promise<z.infer<typeof ReceiptSchema> | null> {
-  try {
-    return ReceiptSchema.parse(JSON.parse(await readFile(file, "utf8")));
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-    throw error;
-  }
+// Preserve the existing on-disk identity and shape across daemon upgrades.
+function receiptKey(input: { agentId: string; messageId: string }): string {
+  return digest(["send", input.agentId, input.messageId]);
 }
 
 function digest(value: unknown): string {

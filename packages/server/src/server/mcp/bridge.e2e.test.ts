@@ -1,8 +1,6 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createHostClient } from "@getpaseo/client/node";
 import { createPaseoApi } from "@getpaseo/client";
 import { ConnectedHosts } from "../connected-hosts/index.js";
@@ -31,7 +29,7 @@ describe("McpBridgeManager", () => {
   });
 
   test("bridges a stdio MCP server from another host over the Paseo link", async () => {
-    const home = mkdtempSync(path.join(tmpdir(), "paseo-mcp-bridge-"));
+    const home = createTempDirSync("paseo-mcp-bridge-", { cleanup: "manual" });
     const owner = await createTestPaseoDaemon({
       mcpServers: {
         echo: { type: "stdio", command: process.execPath, args: [fixture] },
@@ -83,12 +81,12 @@ describe("McpBridgeManager", () => {
       await hosts.close();
       await consumer.close();
       await owner.close();
-      rmSync(home, { recursive: true, force: true });
+      removeTempDirSync(home);
     }
   }, 30_000);
 
   test("bridges through an intermediate host with an explicit via", async () => {
-    const home = mkdtempSync(path.join(tmpdir(), "paseo-mcp-bridge-hop-"));
+    const home = createTempDirSync("paseo-mcp-bridge-hop-", { cleanup: "manual" });
     const owner = await createTestPaseoDaemon({
       mcpServers: {
         echo: { type: "stdio", command: process.execPath, args: [fixture] },
@@ -145,7 +143,7 @@ describe("McpBridgeManager", () => {
       await consumer.close();
       await via.close();
       await owner.close();
-      rmSync(home, { recursive: true, force: true });
+      removeTempDirSync(home);
     }
   }, 40_000);
 });

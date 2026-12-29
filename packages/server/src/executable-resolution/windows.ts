@@ -1,12 +1,12 @@
-// eslint-disable-next-line paseo/no-sync-io -- merge: pre-existing synchronous IO
-import { existsSync, readdirSync } from "node:fs";
+import { access, readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 
 interface WindowsFindExecutableOptions {
   enumeratePathCandidates: (name: string) => Promise<string[]>;
   probeExecutable: (executablePath: string, timeoutMs: number) => Promise<boolean>;
-  exists: (path: string) => boolean;
+  exists: (path: string) => boolean | Promise<boolean>;
   localAppData?: string;
+  fallbackDirs?: readonly string[];
   probeTimeoutMs: number;
 }
 
@@ -25,10 +25,10 @@ function enumerateLiteralPathCandidates(executablePath: string): string[] {
   return [executablePath, `${executablePath}.exe`, `${executablePath}.cmd`];
 }
 
-function enumerateWingetPackageCandidates(
+async function enumerateWingetPackageCandidates(
   name: string,
   localAppData: string | undefined,
-): string[] {
+): Promise<string[]> {
   if (!localAppData) {
     return [];
   }
@@ -36,9 +36,8 @@ function enumerateWingetPackageCandidates(
   const wingetPackages = join(localAppData, "Microsoft", "WinGet", "Packages");
   let packageDirs: string[];
   try {
-    packageDirs = readdirSync(wingetPackages, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
+    const entries = await readdir(wingetPackages, { withFileTypes: true });
+    packageDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   } catch {
     return [];
   }
@@ -53,21 +52,38 @@ async function find(input: string, options: WindowsFindExecutableOptions): Promi
   }
 
   const pathCandidates = await options.enumeratePathCandidates(input);
-  const wingetCandidates = enumerateWingetPackageCandidates(
+  const pathMatch = await findFirstProbeable(pathCandidates, options);
+  if (pathMatch) {
+    return pathMatch;
+  }
+
+  const wingetCandidates = await enumerateWingetPackageCandidates(
     input,
     options.localAppData ?? process.env.LOCALAPPDATA,
-  ).filter(options.exists);
-  const claudeDesktopCandidates =
-    input === "claude"
-      ? enumerateClaudeDesktopCandidates(options.localAppData ?? process.env.LOCALAPPDATA).filter(
-          options.exists,
-        )
-      : [];
-
-  return findFirstProbeable(
-    [...pathCandidates, ...wingetCandidates, ...claudeDesktopCandidates],
-    options,
   );
+  const wingetMatch = await findFirstProbeable(wingetCandidates, options);
+  if (wingetMatch) {
+    return wingetMatch;
+  }
+
+  if (input === "claude") {
+    const claudeDesktopCandidates = await enumerateClaudeDesktopCandidates(
+      options.localAppData ?? process.env.LOCALAPPDATA,
+    );
+    const claudeDesktopMatch = await findFirstProbeable(claudeDesktopCandidates, options);
+    if (claudeDesktopMatch) {
+      return claudeDesktopMatch;
+    }
+  }
+
+  if (!options.fallbackDirs?.length) {
+    return null;
+  }
+
+  const fallbackCandidates = options.fallbackDirs.flatMap((dir) =>
+    enumerateLiteralPathCandidates(join(dir, input)),
+  );
+  return findFirstProbeable(fallbackCandidates, options);
 }
 
 async function findFirstProbeable(
@@ -80,7 +96,7 @@ async function findFirstProbeable(
       continue;
     }
     seen.add(candidate);
-    if (!options.exists(candidate)) {
+    if (!(await options.exists(candidate))) {
       continue;
     }
     if (await options.probeExecutable(candidate, options.probeTimeoutMs)) {
@@ -99,7 +115,9 @@ function exists(executablePath: string, options: WindowsExecutableExistsOptions)
   return null;
 }
 
-function enumerateClaudeDesktopCandidates(localAppData: string | undefined): string[] {
+async function enumerateClaudeDesktopCandidates(
+  localAppData: string | undefined,
+): Promise<string[]> {
   if (!localAppData) {
     return [];
   }
@@ -107,7 +125,8 @@ function enumerateClaudeDesktopCandidates(localAppData: string | undefined): str
   const packagesDir = join(localAppData, "Packages");
   let packageDirs: string[];
   try {
-    packageDirs = readdirSync(packagesDir, { withFileTypes: true })
+    const entries = await readdir(packagesDir, { withFileTypes: true });
+    packageDirs = entries
       .filter((entry) => entry.isDirectory() && /^Claude_/i.test(entry.name))
       .map((entry) => entry.name);
   } catch {
@@ -126,9 +145,8 @@ function enumerateClaudeDesktopCandidates(localAppData: string | undefined): str
     );
     let versionDirs: string[];
     try {
-      versionDirs = readdirSync(claudeCodeRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name);
+      const entries = await readdir(claudeCodeRoot, { withFileTypes: true });
+      versionDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     } catch {
       continue;
     }
@@ -136,16 +154,18 @@ function enumerateClaudeDesktopCandidates(localAppData: string | undefined): str
       const versionPath = join(claudeCodeRoot, versionDir);
       let hashDirs: string[];
       try {
-        hashDirs = readdirSync(versionPath, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => entry.name);
+        const entries = await readdir(versionPath, { withFileTypes: true });
+        hashDirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
       } catch {
         continue;
       }
       for (const hashDir of hashDirs) {
         const executablePath = join(versionPath, hashDir, "claude.exe");
-        if (existsSync(executablePath)) {
+        try {
+          await access(executablePath);
           result.push(executablePath);
+        } catch {
+          // Candidate is absent.
         }
       }
     }

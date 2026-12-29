@@ -1,14 +1,60 @@
 import { hasOpenAgentTab, isOpenAgentTabClosed } from "@getpaseo/protocol/agent-labels";
 import { getPortingActivity } from "@/composer/agent-controls/porting-activity";
+import { selectWorkspaceBucket, type SessionAgentIndex } from "@/stores/session-agent-index";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
 import { normalizeWorkspaceOpaqueId } from "@/utils/workspace-identity";
 
+/** The agents another workspace on this host owns. */
+export class ForeignAgentIds {
+  static readonly none = new ForeignAgentIds(new Map(), null, null, new Set());
+
+  private constructor(
+    private readonly agents: ReadonlyMap<string, Agent>,
+    private readonly workspaceId: string | null,
+    /** Replaced whenever an answer drawn from `agents` may have changed. */
+    private readonly ownership: object | null,
+    private readonly fromDetails: ReadonlySet<string>,
+  ) {}
+
+  static forWorkspace(session: AgentVisibilitySession, workspaceId: string): ForeignAgentIds {
+    const { agents, agentDetails, agentIndex } = session;
+    const fromDetails = new Set<string>();
+    for (const agent of agentDetails.values()) {
+      if (!agents.has(agent.id) && isOwnedElsewhere(agent, workspaceId)) {
+        fromDetails.add(agent.id);
+      }
+    }
+    return new ForeignAgentIds(agents, workspaceId, agentIndex.ownership, fromDetails);
+  }
+
+  /** Answered on demand: listing them would walk every agent on the host. */
+  has(agentId: string): boolean {
+    const agent = this.agents.get(agentId);
+    if (!agent) return this.fromDetails.has(agentId);
+    return this.workspaceId !== null && isOwnedElsewhere(agent, this.workspaceId);
+  }
+
+  /** Whether `other` gives the same answers. */
+  equals(other: ForeignAgentIds): boolean {
+    return (
+      this.workspaceId === other.workspaceId &&
+      this.ownership === other.ownership &&
+      setsEqual(this.fromDetails, other.fromDetails)
+    );
+  }
+}
+
+function isOwnedElsewhere(agent: Agent, workspaceId: string): boolean {
+  const ownerId = normalizeWorkspaceOpaqueId(agent.workspaceId);
+  return ownerId !== null && ownerId !== workspaceId;
+}
+
 export interface WorkspaceAgentVisibility {
   activeAgentIds: Set<string>;
   autoOpenAgentIds: Set<string>;
-  foreignAgentIds: Set<string>;
+  foreignAgentIds: ForeignAgentIds;
   /**
    * Agents whose tab was closed on any client. The daemon keeps the label, so
    * every client sees the same closed state and prunes the tab.
@@ -18,6 +64,23 @@ export interface WorkspaceAgentVisibility {
   openedAgentIds: Set<string>;
   /** The close marker's `updatedAt`, used to keep a tab reopened after the close. */
   hiddenAgentUpdatedAtById: Map<string, number>;
+}
+
+interface AgentVisibilitySession {
+  agents: ReadonlyMap<string, Agent>;
+  agentDetails: ReadonlyMap<string, Agent>;
+  agentIndex: SessionAgentIndex;
+}
+
+function emptyVisibility(): WorkspaceAgentVisibility {
+  return {
+    activeAgentIds: new Set(),
+    autoOpenAgentIds: new Set(),
+    foreignAgentIds: ForeignAgentIds.none,
+    hiddenAgentIds: new Set(),
+    openedAgentIds: new Set(),
+    hiddenAgentUpdatedAtById: new Map(),
+  };
 }
 
 function trackAgentTabLabels(input: {
@@ -63,37 +126,22 @@ function isPortPending(input: { serverId: string | undefined; agent: Agent }): b
 
 export function deriveWorkspaceAgentVisibility(input: {
   serverId?: string;
-  sessionAgents: Map<string, Agent> | undefined;
-  agentDetails?: Map<string, Agent> | undefined;
+  session: AgentVisibilitySession | undefined;
   workspaceId: string | null | undefined;
 }): WorkspaceAgentVisibility {
-  const { sessionAgents, agentDetails } = input;
+  const { session } = input;
   const workspaceId = normalizeWorkspaceOpaqueId(input.workspaceId);
-  if ((!sessionAgents && !agentDetails) || !workspaceId) {
-    return {
-      activeAgentIds: new Set<string>(),
-      autoOpenAgentIds: new Set<string>(),
-      foreignAgentIds: new Set<string>(),
-      hiddenAgentIds: new Set<string>(),
-      openedAgentIds: new Set<string>(),
-      hiddenAgentUpdatedAtById: new Map<string, number>(),
-    };
+  if (!workspaceId || !session) {
+    return emptyVisibility();
   }
+  const { agents, agentDetails, agentIndex } = session;
 
   const activeAgentIds = new Set<string>();
-  const autoOpenAgentIds = new Set<string>();
-  const foreignAgentIds = new Set<string>();
+  const autoOpenCandidates: Agent[] = [];
   const hiddenAgentIds = new Set<string>();
   const openedAgentIds = new Set<string>();
   const hiddenAgentUpdatedAtById = new Map<string, number>();
-  for (const agent of sessionAgents?.values() ?? []) {
-    const ownerId = normalizeWorkspaceOpaqueId(agent.workspaceId);
-    if (ownerId !== workspaceId) {
-      if (ownerId) {
-        foreignAgentIds.add(agent.id);
-      }
-      continue;
-    }
+  for (const agent of selectWorkspaceBucket(agentIndex, workspaceId)?.values() ?? []) {
     trackAgentTabLabels({
       agent,
       hiddenAgentIds,
@@ -107,78 +155,85 @@ export function deriveWorkspaceAgentVisibility(input: {
       // even though it already carries the source's historical user messages. The
       // caller navigates to it explicitly once the port finishes.
       const isPendingPort = isPortPending({ serverId: input.serverId, agent });
-      if (shouldAutoOpenAgent({ agent, sessionAgents, agentDetails }) && !isPendingPort) {
-        autoOpenAgentIds.add(agent.id);
+      if (shouldAutoOpenAgent({ agent, agents, agentDetails }) && !isPendingPort) {
+        autoOpenCandidates.push(agent);
       }
     }
   }
-  for (const agent of agentDetails?.values() ?? []) {
-    if (sessionAgents?.has(agent.id)) {
-      continue;
-    }
-    const ownerId = normalizeWorkspaceOpaqueId(agent.workspaceId);
-    if (ownerId && ownerId !== workspaceId) {
-      foreignAgentIds.add(agent.id);
-    }
+  // Tabs open in the order their agents were created, so a workspace's first agent stays first.
+  autoOpenCandidates.sort(compareAgentsByCreation);
+  const autoOpenAgentIds = new Set<string>();
+  for (const agent of autoOpenCandidates) {
+    autoOpenAgentIds.add(agent.id);
   }
   return {
     activeAgentIds,
     autoOpenAgentIds,
-    foreignAgentIds,
+    foreignAgentIds: ForeignAgentIds.forWorkspace(session, workspaceId),
     hiddenAgentIds,
     openedAgentIds,
     hiddenAgentUpdatedAtById,
   };
 }
 
+function compareAgentsByCreation(a: Agent, b: Agent): number {
+  return a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+}
+
 function shouldAutoOpenAgent(input: {
   agent: Agent;
-  sessionAgents: Map<string, Agent> | undefined;
-  agentDetails: Map<string, Agent> | undefined;
+  agents: ReadonlyMap<string, Agent>;
+  agentDetails: ReadonlyMap<string, Agent>;
 }): boolean {
-  const { agent, sessionAgents, agentDetails } = input;
+  const { agent, agents, agentDetails } = input;
   if (agent.background) {
     return false;
   }
   const parentAgent = agent.parentAgentId
-    ? (sessionAgents?.get(agent.parentAgentId) ?? agentDetails?.get(agent.parentAgentId))
+    ? (agents.get(agent.parentAgentId) ?? agentDetails.get(agent.parentAgentId))
     : undefined;
   return isWorkspaceRootAgent(agent, parentAgent);
 }
 
 interface AgentMapsSnapshot {
-  sessions: Record<
-    string,
-    { agents: Map<string, Agent>; agentDetails: Map<string, Agent> } | undefined
-  >;
+  sessions: Record<string, AgentVisibilitySession | undefined>;
 }
 
-// Session-store selectors run on every store update, including every stream tick, which
-// leaves the agent maps untouched. Reuse the previous result until either map changes, and
-// keep it when a recompute yields the same sets so the hook's equality check stays O(1).
+// Session-store selectors run on every store update. Recompute only when this workspace's agents,
+// the host's agent ownership or the fetched details change, and keep the previous result when a
+// recompute yields the same answer so the hook's equality check stays O(1).
 export function createWorkspaceAgentVisibilitySelector(input: {
   serverId: string;
   workspaceId: string | null | undefined;
 }): (state: AgentMapsSnapshot) => WorkspaceAgentVisibility {
-  let previousAgents: Map<string, Agent> | undefined;
-  let previousAgentDetails: Map<string, Agent> | undefined;
+  const workspaceId = normalizeWorkspaceOpaqueId(input.workspaceId);
+  let previousBucket: ReadonlyMap<string, Agent> | undefined;
+  let previousOwnership: object | undefined;
+  let previousAgentDetails: ReadonlyMap<string, Agent> | undefined;
   let previousVisibility: WorkspaceAgentVisibility | null = null;
 
   return (state) => {
     const session = state.sessions[input.serverId];
-    const agents = session?.agents;
+    const bucket =
+      session && workspaceId ? selectWorkspaceBucket(session.agentIndex, workspaceId) : undefined;
+    const ownership = session?.agentIndex.ownership;
     const agentDetails = session?.agentDetails;
-    if (previousVisibility && agents === previousAgents && agentDetails === previousAgentDetails) {
+    if (
+      previousVisibility &&
+      bucket === previousBucket &&
+      ownership === previousOwnership &&
+      agentDetails === previousAgentDetails
+    ) {
       return previousVisibility;
     }
 
     const visibility = deriveWorkspaceAgentVisibility({
       serverId: input.serverId,
-      sessionAgents: agents,
-      agentDetails,
-      workspaceId: input.workspaceId,
+      session,
+      workspaceId,
     });
-    previousAgents = agents;
+    previousBucket = bucket;
+    previousOwnership = ownership;
     previousAgentDetails = agentDetails;
     if (!previousVisibility || !workspaceAgentVisibilityEqual(previousVisibility, visibility)) {
       previousVisibility = visibility;
@@ -191,14 +246,17 @@ export function buildWorkspaceTabSnapshot(input: {
   agentVisibility: WorkspaceAgentVisibility;
   agentsHydrated: boolean;
   terminalsHydrated: boolean;
+  terminalsSettled?: boolean;
   knownTerminalIds: Iterable<string>;
   standaloneTerminalIds: Iterable<string>;
+  pendingTerminalIds?: Iterable<string>;
   hasActivePendingTerminalCreate: boolean;
   hasActivePendingDraftCreate: boolean;
 }): WorkspaceTabSnapshot {
   return {
     agentsHydrated: input.agentsHydrated,
     terminalsHydrated: input.terminalsHydrated,
+    ...(input.terminalsSettled !== undefined ? { terminalsSettled: input.terminalsSettled } : {}),
     activeAgentIds: input.agentVisibility.activeAgentIds,
     autoOpenAgentIds: input.agentVisibility.autoOpenAgentIds,
     foreignAgentIds: input.agentVisibility.foreignAgentIds,
@@ -207,6 +265,7 @@ export function buildWorkspaceTabSnapshot(input: {
     hiddenAgentUpdatedAtById: input.agentVisibility.hiddenAgentUpdatedAtById,
     knownTerminalIds: input.knownTerminalIds,
     standaloneTerminalIds: input.standaloneTerminalIds,
+    ...(input.pendingTerminalIds ? { pendingTerminalIds: input.pendingTerminalIds } : {}),
     hasActivePendingTerminalCreate: input.hasActivePendingTerminalCreate,
     hasActivePendingDraftCreate: input.hasActivePendingDraftCreate,
   };
@@ -220,7 +279,7 @@ export function workspaceAgentVisibilityEqual(
     a === b ||
     (setsEqual(a.activeAgentIds, b.activeAgentIds) &&
       setsEqual(a.autoOpenAgentIds, b.autoOpenAgentIds) &&
-      setsEqual(a.foreignAgentIds, b.foreignAgentIds) &&
+      a.foreignAgentIds.equals(b.foreignAgentIds) &&
       setsEqual(a.hiddenAgentIds, b.hiddenAgentIds) &&
       setsEqual(a.openedAgentIds, b.openedAgentIds) &&
       mapsEqual(a.hiddenAgentUpdatedAtById, b.hiddenAgentUpdatedAtById))
@@ -239,7 +298,7 @@ function mapsEqual(a: Map<string, number>, b: Map<string, number>): boolean {
   return true;
 }
 
-function setsEqual(a: Set<string>, b: Set<string>): boolean {
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) {
     return false;
   }

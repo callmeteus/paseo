@@ -22,6 +22,18 @@ export class ProviderOptionsValidationError extends Error {
   }
 }
 
+export class LaunchWrapUnsupportedError extends Error {
+  readonly code = "launch_wrap_unsupported" as const;
+
+  constructor(
+    readonly provider: string,
+    reason?: string,
+  ) {
+    super(reason ?? `Provider '${provider}' cannot run a session behind a launch wrap`);
+    this.name = "LaunchWrapUnsupportedError";
+  }
+}
+
 export class ToolPolicyUnsupportedError extends Error {
   readonly code = "tool_policy_unsupported" as const;
 
