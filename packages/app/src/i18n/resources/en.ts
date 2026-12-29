@@ -1869,6 +1869,15 @@ export const en = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "Update ready",
+        description: "Restart the app to apply the downloaded update.",
+        restart: "Restart",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "Minimize window",
@@ -3380,6 +3389,25 @@ export const en = {
         checking: "Checking...",
         alertTitle: "Error",
         alertMessage: "Unable to open the update confirmation dialog.",
+      },
+      otaChannel: {
+        label: "Channel",
+        description:
+          "Stable follows main. Nightly is the daily develop build. Homolog follows every push to develop.",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "App updates",
+        embedded: "Embedded in the APK",
+        readyToRestart: "Ready to restart",
+        upToDate: "Up to date",
+        check: "Check",
+        checking: "Checking...",
+        downloading: "Downloading...",
+        restart: "Restart to update",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

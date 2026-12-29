@@ -1896,6 +1896,15 @@ export const fr: TranslationResources = {
       commandPlaceholder: "Saisissez une commande, ou laissez vide pour un terminal vierge",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "Mise à jour prête",
+        description: "Redémarrez l’application pour appliquer la mise à jour téléchargée.",
+        restart: "Redémarrer",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "Réduire la fenêtre",
@@ -3296,6 +3305,25 @@ export const fr: TranslationResources = {
         checking: "Vérification…",
         alertTitle: "Erreur",
         alertMessage: "Impossible d’ouvrir la boîte de dialogue de confirmation de mise à jour.",
+      },
+      otaChannel: {
+        label: "Canal",
+        description:
+          "Stable suit main. Nightly est la build quotidienne de develop. Homolog suit chaque push sur develop.",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "Mises à jour de l’application",
+        embedded: "Intégrée à l’APK",
+        readyToRestart: "Prête à redémarrer",
+        upToDate: "À jour",
+        check: "Vérifier",
+        checking: "Vérification…",
+        downloading: "Téléchargement…",
+        restart: "Redémarrer pour mettre à jour",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

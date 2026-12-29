@@ -1864,6 +1864,15 @@ export const ko: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "업데이트 준비됨",
+        description: "다운로드한 업데이트를 적용하려면 앱을 다시 시작하세요.",
+        restart: "다시 시작",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "창 최소화",
@@ -3242,6 +3251,25 @@ export const ko: TranslationResources = {
         checking: "확인 중...",
         alertTitle: "오류",
         alertMessage: "업데이트 확인 대화 상자를 열 수 없습니다.",
+      },
+      otaChannel: {
+        label: "채널",
+        description:
+          "Stable은 main을 따릅니다. Nightly는 develop의 일일 빌드입니다. Homolog는 develop에 대한 모든 푸시를 따릅니다.",
+        stable: "안정 (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "앱 업데이트",
+        embedded: "APK에 포함됨",
+        readyToRestart: "다시 시작할 준비됨",
+        upToDate: "최신 상태",
+        check: "확인",
+        checking: "확인 중...",
+        downloading: "다운로드 중...",
+        restart: "다시 시작하여 업데이트",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

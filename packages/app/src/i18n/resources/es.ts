@@ -1898,6 +1898,15 @@ export const es: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "Actualización lista",
+        description: "Reinicia la aplicación para aplicar la actualización descargada.",
+        restart: "Reiniciar",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "Minimizar ventana",
@@ -3292,6 +3301,25 @@ export const es: TranslationResources = {
         checking: "De cheques...",
         alertTitle: "Error",
         alertMessage: "No se puede abrir el cuadro de diálogo de confirmación de actualización.",
+      },
+      otaChannel: {
+        label: "Canal",
+        description:
+          "Stable sigue main. Nightly es la compilación diaria de develop. Homolog sigue cada push a develop.",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "Actualizaciones de la aplicación",
+        embedded: "Incluida en el APK",
+        readyToRestart: "Lista para reiniciar",
+        upToDate: "Actualizada",
+        check: "Comprobar",
+        checking: "Comprobando...",
+        downloading: "Descargando...",
+        restart: "Reiniciar para actualizar",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

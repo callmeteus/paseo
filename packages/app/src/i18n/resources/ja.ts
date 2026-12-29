@@ -1875,6 +1875,15 @@ export const ja: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "更新の準備ができました",
+        description: "ダウンロードした更新を適用するには、アプリを再起動してください。",
+        restart: "再起動",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "ウィンドウを最小化",
@@ -3257,6 +3266,25 @@ export const ja: TranslationResources = {
         checking: "確認中...",
         alertTitle: "エラー",
         alertMessage: "更新確認ダイアログを開けません。",
+      },
+      otaChannel: {
+        label: "チャンネル",
+        description:
+          "Stable は main を追跡します。Nightly は develop の日次ビルドです。Homolog は develop へのすべての push を追跡します。",
+        stable: "安定版 (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "アプリの更新",
+        embedded: "APK に同梱",
+        readyToRestart: "再起動の準備完了",
+        upToDate: "最新の状態です",
+        check: "確認",
+        checking: "確認中...",
+        downloading: "ダウンロード中...",
+        restart: "再起動して更新",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

@@ -12,7 +12,11 @@ Forgejo Actions does not fire reliably on mirror sync. Workflows are started by:
 - `gitops-webhook` (in `techtail/infra`) dispatching them through the
   Forgejo API when GitHub receives a push;
 - a manual `workflow_dispatch` in the Forgejo UI;
-- `nightly.yml`, which uses a `schedule` cron and always checks out `develop`.
+- `nightly.yml`, which uses a `schedule` cron and always checks out `develop`;
+- `android-ota.yml`, which uses a `schedule` cron to publish the `nightly`
+  Android OTA channel from `develop`. `gitops-webhook` must also dispatch it
+  with `homolog` on `develop` pushes and `stable` on `main` pushes. See
+  [android-ota.md](android-ota.md).
 
 `merge_group` and required status checks are GitHub-only and have no Forgejo
 equivalent. Do not reintroduce them.
@@ -21,12 +25,13 @@ equivalent. Do not reintroduce them.
 
 These Forgejo repo secrets are required:
 
-| Secret                   | Used for                                                        |
-| ------------------------ | --------------------------------------------------------------- |
-| `GTI_CI_APP_ID`          | GitHub App ID (`gti-ci`, stored in Vault `secret/infra/gti-ci`) |
-| `GTI_CI_APP_PRIVATE_KEY` | GitHub App private key (same Vault path)                        |
-| `CLOUDFLARE_API_TOKEN`   | Web/website/relay deploys                                       |
-| `CLOUDFLARE_ACCOUNT_ID`  | Web/website/relay deploys                                       |
+| Secret                   | Used for                                                                |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `GTI_CI_APP_ID`          | GitHub App ID (`gti-ci`, stored in Vault `secret/infra/gti-ci`)         |
+| `GTI_CI_APP_PRIVATE_KEY` | GitHub App private key (same Vault path)                                |
+| `CLOUDFLARE_API_TOKEN`   | Web/website/relay deploys                                               |
+| `CLOUDFLARE_ACCOUNT_ID`  | Web/website/relay deploys                                               |
+| `PASEO_OTA_SIGNING_KEY`  | Android OTA manifest signing (PEM; Vault next to `secret/infra/gti-ci`) |
 
 Each job that talks to GitHub starts with `actions/create-github-app-token`,
 which exchanges the two App secrets for a short-lived installation token. The
@@ -51,7 +56,8 @@ only, so it does not build macOS or Windows desktop packages. APK jobs use a
 manually. It builds the Linux desktop packages, builds an Android APK with
 `npm run build:apk:arm64` inside an Android container, then deletes and recreates
 the `nightly` GitHub release with the latest artifacts. The release is marked
-prerelease and is not a stable channel.
+prerelease and is not a stable channel. The matching Android JS update is
+published by `android-ota.yml`; see [android-ota.md](android-ota.md).
 
 ## Homolog
 
@@ -84,4 +90,5 @@ See [hub.md](hub.md) for the matching Hub checkout pull.
 
 `node --test scripts/ci-workflow.test.mjs` checks that every Forgejo workflow
 is dispatchable, uses the Linux runner, keeps GitHub Releases on `GH_TOKEN`,
-and that the nightly still builds both targets.
+that the nightly still builds both targets, and that `android-ota.yml`
+publishes `nightly` on the schedule.

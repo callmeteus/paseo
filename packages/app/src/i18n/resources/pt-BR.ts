@@ -1890,6 +1890,15 @@ export const ptBR: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "Atualização pronta",
+        description: "Reinicie o app para aplicar a atualização baixada.",
+        restart: "Reiniciar",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "Minimizar janela",
@@ -3291,6 +3300,25 @@ export const ptBR: TranslationResources = {
         checking: "Verificando...",
         alertTitle: "Erro",
         alertMessage: "Não foi possível abrir o diálogo de confirmação da atualização.",
+      },
+      otaChannel: {
+        label: "Canal",
+        description:
+          "Stable acompanha a main. Nightly é o build diário da develop. Homologação acompanha cada push na develop.",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homologação (develop)",
+      },
+      otaUpdates: {
+        label: "Atualizações do app",
+        embedded: "Versão que veio no APK",
+        readyToRestart: "Pronto para reiniciar",
+        upToDate: "Atualizado",
+        check: "Verificar",
+        checking: "Verificando...",
+        downloading: "Baixando...",
+        restart: "Reiniciar para atualizar",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

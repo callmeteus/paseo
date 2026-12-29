@@ -88,6 +88,30 @@ test("GitHub access uses the gti-ci App, never a personal PAT", () => {
   }
   assert.match(workflow("desktop-release.yml"), /actions\/create-github-app-token/);
   assert.match(workflow("nightly.yml"), /actions\/create-github-app-token/);
+  assert.match(workflow("android-ota.yml"), /actions\/create-github-app-token/);
+  assert.match(
+    workflow("android-ota.yml"),
+    /GH_TOKEN: \$\{\{ steps\.app-token\.outputs\.token \}\}/,
+  );
+});
+
+test("android OTA publishes nightly from develop on the daily schedule", () => {
+  const source = workflow("android-ota.yml");
+  assert.match(source, /^\s+schedule:/m);
+  assert.match(source, /cron: "0 2 \* \* \*"/);
+  assert.match(source, /channel=nightly/);
+  assert.match(source, /ref=develop/);
+  assert.match(source, /publish-android-update\.mjs --channel "\$CHANNEL"/);
+  assert.match(source, /INPUT_CHANNEL: \$\{\{ inputs\.channel \}\}/);
+  assert.match(source, /INPUT_REF: \$\{\{ inputs\.ref \}\}/);
+  assert.match(source, /EVENT_NAME: \$\{\{ github\.event_name \}\}/);
+  assert.match(source, /stable\|nightly\|homolog/);
+  assert.match(source, /case "\$INPUT_CHANNEL"/);
+  assert.doesNotMatch(source, /channel="\$\{\{/);
+  assert.match(source, /PASEO_OTA_SIGNING_KEY: \$\{\{ secrets\.PASEO_OTA_SIGNING_KEY \}\}/);
+  assert.match(source, /PASEO_OTA_BRANCH: \$\{\{ steps\.target\.outputs\.ref \}\}/);
+  assert.doesNotMatch(source, /PASEO_OTA_URL/);
+  assert.match(source, /cancel-in-progress: false/);
 });
 
 test("published npm packages declare and ship the repository license", () => {

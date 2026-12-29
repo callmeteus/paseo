@@ -1853,6 +1853,15 @@ export const ar: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "التحديث جاهز",
+        description: "أعد تشغيل التطبيق لتطبيق التحديث الذي تم تنزيله.",
+        restart: "إعادة التشغيل",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "تصغير النافذة",
@@ -3257,6 +3266,25 @@ export const ar: TranslationResources = {
         checking: "جارٍ التحقق...",
         alertTitle: "خطأ",
         alertMessage: "غير قادر على فتح مربع حوار تأكيد التحديث.",
+      },
+      otaChannel: {
+        label: "القناة",
+        description:
+          "Stable يتتبع main. Nightly هو البناء اليومي لـ develop. Homolog يتتبع كل دفع إلى develop.",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "تحديثات التطبيق",
+        embedded: "مضمّن في ملف APK",
+        readyToRestart: "جاهز لإعادة التشغيل",
+        upToDate: "محدّث",
+        check: "تحقق",
+        checking: "جارٍ التحقق...",
+        downloading: "جارٍ التنزيل...",
+        restart: "أعد التشغيل للتحديث",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

@@ -9,6 +9,7 @@ const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const { getNativeReleaseVersion } = require("./native-release-version");
+const otaConfig = require("./ota-config.js");
 const appVariant = process.env.APP_VARIANT ?? "production";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
@@ -97,6 +98,23 @@ const variants = {
 
 const variant = variants[appVariant] ?? variants.production;
 const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
+// F-Droid and store builds do not receive OTA.
+const otaEnabled =
+  otaConfig.updateUrl !== "" &&
+  appVariant === "production" &&
+  process.env.PASEO_OTA_BUILD === "1" &&
+  !isFdroidBuild;
+const updates = otaEnabled
+  ? {
+      enabled: true,
+      url: otaConfig.updateUrl,
+      checkAutomatically: "ON_LOAD",
+      fallbackToCacheTimeout: 0,
+      requestHeaders: { [otaConfig.channelHeader]: otaConfig.defaultChannel },
+      codeSigningCertificate: otaConfig.codeSigningCertificatePath,
+      codeSigningMetadata: { keyid: otaConfig.codeSigningKeyId, alg: "rsa-v1_5-sha256" },
+    }
+  : { enabled: false };
 
 export default {
   expo: {
@@ -108,6 +126,8 @@ export default {
     scheme: "paseo",
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
+    runtimeVersion: { policy: "fingerprint" },
+    updates,
     ios: {
       supportsTablet: true,
       infoPlist: {

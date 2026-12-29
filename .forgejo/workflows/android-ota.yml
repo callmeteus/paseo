@@ -1,0 +1,98 @@
+name: Android OTA
+
+# Paseo's Forgejo repo is a read-only pull mirror of GitHub, so push events do
+# not trigger workflows here. gitops-webhook dispatch or a schedule starts this
+# job, which publishes a signed JS update to a rolling GitHub release.
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "OTA channel to publish"
+        required: true
+        type: choice
+        options:
+          - stable
+          - nightly
+          - homolog
+      ref:
+        description: "Git ref to publish. Defaults to main for stable and develop otherwise."
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: android-ota-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+  cancel-in-progress: false
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+  GH_REPO: callmeteus/paseo
+
+jobs:
+  publish:
+    name: Publish Android OTA
+    runs-on: docker
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.GTI_CI_APP_ID }}
+          private-key: ${{ secrets.GTI_CI_APP_PRIVATE_KEY }}
+
+      - name: Resolve channel and ref
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            echo "channel=nightly" >> "$GITHUB_OUTPUT"
+            echo "ref=develop" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$INPUT_CHANNEL" in
+            stable|nightly|homolog) ;;
+            *)
+              echo "Invalid channel: $INPUT_CHANNEL" >&2
+              exit 1
+              ;;
+          esac
+          ref="$INPUT_REF"
+          if [[ -z "$ref" ]]; then
+            if [[ "$INPUT_CHANNEL" == "stable" ]]; then
+              ref=main
+            else
+              ref=develop
+            fi
+          fi
+          echo "channel=$INPUT_CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: node scripts/npm-retry.mjs ci
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.app-token.outputs.token }}
+
+      - name: Install GitHub CLI
+        run: apt-get update && apt-get install -y gh
+
+      - name: Publish Android update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: callmeteus/paseo
+          PASEO_OTA_SIGNING_KEY: ${{ secrets.PASEO_OTA_SIGNING_KEY }}
+          CHANNEL: ${{ steps.target.outputs.channel }}
+          PASEO_OTA_BRANCH: ${{ steps.target.outputs.ref }}
+        run: node scripts/ota/publish-android-update.mjs --channel "$CHANNEL"

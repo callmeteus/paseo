@@ -104,7 +104,8 @@ npm run dev:ios         # Build/install the iOS development app
 flag. These builds keep the production package ID (`sh.paseo`) and release optimizations. Use this APK for
 personal dogfooding. Android system-trace spans require the separate `PASEO_PROFILE_BUILD=1` flag;
 watchdog recording does not send duplicate spans to that sink by default. Normal store/release
-workflows leave diagnostics disabled.
+workflows leave diagnostics disabled. JavaScript updates for an installed APK are in
+[android-ota.md](android-ota.md).
 
 The older `android`, `android:development`, and `ios` commands remain aliases for development.
 `android:production` still builds and installs a release through Expo; use `build:apk` when you

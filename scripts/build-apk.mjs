@@ -1,7 +1,8 @@
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { androidReleaseEnv } from "./android-release-env.mjs";
 
 const target = process.argv[2] ?? "universal";
 const architectures = {
@@ -14,17 +15,7 @@ if (!architectures) {
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const app = path.join(root, "packages/app");
-const env = {
-  ...process.env,
-  APP_VARIANT: "production",
-  PASEO_WATCHDOG_BUILD: "1",
-  PASEO_DIAGNOSTIC_BUILD_TIME: new Date().toISOString(),
-  PASEO_DIAGNOSTIC_REVISION:
-    execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim() +
-    (execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim()
-      ? "-dirty"
-      : ""),
-};
+const env = androidReleaseEnv({ root });
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
   if (result.error) throw result.error;

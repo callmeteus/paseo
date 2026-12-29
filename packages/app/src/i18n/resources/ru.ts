@@ -1880,6 +1880,15 @@ export const ru: TranslationResources = {
         "Введите команду или оставьте поле пустым, чтобы открыть терминал без запуска команды",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "Обновление готово",
+        description: "Перезапустите приложение, чтобы применить загруженное обновление.",
+        restart: "Перезапустить",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "Свернуть окно",
@@ -3276,6 +3285,25 @@ export const ru: TranslationResources = {
         checking: "Проверка...",
         alertTitle: "Ошибка",
         alertMessage: "Не удалось открыть диалог подтверждения обновления.",
+      },
+      otaChannel: {
+        label: "Канал",
+        description:
+          "Stable следует за main. Nightly — ежедневная сборка develop. Homolog следует за каждым push в develop.",
+        stable: "Стабильный (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "Обновления приложения",
+        embedded: "Встроено в APK",
+        readyToRestart: "Готово к перезапуску",
+        upToDate: "Актуальная версия",
+        check: "Проверить",
+        checking: "Проверка...",
+        downloading: "Загрузка...",
+        restart: "Перезапустить для обновления",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

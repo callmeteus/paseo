@@ -1840,6 +1840,15 @@ export const zhCN: TranslationResources = {
       commandPlaceholder: "Run a command, or leave empty for a blank terminal",
     },
   },
+  ota: {
+    updates: {
+      callout: {
+        title: "更新已就绪",
+        description: "重新启动应用以应用已下载的更新。",
+        restart: "重新启动",
+      },
+    },
+  },
   desktop: {
     windowControls: {
       minimize: "最小化窗口",
@@ -3188,6 +3197,25 @@ export const zhCN: TranslationResources = {
         checking: "正在检查...",
         alertTitle: "错误",
         alertMessage: "无法打开更新确认对话框。",
+      },
+      otaChannel: {
+        label: "通道",
+        description:
+          "Stable 跟随 main。Nightly 是 develop 的每日构建。Homolog 跟随 develop 的每次推送。",
+        stable: "Stable (main)",
+        nightly: "Nightly",
+        homolog: "Homolog (develop)",
+      },
+      otaUpdates: {
+        label: "应用更新",
+        embedded: "内置于 APK",
+        readyToRestart: "可重新启动",
+        upToDate: "已是最新",
+        check: "检查",
+        checking: "正在检查...",
+        downloading: "正在下载...",
+        restart: "重新启动以更新",
+        runtime: "Runtime {{runtime}}",
       },
     },
     appearance: {

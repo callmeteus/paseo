@@ -19,6 +19,7 @@ ci:
   - ".github/actions/**"
   - ".forgejo/workflows/ci.yml"
   - ".forgejo/workflows/nightly.yml"
+  - ".forgejo/workflows/android-ota.yml"
   - "scripts/forgejo-ci-paths.mjs"
 
 format:
