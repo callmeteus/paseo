@@ -66,6 +66,7 @@ export function asAgentManager(stub: {
     reconcilePendingProviderSwitch: async () => undefined,
     waitForAgentClose: async () => undefined,
     queryLiveAgentCommands: async () => ({ kind: "unavailable" as const }),
+    assertProviderEnabled: () => {},
     ...stub,
   });
 }
@@ -86,6 +87,7 @@ export function asAgentStorage(stub: {
         selected.has(record.workspaceId ?? ""),
       );
     },
+    archivedAgentUpdates: async () => [],
     lastUserMessageAtByWorkspace: async () => new Map<string, string>(),
     listIdsByPrefix: async () => [],
     listIdsByTitle: async () => [],

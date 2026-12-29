@@ -923,6 +923,7 @@ async function assemblePaseoDaemon({
     authenticationOptions: dependencies.authenticationOptions,
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
+      hasStoredAgent: async (id) => (await agentStorage.get(id)) !== null,
       usageSession: (id) => agentManager.usageSession(id),
       usageProviders: () => providerSnapshotManager.listUsageProviders(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
@@ -2359,7 +2360,10 @@ async function assemblePaseoDaemon({
       const cwd = path.join(config.paseoHome, "workspaces", workspaceId);
       await mkdir(cwd, { recursive: true });
       const displayName = title?.trim() || "Chat";
-      const project = await workspaceProvisioning.findOrCreateProjectForDirectory(cwd, displayName);
+      const project = await workspaceProvisioning.createProjectForVirtualWorkspace(
+        cwd,
+        displayName,
+      );
       const workspace = await workspaceProvisioning.createWorkspaceForDirectory(
         cwd,
         title,

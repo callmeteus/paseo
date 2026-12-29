@@ -127,6 +127,19 @@ export class AgentDirectoryReplica {
     for (const [agentId, agent] of this.observedAgents) {
       merged.set(agentId, agent);
     }
+    // The live store can hold a running turn the replica has not observed yet.
+    // An empty or stale cache restore must keep that state so the later
+    // directory snapshot can still see running → idle and drain the queue.
+    const sessionAgents = useSessionStore.getState().sessions[this.serverId]?.agents;
+    if (sessionAgents) {
+      for (const [agentId, agent] of sessionAgents) {
+        const cachedOrObserved = merged.get(agentId);
+        merged.set(
+          agentId,
+          cachedOrObserved ? acceptAgentDirectoryUpdate(agent, cachedOrObserved) : agent,
+        );
+      }
+    }
     this.observedAgents = merged;
     this.members.clear();
     for (const agentId of merged.keys()) {

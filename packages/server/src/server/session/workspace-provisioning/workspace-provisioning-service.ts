@@ -124,6 +124,10 @@ export interface WorkspaceProvisioningService {
     cwd: string,
     displayName?: string,
   ): Promise<PersistedProjectRecord>;
+  createProjectForVirtualWorkspace(
+    cwd: string,
+    displayName?: string,
+  ): Promise<PersistedProjectRecord>;
   ensureWorkspaceRecordUnarchived(
     workspace: PersistedWorkspaceRecord,
     archivedAt?: string | null,
@@ -315,14 +319,11 @@ export function createWorkspaceProvisioningService(deps: {
     }
   }
 
-  async function findOrCreateProjectForDirectory(
+  async function createProjectRecordForDirectory(
     cwd: string,
     displayName?: string,
   ): Promise<PersistedProjectRecord> {
     const rootPath = resolve(cwd);
-    if (resolveManagedWorkspaceScope(rootPath, deps.paseoHome)) {
-      throw new Error("Cannot add a Paseo-managed workspace directory as a project");
-    }
     const checkout = await workspaceGitService.getCheckout(rootPath);
     const timestamp = new Date().toISOString();
     return projectRegistry.getOrCreateActiveByRoot({
@@ -338,6 +339,29 @@ export function createWorkspaceProvisioningService(deps: {
       }),
       timestamp,
     });
+  }
+
+  async function findOrCreateProjectForDirectory(
+    cwd: string,
+    displayName?: string,
+  ): Promise<PersistedProjectRecord> {
+    const rootPath = resolve(cwd);
+    if (resolveManagedWorkspaceScope(rootPath, deps.paseoHome)) {
+      throw new Error("Cannot add a Paseo-managed workspace directory as a project");
+    }
+    return createProjectRecordForDirectory(rootPath, displayName);
+  }
+
+  /**
+   * Virtual workspaces live under `$PASEO_HOME/workspaces/<id>` and still own a
+   * project named after the chat. User-facing project creation keeps rejecting
+   * those folders.
+   */
+  async function createProjectForVirtualWorkspace(
+    cwd: string,
+    displayName?: string,
+  ): Promise<PersistedProjectRecord> {
+    return createProjectRecordForDirectory(cwd, displayName);
   }
 
   async function requireActiveProject(projectId: string): Promise<PersistedProjectRecord> {
@@ -922,6 +946,7 @@ export function createWorkspaceProvisioningService(deps: {
     createWorkspaceForManagedDirectory,
     createWorkspaceForWorktree,
     findOrCreateProjectForDirectory,
+    createProjectForVirtualWorkspace,
     ensureWorkspaceRecordUnarchived,
   };
 }

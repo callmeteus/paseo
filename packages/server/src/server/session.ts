@@ -302,6 +302,7 @@ import { DaemonStateGuard } from "./daemon-state-guard.js";
 import { findWorkspaceIdForPath } from "./resolve-workspace-id-for-path.js";
 import {
   resolveProjectDisplayName,
+  resolveWorkspaceDisplayName,
   resolveWorkspaceName,
   type PersistedProjectRecord,
   type PersistedWorkspaceRecord,
@@ -1981,6 +1982,7 @@ export class Session {
       workspaceRegistry: this.workspaceRegistry,
       listAgentPayloads: (workspaceIds) =>
         this.listAgentPayloads({ workspaceIds, includeBackground: true, includeAncestors: true }),
+      archivedAgentUpdates: (ids) => this.agentStorage.archivedAgentUpdates(ids),
       workspaceLastUserMessageTimes: (workspaceIds) =>
         this.agentDirectory.workspaceLastUserMessageTimes(workspaceIds),
       listProviderSubagentActivity: async () => this.agentManager.listProviderSubagentActivity(),
@@ -3425,7 +3427,7 @@ export class Session {
     return {
       projectKey: project.projectId,
       projectName: resolveProjectDisplayName(project),
-      workspaceName: await this.workspaceDescriptorName(workspace, workspace.displayName),
+      workspaceName: resolveWorkspaceDisplayName(workspace),
       checkout,
     };
   }
@@ -3509,8 +3511,16 @@ export class Session {
           },
           "agent.session.inbound",
         );
-      if (!(await this.authorizeInboundRequest(msg))) {
+      if (!this.allowInboundRequest(msg)) {
         return;
+      }
+      // Permission denials stay synchronous so a subscribe request registers
+      // before the handler awaits. Remote-tool and scoped sessions still need
+      // the extra async checks.
+      if (this.remoteToolSource || (this.authorization.hasScope() && needsScopeCheck(msg))) {
+        if (!(await this.authorizeInboundRequest(msg))) {
+          return;
+        }
       }
       try {
         if (isAuthenticationRequest(msg)) await this.authenticationSession.handle(msg, source);
@@ -4338,26 +4348,31 @@ export class Session {
     );
   }
 
-  private async authorizeInboundRequest(msg: SessionInboundMessage): Promise<boolean> {
+  private allowInboundRequest(msg: SessionInboundMessage): boolean {
     const accessCheck = this.authorization.checkInbound(msg);
-    if (!accessCheck.allowed) {
-      const requestId = sessionRequestId(msg);
-      this.emitAccessDenied({
-        operation: msg.type,
-        requirement: requirementFromPermissionRequirement(accessCheck.requirement),
-        reason: `Session is not authorized for ${msg.type}`,
+    if (accessCheck.allowed) return true;
+    const requestId = sessionRequestId(msg);
+    this.emitAccessDenied({
+      operation: msg.type,
+      requirement: requirementFromPermissionRequirement(accessCheck.requirement),
+      reason: `Session is not authorized for ${msg.type}`,
+    });
+    if (requestId) {
+      this.emit({
+        type: "rpc_error",
+        payload: {
+          requestId,
+          requestType: msg.type,
+          error: `Session is not authorized for ${msg.type}`,
+          code: msg.type.startsWith("hosts.") ? "permission_denied" : "access_denied",
+        },
       });
-      if (requestId) {
-        this.emit({
-          type: "rpc_error",
-          payload: {
-            requestId,
-            requestType: msg.type,
-            error: `Session is not authorized for ${msg.type}`,
-            code: msg.type.startsWith("hosts.") ? "permission_denied" : "access_denied",
-          },
-        });
-      }
+    }
+    return false;
+  }
+
+  private async authorizeInboundRequest(msg: SessionInboundMessage): Promise<boolean> {
+    if (!this.allowInboundRequest(msg)) {
       return false;
     }
     if (this.remoteToolSource && !(await this.allowsRemoteToolOperation(msg))) {
@@ -9838,7 +9853,7 @@ export class Session {
       ? await this.buildProjectPlacementForWorkspace(workspace, resolvedProjectRecord)
       : undefined;
 
-    return projectWorkspaceDescriptorRecord({
+    const descriptor = projectWorkspaceDescriptorRecord({
       workspace,
       resolvedProjectRecord,
       snapshot,
@@ -9847,6 +9862,10 @@ export class Session {
       scripts: await this.buildWorkspaceScriptPayloadSnapshot(workspace, resolvedProjectRecord),
       project,
     });
+    return {
+      ...descriptor,
+      name: await this.workspaceDescriptorName(workspace, descriptor.name),
+    };
   }
 
   private describeWorkspaceRecordWithGitData(
@@ -10851,7 +10870,7 @@ export class Session {
     // prompt, so the sidebar opens on the chat name instead of a shared group.
     const displayName =
       request.title?.trim() || resolveFirstAgentPromptTitle(request.firstAgentContext) || "Chat";
-    const project = await this.workspaceProvisioning.findOrCreateProjectForDirectory(
+    const project = await this.workspaceProvisioning.createProjectForVirtualWorkspace(
       cwd,
       displayName,
     );

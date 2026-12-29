@@ -3,6 +3,7 @@ import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { watchdog } from "@/watchdog";
 import { getClusterPreferencesFromCache, type ClusterPreferences } from "@/hooks/use-settings";
 import { createHostLogger } from "./host-logger";
+import { startupAsyncStorage } from "./startup-storage";
 import {
   createAgentArchiveReconciler,
   type AgentArchiveDesiredState,
@@ -22,7 +23,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import equal from "fast-deep-equal/es6";
 import {
   DaemonClient,
@@ -1722,10 +1722,15 @@ export class HostRuntimeController {
     await new Promise<void>((resolve) => {
       const settleProbe = (): void => {
         remaining -= 1;
+        if (remaining > 0) {
+          return;
+        }
+        // Only the probe that finishes the cycle waits for finalize. An earlier
+        // probe's finalize() returns immediately while remaining is still
+        // positive; if its finally ran after remaining hit 0, the caller would
+        // resume before an adaptive switch completed.
         void finalizeProbeCycle().finally(() => {
-          if (remaining === 0) {
-            resolve();
-          }
+          resolve();
         });
       };
 
@@ -2481,11 +2486,13 @@ export class HostRuntimeController {
   }
 }
 
-const REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
+export const HOST_REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
+const REGISTRY_STORAGE_KEY = HOST_REGISTRY_STORAGE_KEY;
 const LOCALHOST_FALLBACK_ENDPOINT = "localhost:17000";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS = 10_000;
-const E2E_STORAGE_KEY = "@paseo:e2e";
+export const HOST_E2E_STORAGE_KEY = "@paseo:e2e";
+const E2E_STORAGE_KEY = HOST_E2E_STORAGE_KEY;
 // Mirrored rows are keyed `app-registry:<clientId>:<serverId>` so installs sharing one producer
 // identity never reconcile each other away.
 const HOST_MIRROR_SOURCE_KEY_PREFIX = "app-registry:";
@@ -2828,7 +2835,7 @@ export class HostRuntimeStore {
     deviceKeys?: AppDeviceKeyStore;
   }) {
     this.deviceKeys = input?.deviceKeys ?? getAppDeviceKeyStore();
-    this.storage = input?.storage ?? AsyncStorage;
+    this.storage = input?.storage ?? startupAsyncStorage;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore(), {
       appVersion: input?.appVersion ?? resolveAppVersion() ?? "",
     });
@@ -2964,30 +2971,41 @@ export class HostRuntimeStore {
 
   private async loadFromStorage(): Promise<void> {
     let shouldPersistHosts = false;
-    let profiles: HostProfile[] = [];
     try {
-      const stored = await this.readStoredRegistry();
-      if (stored) {
-        // An entry this build can't read skips only that host or connection, and stays stored.
-        const registry = readHostRegistry(stored);
-        this.unreadableHosts = registry.unreadable;
-        // COMPAT(connectionPassword): added in v0.9.1, remove after 2027-03-24 with stored-password migration.
-        if (registry.movedConnectionPassword) {
-          shouldPersistHosts = true;
+      const registryRead = this.readStoredRegistry().then((stored) => {
+        let persist = false;
+        let profiles: HostProfile[] = [];
+        if (stored) {
+          // An entry this build can't read skips only that host or connection, and stays stored.
+          const registry = readHostRegistry(stored);
+          this.unreadableHosts = registry.unreadable;
+          // COMPAT(connectionPassword): added in v0.9.1, remove after 2027-03-24 with stored-password migration.
+          if (registry.movedConnectionPassword) {
+            persist = true;
+          }
+          profiles = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
+          if (profiles.length !== registry.hosts.length) {
+            persist = true;
+          }
         }
-        profiles = registry.hosts.filter((entry) => !isPlaceholderServerId(entry.serverId));
-        if (profiles.length !== registry.hosts.length) {
-          shouldPersistHosts = true;
-        }
-      }
-      projectIconCache.setHosts(profiles.map((profile) => profile.serverId));
-      await projectIconCache.restore();
+        return { profiles, persist };
+      });
+      const getServerIds = () =>
+        registryRead.then(({ profiles }) => profiles.map((profile) => profile.serverId));
+      const iconRestore = projectIconCache.restore(getServerIds);
       // Before any host connects: a host without its copy of the key would mint a new one.
-      await this.deviceKeys
-        .migrateSharedKeypair(profiles.map((profile) => profile.serverId))
+      const keypairMigration = this.deviceKeys
+        .migrateSharedKeypair(getServerIds)
         .catch((error) =>
           console.error("[HostRuntime] Failed to migrate the device keypair", error),
         );
+
+      const [{ profiles, persist }] = await Promise.all([
+        registryRead,
+        iconRestore,
+        keypairMigration,
+      ]);
+      shouldPersistHosts = persist;
       this.setHostsAndSync(profiles);
     } catch (error) {
       console.error("[HostRuntime] Failed to load host registry from storage", error);
@@ -4065,7 +4083,13 @@ export class HostRuntimeStore {
         (connection) =>
           connection.type === "routed" && connection.originServerId === originServerId,
       );
-      if (routed) this.controllers.get(host.serverId)?.recoverNow();
+      if (!routed) continue;
+      const controller = this.controllers.get(host.serverId);
+      // Gateway recovery wakes a dropped child route. A healthy child stays on
+      // its current socket; recoverNow() would forceReconnect every routed host.
+      if (controller && controller.getSnapshot().connectionStatus !== "online") {
+        controller.recoverNow();
+      }
     }
   }
 

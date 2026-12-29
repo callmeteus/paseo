@@ -115,6 +115,7 @@ import {
   explainQuery,
   openTestWorkspaceDatabase,
 } from "./test-utils/workspace-registry.js";
+import type { SqliteWorkspaceRegistry } from "./sqlite-workspace-registry.js";
 import { workspaceReadsFromListAll } from "./test-utils/workspace-reads.js";
 
 const REPO_CWD = path.resolve("/tmp/repo");
@@ -1203,7 +1204,7 @@ async function openCursorCreateSession(input: {
   emitted: SessionOutboundMessage[];
 }): Promise<{
   session: TestSession;
-  workspaceRegistry: FileBackedWorkspaceRegistry;
+  workspaceRegistry: SqliteWorkspaceRegistry;
 }> {
   const logger = {
     child: () => logger,
@@ -1228,16 +1229,17 @@ async function openCursorCreateSession(input: {
     path.join(input.workdir, "projects.json"),
     asSessionLogger(logger),
   );
-  const workspaceRegistry = new FileBackedWorkspaceRegistry(
-    path.join(input.workdir, "workspaces.json"),
-    asSessionLogger(logger),
-  );
+  const workspaceRegistry = createTestWorkspaceRegistry({
+    paseoHome: input.workdir,
+    logger: asSessionLogger(logger),
+  });
   const session = asTestSession(
     new Session({
       workspaceRuntimeStore: createWorkspaceRuntimeStore(),
       messageReceipts: createMessageReceiptsStub(),
       agentMessages: createAgentMessageDeliveryStub(),
       creationService: createTestCreationService(),
+      ...createTestProjectConfigResources(),
       clientId: "hub:test",
       serverId: "test-server",
       permissions: OWNER_PERMISSIONS,
@@ -1247,11 +1249,13 @@ async function openCursorCreateSession(input: {
       downloadTokenStore: asDownloadTokenStore(),
       pushNotifications: asPushNotifications(),
       paseoHome: path.join(input.workdir, "paseo-home"),
+      projectIconStore: new ProjectIconStore({ paseoHome: path.join(input.workdir, "paseo-home") }),
       agentManager,
       agentStorage,
       projectRegistry,
       workspaceRegistry,
       scheduleService: asScheduleService(),
+      liveHeartbeats: asLiveHeartbeats(),
       checkoutDiffManager: asCheckoutDiffManager({
         subscribe: async () => ({
           initial: { cwd: input.cwd, files: [], error: null },
@@ -1331,9 +1335,9 @@ test("create_agent_request for a disabled provider does not open a running chat"
     });
     expect(client.createSessionCalls).toBe(0);
     expect(runningWorkspaceIds(emitted)).toEqual([]);
-    expect((await workspaceRegistry.list()).filter((workspace) => !workspace.archivedAt)).toEqual(
-      [],
-    );
+    expect(
+      (await workspaceRegistry.listAll()).filter((workspace) => !workspace.archivedAt),
+    ).toEqual([]);
   } finally {
     rmSync(workdir, { recursive: true, force: true });
   }
@@ -1369,9 +1373,9 @@ test("create_agent_request closes a chat opened before the agent fails to start"
     const opened = runningWorkspaceIds(emitted);
     expect(opened.length).toBeGreaterThan(0);
     expect(removedWorkspaceIds(emitted)).toEqual(expect.arrayContaining(opened));
-    expect((await workspaceRegistry.list()).filter((workspace) => !workspace.archivedAt)).toEqual(
-      [],
-    );
+    expect(
+      (await workspaceRegistry.listAll()).filter((workspace) => !workspace.archivedAt),
+    ).toEqual([]);
   } finally {
     rmSync(workdir, { recursive: true, force: true });
   }
@@ -8743,6 +8747,25 @@ test("buildWorkspaceDescriptorMap keeps a done workspace recent after its agents
   expect(second.get(workspace.workspaceId)).toMatchObject({
     status: "done",
     statusEnteredAt: doneEnteredAt,
+  });
+
+  const { session: restarted, store } = databaseAgentSession(["codex"]);
+  restarted.projectRegistry.list = async () => [project];
+  restarted.workspaceRegistry.listActive = async () => [workspace];
+  await store({
+    id: "agent-done",
+    provider: "codex",
+    cwd: workspace.cwd,
+    workspaceId: workspace.workspaceId,
+    createdAt: workspace.createdAt,
+    updatedAt: archivedAt,
+    archivedAt,
+    labels: {},
+  });
+  const restored = await restarted.buildWorkspaceDescriptorMap({ includeGitData: false });
+  expect(restored.get(workspace.workspaceId)).toMatchObject({
+    status: "done",
+    statusEnteredAt: archivedAt,
   });
 });
 

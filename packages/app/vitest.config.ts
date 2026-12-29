@@ -195,6 +195,7 @@ export default defineConfig({
             "app.config.test.ts",
             "vitest-environment.test.ts",
             "android-markdown-keep-rules.test.ts",
+            "gpui/adapters/sqlite.test.ts",
           ],
           setupFiles: [path.resolve(__dirname, "vitest.setup.ts")],
           exclude: [
