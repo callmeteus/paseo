@@ -47,6 +47,14 @@ describe("renumberComposerListAfterDeletion", () => {
     ).toBeNull();
   });
 
+  it("keeps counting a lettered list in letters", () => {
+    const previous = "a. x\nb. y\nc. z";
+    const next = "a. x\nc. z";
+    expect(renumberComposerListAfterDeletion(previous, next, { start: 5, end: 5 })?.text).toBe(
+      "a. x\nb. z",
+    );
+  });
+
   it("does nothing for plain text deletion", () => {
     expect(
       renumberComposerListAfterDeletion("hello\nworld", "hello", { start: 5, end: 5 }),
@@ -150,6 +158,14 @@ describe("continuing a composer list", () => {
     });
   });
 
+  it("opens the next letter of a lettered list", () => {
+    const text = "1. um\n   a. dois";
+    expect(continueComposerList(text, { start: text.length, end: text.length })).toEqual({
+      text: "1. um\n   a. dois\n   b. ",
+      selection: { start: text.length + 7, end: text.length + 7 },
+    });
+  });
+
   it("removes an empty item even when another item follows", () => {
     expect(continueComposerList("- a\n- \n- b", { start: 6, end: 6 })).toEqual({
       text: "- a\n\n- b",
@@ -234,6 +250,49 @@ describe("indenting a composer list", () => {
     expect(indentComposerList("1. a\n2. b", { start: 5, end: 5 }, "out")).toEqual({
       text: "1. a\nb",
       selection: { start: 5, end: 5 },
+    });
+  });
+
+  it("counts a nested ordered item in letters and closes the gap it left", () => {
+    const text = "1. um\n2. dois\n3. três\n4. quatro";
+    const caret = text.indexOf("três") + 2;
+    expect(indentComposerList(text, { start: caret, end: caret }, "in")).toEqual({
+      text: "1. um\n2. dois\n   a. três\n3. quatro",
+      selection: { start: caret + 3, end: caret + 3 },
+    });
+  });
+
+  it("nests a selected run under the empty item above it", () => {
+    const text = "3. chave\n4. \n5. andre\n6. Lupe\n7. ";
+    const start = text.indexOf("andre");
+    const end = text.indexOf("Lupe") + 2;
+    expect(indentComposerList(text, { start, end }, "in")?.text).toBe(
+      "3. chave\n4. \n   a. andre\n   b. Lupe\n5. ",
+    );
+  });
+
+  it("continues the letters of a nested sibling above", () => {
+    const text = "1. um\n   a. dois\n2. três";
+    const caret = text.length;
+    expect(indentComposerList(text, { start: caret, end: caret }, "in")?.text).toBe(
+      "1. um\n   a. dois\n   b. três",
+    );
+  });
+
+  it("counts a lettered item nested one level deeper in numbers", () => {
+    const text = "1. um\n   a. dois\n   b. três";
+    const caret = text.length;
+    expect(indentComposerList(text, { start: caret, end: caret }, "in")?.text).toBe(
+      "1. um\n   a. dois\n      1. três",
+    );
+  });
+
+  it("lifts a lettered item among its parent's siblings and letters the items it leaves", () => {
+    const text = "1. um\n   a. dois\n   b. três\n2. quatro";
+    const caret = text.indexOf("dois");
+    expect(indentComposerList(text, { start: caret, end: caret }, "out")).toEqual({
+      text: "1. um\n2. dois\n   a. três\n3. quatro",
+      selection: { start: caret - 3, end: caret - 3 },
     });
   });
 

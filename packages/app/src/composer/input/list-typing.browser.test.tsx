@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -112,6 +113,20 @@ describe("composer ordered list typing", () => {
     });
 
     expect(textarea.value).toBe("3. Vamos");
+  });
+
+  it("letters an item that Tab nests and renumbers the items below it", async () => {
+    const textarea = mountComposer("1. um\n2. dois\n3. três");
+    const caret = "1. um\n2. dois".length;
+
+    act(() => {
+      textarea.focus();
+      textarea.setSelectionRange(caret, caret);
+    });
+    await userEvent.keyboard("{Tab}");
+
+    expect(textarea.value).toBe("1. um\n   a. dois\n2. três");
+    expect(textarea.selectionStart).toBe(caret + 3);
   });
 
   it("renumbers the list after a whole item line is deleted", () => {

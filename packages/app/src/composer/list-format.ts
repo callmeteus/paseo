@@ -15,7 +15,9 @@ export interface ComposerInlineCodeSpan {
   end: number;
 }
 
-const LIST_MARKER = /^( *)([-*+]|\d{1,9}\.) /;
+// A single lowercase letter is a nested ordered marker (a., b.). Two letters would read "ok. "
+// at the start of a line as a list.
+const LIST_MARKER = /^( *)([-*+]|\d{1,9}\.|[a-z]\.) /;
 
 /**
  * List markers the composer draws in place of the source glyph.
@@ -117,12 +119,13 @@ export function continueComposerList(
   }
 
   const split = Math.max(caret, line.start + marker.prefixLength);
-  const token = marker.kind === "ordered" ? `${marker.number + 1}.` : marker.token;
+  const token =
+    marker.kind === "ordered" ? formatOrderedToken(marker.style, marker.number + 1) : marker.token;
   const insertion = `\n${marker.indent}${token} `;
   const nextCaret = split + insertion.length;
   let next = text.slice(0, split) + insertion + text.slice(split);
   if (marker.kind === "ordered") {
-    next = renumberOrderedTail(next, nextCaret, marker.indent, marker.number + 2);
+    next = renumberOrderedTail(next, nextCaret, marker.indent, marker.number + 2, marker.style);
   }
   return { text: next, selection: { start: nextCaret, end: nextCaret } };
 }
@@ -131,7 +134,8 @@ export function continueComposerList(
  * Indents or outdents the list lines the caret is on.
  * Returns null when any touched line is not a list item, so Tab keeps its
  * other job. Outdenting an item already at the margin removes its marker, which
- * takes the item out of the list.
+ * takes the item out of the list. A moved ordered item takes the numbering of
+ * the level it lands on, and the level it left closes the gap.
  */
 export function indentComposerList(
   text: string,
@@ -150,11 +154,21 @@ export function indentComposerList(
   }
   const result = applyListIndent(text, selection, edits);
   const removal = edits.length === 1 ? edits[0] : undefined;
-  if (!removal || removal.removedNumber === undefined) return result;
+  if (!removal?.removed || removal.removedNumber === undefined) {
+    const moved: number[] = [];
+    for (let index = touched.first; index <= touched.last; index += 1) moved.push(index);
+    return renumberMovedItems(result, moved);
+  }
   // The item left the list, so its ordered siblings keep counting from where it
   // stopped instead of restarting at the removed number.
   return {
-    text: renumberOrderedTail(result.text, removal.start, "", removal.removedNumber),
+    text: renumberOrderedTail(
+      result.text,
+      removal.start,
+      "",
+      removal.removedNumber,
+      removal.removedStyle ?? "decimal",
+    ),
     selection: result.selection,
   };
 }
@@ -206,7 +220,7 @@ export function renumberComposerListAfterDeletion(
     if (index < run.first || index > run.last) return line.text;
     const marker = matchListMarker(line.text);
     if (marker?.kind !== "ordered") return line.text;
-    const token = `${firstMarker.number + (index - run.first)}.`;
+    const token = formatOrderedToken(firstMarker.style, firstMarker.number + (index - run.first));
     if (token === marker.token) return line.text;
     edits.push({
       start: line.start + marker.indent.length,
@@ -353,12 +367,17 @@ interface BulletMarkerMatch {
   kind: "bullet";
 }
 
+/** Ordered levels alternate between these, so a nested list reads apart from its parent. */
+type OrderedStyle = "decimal" | "alpha";
+
 interface OrderedMarkerMatch {
   indent: string;
   token: string;
   prefixLength: number;
   content: string;
   kind: "ordered";
+  style: OrderedStyle;
+  /** Position in the list, counted from 1 in either style (a. is 1). */
   number: number;
 }
 
@@ -375,14 +394,25 @@ function matchListMarker(line: string): ListMarkerMatch | null {
   if (!token.endsWith(".")) {
     return { indent, token, prefixLength, content, kind: "bullet" };
   }
+  const label = token.slice(0, -1);
+  const decimal = /^\d/.test(label);
   return {
     indent,
     token,
     prefixLength,
     content,
     kind: "ordered",
-    number: Number(token.slice(0, -1)),
+    style: decimal ? "decimal" : "alpha",
+    number: decimal ? Number(label) : label.charCodeAt(0) - 96,
   };
+}
+
+/** Letters stop at z; a longer lettered list keeps counting in numbers. */
+function formatOrderedToken(style: OrderedStyle, number: number): string {
+  if (style === "alpha" && number >= 1 && number <= 26) {
+    return `${String.fromCharCode(96 + number)}.`;
+  }
+  return `${number}.`;
 }
 
 interface TextLine {
@@ -403,6 +433,7 @@ function renumberOrderedTail(
   caret: number,
   indent: string,
   nextNumber: number,
+  style: OrderedStyle,
 ): string {
   const lines = text.split("\n");
   const caretLine = lineIndexAt(lines, caret);
@@ -415,7 +446,7 @@ function renumberOrderedTail(
     const nested = marker.indent.length > indent.length && marker.indent.startsWith(indent);
     if (nested) continue;
     if (marker.indent !== indent || marker.kind !== "ordered") break;
-    lines[index] = `${marker.indent}${number}. ${marker.content}`;
+    lines[index] = `${marker.indent}${formatOrderedToken(style, number)} ${marker.content}`;
     number += 1;
   }
   return lines.join("\n");
@@ -489,6 +520,7 @@ interface ListIndentEdit {
   text: string;
   /** Number of an ordered item that left the list, so its siblings continue from it. */
   removedNumber?: number;
+  removedStyle?: OrderedStyle;
 }
 
 function textLines(text: string): TextLine[] {
@@ -523,7 +555,9 @@ function listIndentEdit(line: TextLine, direction: "in" | "out"): ListIndentEdit
       added: 0,
       removed: marker.prefixLength,
       text: marker.content,
-      ...(marker.kind === "ordered" ? { removedNumber: marker.number } : {}),
+      ...(marker.kind === "ordered"
+        ? { removedNumber: marker.number, removedStyle: marker.style }
+        : {}),
     };
   }
   const step = marker.prefixLength - marker.indent.length;
@@ -567,6 +601,155 @@ function mapIndentIndex(index: number, edits: readonly ListIndentEdit[]): number
     shift += edit.added - edit.removed;
   }
   return index + shift;
+}
+
+interface ListRun {
+  lines: number[];
+  /** The item line this run is nested under, or null at the top of the block. */
+  parent: number | null;
+}
+
+/** Items at one indent under one parent, in document order, for the list lines first..last. */
+function listRuns(lines: readonly TextLine[], first: number, last: number): ListRun[] {
+  const runs: ListRun[] = [];
+  const levels: { indent: number; run: ListRun; item: number }[] = [];
+  for (let index = first; index <= last; index += 1) {
+    const indent = matchListMarker(lines[index]?.text ?? "")?.indent.length ?? 0;
+    while ((levels.at(-1)?.indent ?? -1) > indent) levels.pop();
+    const top = levels.at(-1);
+    if (top && top.indent === indent) {
+      top.run.lines.push(index);
+      top.item = index;
+      continue;
+    }
+    const run: ListRun = { lines: [index], parent: top?.item ?? null };
+    runs.push(run);
+    levels.push({ indent, run, item: index });
+  }
+  return runs;
+}
+
+/**
+ * Renumbers the runs a Tab or Shift+Tab changed: the run a moved item joined, the run it
+ * left, and a run it now parents. A run the move created counts from 1 in the style that
+ * alternates with its parent's (1. → a. → 1.); any other run keeps its first number and style.
+ */
+function renumberMovedItems(
+  result: ComposerListContinuation,
+  movedLines: readonly number[],
+): ComposerListContinuation {
+  const lines = textLines(result.text);
+  const moved = new Set(movedLines.filter((index) => isListItemLine(lines, index)));
+  if (moved.size === 0) return result;
+  const tokens = planMovedRunTokens(lines, moved);
+  return rewriteOrderedTokens(result, lines, tokens);
+}
+
+interface PlannedToken {
+  token: string;
+  style: OrderedStyle;
+}
+
+function isListItemLine(lines: readonly TextLine[], index: number): boolean {
+  return matchListMarker(lines[index]?.text ?? "") !== null;
+}
+
+/** A nested ordered list counts in the other style from its parent: 1. → a. → 1. */
+function nestedOrderedStyle(parent: OrderedStyle | null): OrderedStyle {
+  return parent === "decimal" ? "alpha" : "decimal";
+}
+
+/** The contiguous list lines around the moved items. A blank or prose line ends the list. */
+function listBlockAround(
+  lines: readonly TextLine[],
+  lowest: number,
+  highest: number,
+): { first: number; last: number } {
+  let first = lowest;
+  while (first > 0 && isListItemLine(lines, first - 1)) first -= 1;
+  let last = highest;
+  while (last + 1 < lines.length && isListItemLine(lines, last + 1)) last += 1;
+  return { first, last };
+}
+
+/**
+ * How a move touched a run. `created`: the move started it, as the moved item's new level or
+ * the items a moved item now parents. `joined`: a moved item is in it, or it closed around one.
+ */
+function runMoveRole(
+  run: ListRun,
+  moved: ReadonlySet<number>,
+  span: { lowest: number; highest: number },
+): "created" | "joined" | null {
+  const head = run.lines[0];
+  if (head === undefined) return null;
+  if (moved.has(head) || (run.parent !== null && moved.has(run.parent))) return "created";
+  if (run.lines.some((index) => moved.has(index))) return "joined";
+  const tail = run.lines.at(-1) ?? head;
+  return head < span.lowest && tail > span.highest ? "joined" : null;
+}
+
+function planMovedRunTokens(
+  lines: readonly TextLine[],
+  moved: ReadonlySet<number>,
+): Map<number, PlannedToken> {
+  const span = { lowest: Math.min(...moved), highest: Math.max(...moved) };
+  const block = listBlockAround(lines, span.lowest, span.highest);
+  const tokens = new Map<number, PlannedToken>();
+  const styleOf = (index: number): OrderedStyle | null => {
+    const assigned = tokens.get(index);
+    if (assigned) return assigned.style;
+    const marker = matchListMarker(lines[index]?.text ?? "");
+    return marker?.kind === "ordered" ? marker.style : null;
+  };
+  // Runs come in document order, so a parent's new style is planned before its children read it.
+  for (const run of listRuns(lines, block.first, block.last)) {
+    const role = runMoveRole(run, moved, span);
+    if (!role) continue;
+    const ordered = run.lines.filter(
+      (index) => matchListMarker(lines[index]?.text ?? "")?.kind === "ordered",
+    );
+    const firstOrdered = matchListMarker(lines[ordered[0] ?? -1]?.text ?? "");
+    if (firstOrdered?.kind !== "ordered") continue;
+    const created = role === "created";
+    const style = created
+      ? nestedOrderedStyle(run.parent === null ? null : styleOf(run.parent))
+      : firstOrdered.style;
+    let number = created ? 1 : firstOrdered.number;
+    for (const index of ordered) {
+      tokens.set(index, { token: formatOrderedToken(style, number), style });
+      number += 1;
+    }
+  }
+  return tokens;
+}
+
+function rewriteOrderedTokens(
+  result: ComposerListContinuation,
+  lines: readonly TextLine[],
+  tokens: ReadonlyMap<number, PlannedToken>,
+): ComposerListContinuation {
+  const edits: LineEdit[] = [];
+  const rebuilt = lines.map((line, index) => {
+    const marker = matchListMarker(line.text);
+    const token = tokens.get(index)?.token;
+    if (!marker || !token || token === marker.token) return line.text;
+    edits.push({
+      start: line.start + marker.indent.length,
+      oldLength: marker.token.length,
+      newLength: token.length,
+    });
+    return `${marker.indent}${token}${line.text.slice(marker.indent.length + marker.token.length)}`;
+  });
+  if (edits.length === 0) return result;
+  const text = rebuilt.join("\n");
+  return {
+    text,
+    selection: {
+      start: clamp(mapCaretThroughEdits(result.selection.start, edits), 0, text.length),
+      end: clamp(mapCaretThroughEdits(result.selection.end, edits), 0, text.length),
+    },
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {
