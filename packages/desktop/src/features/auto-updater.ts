@@ -24,7 +24,13 @@ import {
   type RuntimeUpdateCheckResult,
   type RuntimeUpdateInfo,
 } from "./app-update-service.js";
-import { checkHomologAppUpdate, findLinuxDeb, installHomologAppUpdate } from "./homolog-updater.js";
+import {
+  checkHomologAppUpdate,
+  findLinuxDeb,
+  findWindowsInstaller,
+  installHomologAppUpdate,
+} from "./homolog-updater.js";
+import { scheduleWindowsInstall } from "./windows-installer.js";
 import { installLinuxDebWithPkexec } from "./linux-deb-install.js";
 import {
   bucketFromStagingUserId,
@@ -259,6 +265,33 @@ const APP_UPDATES_DISABLED = true;
 // ---------------------------------------------------------------------------
 
 const execFileAsync = promisify(execFile);
+const NPM_TIMEOUT_MS = 600_000;
+const DESKTOP_BUILD_TIMEOUT_MS = 1_800_000;
+const COMMAND_OUTPUT_BUFFER = 20_000_000;
+
+function runNpm(cwd: string, args: readonly string[]): Promise<unknown> {
+  if (process.platform === "win32") {
+    return execFileAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", `npm ${args.join(" ")}`], {
+      cwd,
+      timeout: args[0] === "install" ? NPM_TIMEOUT_MS : DESKTOP_BUILD_TIMEOUT_MS,
+      maxBuffer: COMMAND_OUTPUT_BUFFER,
+      windowsHide: true,
+    });
+  }
+  return execFileAsync("npm", args, {
+    cwd,
+    timeout: args[0] === "install" ? NPM_TIMEOUT_MS : DESKTOP_BUILD_TIMEOUT_MS,
+    maxBuffer: COMMAND_OUTPUT_BUFFER,
+  });
+}
+
+function desktopBuildArgs(): string[] {
+  const args = ["run", "build:desktop", "--", "--publish", "never"];
+  if (process.platform === "win32") {
+    args.push(process.arch === "arm64" ? "--arm64" : "--x64");
+  }
+  return args;
+}
 
 async function checkHomologFromGit(currentVersion: string): Promise<AppUpdateCheckResult> {
   const { stdout } = await execFileAsync(
@@ -363,13 +396,14 @@ export async function downloadAndInstallUpdate(
   onBeforeQuit?: () => Promise<void>,
 ): Promise<AppUpdateInstallResult> {
   if (releaseChannel === "homolog") {
-    if (process.platform !== "linux") {
+    if (process.platform !== "linux" && process.platform !== "win32") {
       return {
         installed: false,
         version: null,
-        message: "Homolog auto-update compiles and installs a .deb on Linux only.",
+        message: "Homolog auto-update installs on Linux and Windows only.",
       };
     }
+    const isWindows = process.platform === "win32";
     const home = resolvePaseoHome(process.env);
     const result = await installHomologAppUpdate({
       paseoHome: home,
@@ -385,24 +419,29 @@ export async function downloadAndInstallUpdate(
         },
       },
       npmInstall: async (cwd) => {
-        await execFileAsync("npm", ["install"], { cwd, timeout: 600_000, maxBuffer: 20_000_000 });
+        await runNpm(cwd, ["install"]);
       },
       buildDesktop: async (cwd) => {
-        await execFileAsync("npm", ["run", "build:desktop", "--", "--publish", "never"], {
-          cwd,
-          timeout: 1_800_000,
-          maxBuffer: 20_000_000,
-        });
+        await runNpm(cwd, desktopBuildArgs());
       },
-      findDeb: findLinuxDeb,
-      reinstall: (debPath) =>
-        installLinuxDebWithPkexec(debPath, (command, args, options) =>
-          execFileAsync(command, [...args], options),
-        ),
+      findInstaller: isWindows ? (cwd) => findWindowsInstaller(cwd, process.arch) : findLinuxDeb,
+      reinstall: isWindows
+        ? async (installerPath) => {
+            scheduleWindowsInstall({
+              waitForPid: process.pid,
+              installerPath,
+              executablePath: process.execPath,
+              logPath: path.join(home, "homolog-update.log"),
+            });
+          }
+        : (debPath) =>
+            installLinuxDebWithPkexec(debPath, (command, args, options) =>
+              execFileAsync(command, [...args], options),
+            ),
     });
     if (result.installed) {
       if (onBeforeQuit) await onBeforeQuit();
-      if (existsSync("/opt/Paseo/Paseo")) {
+      if (!isWindows && existsSync("/opt/Paseo/Paseo")) {
         spawn("/opt/Paseo/Paseo", [], { detached: true, stdio: "ignore" }).unref();
       }
       app.quit();

@@ -307,10 +307,29 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         releaseChannel: options.releaseChannel,
       });
       const nextLastCheckedAt = deps.now();
+      if (!result.installed) {
+        const message = result.message || i18n.t("desktop.updates.installError");
+        deps.reportInstallError?.({
+          error: new Error(message),
+          message,
+          logLabel: "[DesktopUpdater] Failed to install app update",
+        });
+        commit({
+          ...state,
+          status: "error",
+          availableUpdate: state.availableUpdate,
+          errorMessage: message,
+          installMessage: message,
+          lastCheckedAt: nextLastCheckedAt,
+          isInstalling: false,
+        });
+        return result;
+      }
       commit({
         ...state,
-        status: result.installed ? "installed" : "up-to-date",
+        status: "installed",
         availableUpdate: null,
+        errorMessage: null,
         installMessage: result.message,
         lastCheckedAt: nextLastCheckedAt,
         isInstalling: false,

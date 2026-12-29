@@ -136,10 +136,13 @@ export async function installDesktopAppUpdate({
     throw new Error("Unexpected response while installing desktop update.");
   }
 
+  const installed = result.installed === true;
   return {
-    installed: result.installed === true,
+    installed,
     version: toStringOrNull(result.version),
-    message: toStringOrNull(result.message) ?? i18n.t("desktop.updates.status.installed"),
+    message:
+      toStringOrNull(result.message) ??
+      i18n.t(installed ? "desktop.updates.status.installed" : "desktop.updates.installError"),
   };
 }
 

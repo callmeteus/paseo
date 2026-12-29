@@ -331,13 +331,31 @@ describe("desktop app updater — install", () => {
     });
   });
 
-  it("moves to 'up-to-date' when the install reports nothing to install", async () => {
-    const { updater, port } = createUpdater();
-    port.nextInstallResult(buildFakeInstallResult({ installed: false }));
+  it("surfaces an install result that did not install as an error", async () => {
+    const { updater, port, reportedInstallErrors } = createUpdater();
+    port.nextCheckResult(
+      buildFakeCheckResult({ hasUpdate: true, readyToInstall: true, latestVersion: "1.2.3" }),
+    );
+    await updater.checkForUpdates({ releaseChannel: "homolog" });
+    port.nextInstallResult(
+      buildFakeInstallResult({ installed: false, message: "Installer failed to run" }),
+    );
 
-    await updater.installUpdate({ releaseChannel: "stable" });
+    await updater.installUpdate({ releaseChannel: "homolog" });
 
-    expect(updater.getSnapshot().status).toBe("up-to-date");
+    expect(updater.getSnapshot()).toMatchObject({
+      status: "error",
+      errorMessage: "Installer failed to run",
+      availableUpdate: { latestVersion: "1.2.3" },
+      isInstalling: false,
+    });
+    expect(reportedInstallErrors).toEqual([
+      {
+        error: expect.objectContaining({ message: "Installer failed to run" }),
+        message: "Installer failed to run",
+        logLabel: "[DesktopUpdater] Failed to install app update",
+      },
+    ]);
   });
 
   it("reports the install error and moves to 'error' when the install throws", async () => {

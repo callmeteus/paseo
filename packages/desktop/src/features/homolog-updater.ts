@@ -28,8 +28,8 @@ export interface HomologUpdateInstallDeps {
   fileExists(filePath: string): boolean;
   npmInstall(cwd: string): Promise<void>;
   buildDesktop(cwd: string): Promise<void>;
-  findDeb(cwd: string): string | null;
-  reinstall(debPath: string): Promise<void>;
+  findInstaller(cwd: string): string | null;
+  reinstall(installerPath: string): Promise<void>;
 }
 
 export function homologHasUpdate(input: {
@@ -82,15 +82,15 @@ export async function installHomologAppUpdate(
   await deps.npmInstall(checkout);
   await removePackedOutputDirectory(path.join(checkout, "packages", "desktop", "release"));
   await deps.buildDesktop(checkout);
-  const debPath = deps.findDeb(checkout);
-  if (!debPath) {
+  const installerPath = deps.findInstaller(checkout);
+  if (!installerPath) {
     return {
       installed: false,
       version: null,
-      message: "Desktop build finished without a Linux .deb installer.",
+      message: "Desktop build finished without an installer.",
     };
   }
-  await deps.reinstall(debPath);
+  await deps.reinstall(installerPath);
   return {
     installed: true,
     version: null,
@@ -150,6 +150,22 @@ export function findLinuxDeb(checkout: string): string | null {
   let newest: { filePath: string; mtimeMs: number } | null = null;
   for (const name of readdirSync(releaseDir)) {
     if (!/^Paseo-.*-amd64\.deb$/.test(name)) continue;
+    const filePath = path.join(releaseDir, name);
+    const mtimeMs = statSync(filePath).mtimeMs;
+    if (!newest || mtimeMs > newest.mtimeMs) {
+      newest = { filePath, mtimeMs };
+    }
+  }
+  return newest?.filePath ?? null;
+}
+
+export function findWindowsInstaller(checkout: string, arch: string): string | null {
+  const releaseDir = path.join(checkout, "packages", "desktop", "release");
+  if (!existsSync(releaseDir)) return null;
+  const pattern = new RegExp(`^Paseo-Setup-.*-${arch}\\.exe$`);
+  let newest: { filePath: string; mtimeMs: number } | null = null;
+  for (const name of readdirSync(releaseDir)) {
+    if (!pattern.test(name)) continue;
     const filePath = path.join(releaseDir, name);
     const mtimeMs = statSync(filePath).mtimeMs;
     if (!newest || mtimeMs > newest.mtimeMs) {

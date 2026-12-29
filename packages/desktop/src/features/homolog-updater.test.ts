@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   checkHomologAppUpdate,
   findLinuxDeb,
+  findWindowsInstaller,
   homologHasUpdate,
   installHomologAppUpdate,
   removePackedOutputDirectory,
@@ -96,7 +97,7 @@ describe("installHomologAppUpdate", () => {
         await mkdir(releaseDir, { recursive: true });
         await writeFile(path.join(releaseDir, "Paseo-0.17.0-beta.1-amd64.deb"), "deb");
       },
-      findDeb: (cwd) => findLinuxDeb(cwd),
+      findInstaller: (cwd) => findLinuxDeb(cwd),
       reinstall: async (debPath) => {
         installed = debPath;
       },
@@ -129,7 +130,7 @@ describe("installHomologAppUpdate", () => {
         await mkdir(built, { recursive: true });
         await writeFile(path.join(built, "Paseo-0.17.0-beta.1-amd64.deb"), "new");
       },
-      findDeb: (cwd) => findLinuxDeb(cwd),
+      findInstaller: (cwd) => findLinuxDeb(cwd),
       reinstall: async (debPath) => {
         installed = debPath;
       },
@@ -181,7 +182,7 @@ describe("installHomologAppUpdate", () => {
         await mkdir(releaseDir, { recursive: true });
         await writeFile(path.join(releaseDir, "Paseo-0.17.0-beta.1-amd64.deb"), "new");
       },
-      findDeb: (cwd) => findLinuxDeb(cwd),
+      findInstaller: (cwd) => findLinuxDeb(cwd),
       reinstall: async () => undefined,
     });
 
@@ -226,6 +227,29 @@ describe("removePackedOutputDirectory", () => {
 
     expect(existsSync(asarPath)).toBe(false);
     expect(existsSync(root)).toBe(false);
+  });
+});
+
+describe("findWindowsInstaller", () => {
+  it("picks the newest Windows installer for the current architecture", async () => {
+    const checkout = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-win-"));
+    directories.add(checkout);
+    const releaseDir = path.join(checkout, "packages", "desktop", "release");
+    await mkdir(releaseDir, { recursive: true });
+    const x64 = path.join(releaseDir, "Paseo-Setup-0.17.0-beta.1-x64.exe");
+    const arm64 = path.join(releaseDir, "Paseo-Setup-0.17.0-beta.1-arm64.exe");
+    const olderX64 = path.join(releaseDir, "Paseo-Setup-0.16.0-x64.exe");
+    await writeFile(x64, "x64");
+    await writeFile(arm64, "arm64");
+    await writeFile(olderX64, "old");
+    const now = Date.now() / 1000;
+    utimesSync(olderX64, now - 60, now - 60);
+    utimesSync(x64, now, now);
+    utimesSync(arm64, now + 60, now + 60);
+
+    expect(findWindowsInstaller(checkout, "x64")).toBe(x64);
+    expect(findWindowsInstaller(checkout, "arm64")).toBe(arm64);
+    expect(findWindowsInstaller(checkout, "ia32")).toBeNull();
   });
 });
 

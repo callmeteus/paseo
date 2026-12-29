@@ -59,10 +59,13 @@ Homolog compiles this fork's `develop` branch on the host. Set
 `PASEO_UPDATE_CHANNEL=homolog` or `updates.channel: "homolog"` in
 `$PASEO_HOME/config.json`, or pick Homolog in desktop Settings. The desktop
 then checks out the tip of `callmeteus/paseo` `develop` in
-`$PASEO_HOME/homolog-src` — the same commit the update check shows — runs
-`npm run build:desktop`, and reinstalls the `.deb` that build just wrote with
-`pkexec`, because the desktop process has no terminal for `sudo`. Confirm that
-password dialog; closing it cancels the install. `npm install`
+`$PASEO_HOME/homolog-src` - the same commit the update check shows - runs
+`npm run build:desktop`, and reinstalls the package that build just wrote. On
+Linux it installs the `.deb` with `pkexec`, because the desktop process has no
+terminal for `sudo`; confirm that password dialog, since closing it cancels the
+install. On Windows it hands the NSIS setup to a detached PowerShell helper
+that waits for Paseo to exit, runs the installer with `/S`, and relaunches the
+app; progress and failures go to `$PASEO_HOME/homolog-update.log`. `npm install`
 rewrites `package-lock.json` in that checkout. The next update resets the
 worktree and fast-forwards. Packaged builds
 write `commit-stamp.json` next to the app resources so the UI can show
