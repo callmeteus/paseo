@@ -21,66 +21,66 @@ This is an npm workspace monorepo:
 
 At the start of non-trivial work, list `docs/` and skim anything relevant to the task.
 
-| Doc                                                                      | What's in it                                                                                                                   |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| [docs/product.md](docs/product.md)                                       | What Paseo is, who it's for, where it's going                                                                                  |
-| [docs/architecture.md](docs/architecture.md)                             | System design, package layering, WebSocket protocol, agent lifecycle, data flow                                                |
-| [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                       | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                                  |
-| [docs/maestro-mode.md](docs/maestro-mode.md)                             | Maestro chat mode: auto-updated skill, per-chat ledger, workspace scope, worker blocks                                         |
-| [docs/daemon-restart-continuity.md](docs/daemon-restart-continuity.md)   | What survives a daemon restart, recovery behavior, and runtime-only gaps                                                       |
-| [docs/data-model.md](docs/data-model.md)                                 | File-based JSON persistence, Zod schemas, atomic writes, no migrations                                                         |
-| [docs/model-routers.md](docs/model-routers.md)                           | Model routers — fallback and distribution, automatic open-weight routers, free-first ordering                                  |
-| [docs/glossary.md](docs/glossary.md)                                     | Authoritative terminology — UI label wins, no synonyms                                                                         |
-| [docs/coding-standards.md](docs/coding-standards.md)                     | Type hygiene, error handling, state design, React patterns, file organization                                                  |
-| [docs/design.md](docs/design.md)                                         | Design system — tokens, buttons, hierarchy, density, alignment rails, states, what's forbidden                                 |
-| [docs/forms.md](docs/forms.md)                                           | Form architecture — non-React form model, form kit, load-state gating; the schedule form is the golden example                 |
-| [docs/hover.md](docs/hover.md)                                           | Hover — the canonical pattern (plain View + onPointerEnter/Leave, separate inner Pressable) and the three ways agents break it |
-| [docs/unistyles.md](docs/unistyles.md)                                   | Unistyles gotchas — `useUnistyles()` is forbidden, alternatives in order                                                       |
-| [docs/floating-panels.md](docs/floating-panels.md)                       | Anchored popovers — Portal/Modal escape for Android, lifecycle gates, keyboard-shared-value, status-bar offset, the flash      |
-| [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md)                 | The binding table, per-platform key sources, badges vs routing, iOS `UIKeyCommand` limits                                      |
-| [docs/menus.md](docs/menus.md)                                           | The menu engine — popover vs sheet, submenu pages, hover intent, when a decision earns a submenu                               |
-| [docs/expo-router.md](docs/expo-router.md)                               | Expo Router route ownership, startup restore, and native blank-screen gotchas                                                  |
-| [docs/notifications.md](docs/notifications.md)                           | Notification tap ownership, native replay and acknowledgement, startup handoff, and payload QA                                 |
-| [docs/file-icons.md](docs/file-icons.md)                                 | Material icon theme integration for the file explorer                                                                          |
-| [docs/providers.md](docs/providers.md)                                   | Adding a new agent provider end-to-end                                                                                         |
-| [docs/forge-providers.md](docs/forge-providers.md)                       | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                                  |
-| [docs/custom-providers.md](docs/custom-providers.md)                     | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                              |
-| [docs/plugins.md](docs/plugins.md)                                       | Local plugin manifest, directory source config, RPCs, native surfaces, and attachment sources                                  |
-| [docs/website-i18n.md](docs/website-i18n.md)                             | Website languages: locale URLs, translated Markdown pairs, `{#id}` anchors, Chinese style                                      |
-| [docs/service-proxy.md](docs/service-proxy.md)                           | Service proxy: exposing workspace scripts at public URLs, DNS setup, reverse proxy config                                      |
-| [docs/relay-endpoint-security.md](docs/relay-endpoint-security.md)       | Relay E2EE modes: Noise NK mapping, record framing, negotiation, the `requireProtectedSecurity` flag, close codes              |
-| [docs/development.md](docs/development.md)                               | Dev server, build sync gotchas, CLI reference, agent state, Playwright MCP                                                     |
-| [docs/forgejo-ci.md](docs/forgejo-ci.md)                                 | Forgejo Actions: triggers, secrets, Linux runner, nightly build, homolog updates, change gating                                |
-| [docs/rpc-namespacing.md](docs/rpc-namespacing.md)                       | WebSocket RPC naming convention — dotted namespaces and `.request`/`.response` pairs                                           |
-| [docs/protocol-compatibility.md](docs/protocol-compatibility.md)         | Why app/daemon versions drift, protocol vs feature contract, capability gating, COMPAT tagging                                 |
-| [docs/protocol-validation.md](docs/protocol-validation.md)               | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules                              |
-| [docs/connected-hosts.md](docs/connected-hosts.md)                       | Daemon-owned host registrations, routed SDK scopes, identity and authority boundaries                                          |
-| [docs/remote-access.md](docs/remote-access.md)                           | Remote agent access — inbound/outbound policy, remote file and command tools, delegation as execution                          |
-| [docs/permissions.md](docs/permissions.md)                               | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority                                   |
-| [docs/terminal-performance.md](docs/terminal-performance.md)             | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage                                     |
-| [docs/terminal-rendering.md](docs/terminal-rendering.md)                 | Native terminal view: xterm owns the grid, cluster placement, emoji widths, mixed-direction limits, render regression          |
-| [docs/agent-stream-performance.md](docs/agent-stream-performance.md)     | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                            |
-| [docs/agent-stream-disclosure.md](docs/agent-stream-disclosure.md)       | Expand/collapse in the chat timeline — hold contract, native anchor sequence, frame spacing, render-window cost                |
-| [docs/markdown-renderer.md](docs/markdown-renderer.md)                   | Shared Markdown engine, native selection, links, images and library constraints                                                |
-| [docs/native-text-selection.md](docs/native-text-selection.md)           | Native diagram grouping, selection boundaries and leading inline image limitations                                             |
-| [docs/file-observation.md](docs/file-observation.md)                     | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                                     |
-| [docs/daemon-startup-performance.md](docs/daemon-startup-performance.md) | Measured CPU and RAM cost of daemon startup, and the missing initialization metric (R-012)                                     |
-| [docs/testing.md](docs/testing.md)                                       | TDD workflow, determinism, real dependencies over mocks, test organization                                                     |
-| [docs/qa.md](docs/qa.md)                                                 | QA evidence bar for pull requests — platform matrix, version drift, performance, UI proof                                      |
-| [docs/mobile-testing.md](docs/mobile-testing.md)                         | Maestro and mobile test workflows                                                                                              |
-| [docs/mobile-panels.md](docs/mobile-panels.md)                           | Compact left/center/right panel ownership, worklet motion, gesture revisions, and Fabric constraints                           |
-| [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                     | Explorer sidebar, side-pane, and compact workspace sheet host contracts, lifecycle, placement, routing preferences             |
-| [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)           | Isolated in-process daemon test harness                                                                                        |
-| [docs/browser-capture-harness.md](docs/browser-capture-harness.md)       | Real-Electron browser screenshot harness and compositor-surface gotcha                                                         |
-| [docs/android.md](docs/android.md)                                       | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                       |
-| [docs/android-ota.md](docs/android-ota.md)                               | Android OTA JS updates: channels, fingerprint runtime, homehost manifest contract, signing, publishing                         |
-| [docs/docker.md](docs/docker.md)                                         | Running the daemon and bundled web UI in Docker, volumes, agent images, security                                               |
-| [docs/release.md](docs/release.md)                                       | Release playbook, draft releases, completion checklist                                                                         |
-| [docs/terminal-worker.md](docs/terminal-worker.md)                       | Terminal worker process model, socket/record/secret, protocol-bump rule and draining, the worker's file copy, Windows desktop  |
-| [docs/terminal-activity.md](docs/terminal-activity.md)                   | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider                       |
-| [docs/agent-hooks.md](docs/agent-hooks.md)                               | Agent session hooks — native harness proxy vs observed stream delivery, config, command contract                               |
-| [SECURITY.md](SECURITY.md)                                               | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                  |
-| [public-docs/hub/security.md](public-docs/hub/security.md)               | Public Hub guide — trust boundaries, untrusted triggers, provider controls, and output authority                               |
+| Doc                                                                      | What's in it                                                                                                              |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| [docs/product.md](docs/product.md)                                       | What Paseo is, who it's for, where it's going                                                                             |
+| [docs/architecture.md](docs/architecture.md)                             | System design, package layering, WebSocket protocol, agent lifecycle, data flow                                           |
+| [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                       | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                             |
+| [docs/maestro-mode.md](docs/maestro-mode.md)                             | Maestro chat mode: auto-updated skill, per-chat ledger, workspace scope, worker blocks                                    |
+| [docs/daemon-restart-continuity.md](docs/daemon-restart-continuity.md)   | What survives a daemon restart, recovery behavior, and runtime-only gaps                                                  |
+| [docs/data-model.md](docs/data-model.md)                                 | File-based JSON persistence, Zod schemas, atomic writes, no migrations                                                    |
+| [docs/model-routers.md](docs/model-routers.md)                           | Model routers — fallback and distribution, automatic open-weight routers, free-first ordering                             |
+| [docs/glossary.md](docs/glossary.md)                                     | Authoritative terminology — UI label wins, no synonyms                                                                    |
+| [docs/coding-standards.md](docs/coding-standards.md)                     | Type hygiene, error handling, state design, React patterns, file organization                                             |
+| [docs/design.md](docs/design.md)                                         | Design system — tokens, buttons, hierarchy, density, alignment rails, states, what's forbidden                            |
+| [docs/forms.md](docs/forms.md)                                           | Form architecture — non-React form model, form kit, load-state gating; the schedule form is the golden example            |
+| [docs/hover.md](docs/hover.md)                                           | Hover — the canonical pattern (plain View + onPointerEnter/Leave, separate inner Pressable) and the ways agents break it  |
+| [docs/unistyles.md](docs/unistyles.md)                                   | Unistyles gotchas — `useUnistyles()` is forbidden, alternatives in order                                                  |
+| [docs/floating-panels.md](docs/floating-panels.md)                       | Anchored popovers — Portal/Modal escape for Android, lifecycle gates, keyboard-shared-value, status-bar offset, the flash |
+| [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md)                 | The binding table, per-platform key sources, badges vs routing, iOS `UIKeyCommand` limits                                 |
+| [docs/menus.md](docs/menus.md)                                           | The menu engine — popover vs sheet, submenu pages, hover intent, when a decision earns a submenu                          |
+| [docs/expo-router.md](docs/expo-router.md)                               | Expo Router route ownership, startup restore, and native blank-screen gotchas                                             |
+| [docs/notifications.md](docs/notifications.md)                           | Notification tap ownership, native replay and acknowledgement, startup handoff, and payload QA                            |
+| [docs/file-icons.md](docs/file-icons.md)                                 | Material icon theme integration for the file explorer                                                                     |
+| [docs/providers.md](docs/providers.md)                                   | Adding a new agent provider end-to-end                                                                                    |
+| [docs/forge-providers.md](docs/forge-providers.md)                       | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                             |
+| [docs/custom-providers.md](docs/custom-providers.md)                     | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                         |
+| [docs/plugins.md](docs/plugins.md)                                       | Local plugin manifest, directory source config, RPCs, native surfaces, and attachment sources                             |
+| [docs/i18n.md](docs/i18n.md)                                             | App and website languages: locale URLs, translated Markdown pairs, `{#id}` anchors, Chinese style                         |
+| [docs/relay-endpoint-security.md](docs/relay-endpoint-security.md)       | Relay E2EE modes: Noise NK mapping, record framing, negotiation, the `requireProtectedSecurity` flag, close codes         |
+| [docs/development.md](docs/development.md)                               | Dev server, build sync gotchas, CLI reference, agent state, Playwright MCP                                                |
+| [docs/forgejo-ci.md](docs/forgejo-ci.md)                                 | Forgejo Actions: triggers, secrets, Linux runner, nightly build, homolog updates, change gating                           |
+| [docs/protocol-compatibility.md](docs/protocol-compatibility.md)         | Why app/daemon versions drift, protocol vs feature contract, capability gating, COMPAT tagging, RPC names, zod-aot        |
+| [docs/connected-hosts.md](docs/connected-hosts.md)                       | Daemon-owned host registrations, routed SDK scopes, identity and authority boundaries                                     |
+| [docs/remote-access.md](docs/remote-access.md)                           | Remote agent access — inbound/outbound policy, remote file and command tools, delegation as execution                     |
+| [docs/permissions.md](docs/permissions.md)                               | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority                              |
+| [docs/hub.md](docs/hub.md)                                               | Hub relationship, CLI login vs daemon identity, homolog checkout                                                          |
+| [docs/mcp-server.md](docs/mcp-server.md)                                 | External MCP server exposure, dedicated loopback listener                                                                 |
+| [docs/timeline-sync.md](docs/timeline-sync.md)                           | Owned agent history, live streaming, gap recovery, rewind retirements, client replica lifetimes                           |
+| [docs/chat-timeline.md](docs/chat-timeline.md)                           | Expand/collapse in the chat timeline — hold contract, native anchor sequence, frame spacing, render-window cost           |
+| [docs/running-indicators.md](docs/running-indicators.md)                 | Perpetual loader, status ring, and tool-call shimmer motion                                                               |
+| [docs/terminal.md](docs/terminal.md)                                     | Terminal worker process model, protocol-bump rule, native rendering, latency pipeline                                     |
+| [docs/terminal-activity.md](docs/terminal-activity.md)                   | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider                  |
+| [docs/terminal-performance.md](docs/terminal-performance.md)             | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage                                |
+| [docs/first-response-retry.md](docs/first-response-retry.md)             | Silent first-response retry when a provider accepts a prompt and then sits                                                |
+| [docs/markdown-renderer.md](docs/markdown-renderer.md)                   | Shared Markdown engine, native selection, links, images and library constraints                                           |
+| [docs/native-text-selection.md](docs/native-text-selection.md)           | Native diagram grouping, selection boundaries and leading inline image limitations                                        |
+| [docs/file-observation.md](docs/file-observation.md)                     | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                                |
+| [docs/daemon-startup-performance.md](docs/daemon-startup-performance.md) | Measured CPU and RAM cost of daemon startup, and the missing initialization metric (R-012)                                |
+| [docs/testing.md](docs/testing.md)                                       | TDD workflow, determinism, real dependencies over mocks, test organization                                                |
+| [docs/qa.md](docs/qa.md)                                                 | QA evidence bar for pull requests — platform matrix, version drift, performance, UI proof                                 |
+| [docs/mobile-testing.md](docs/mobile-testing.md)                         | Maestro and mobile test workflows                                                                                         |
+| [docs/mobile-panels.md](docs/mobile-panels.md)                           | Compact left/center/right panel ownership, worklet motion, gesture revisions, and Fabric constraints                      |
+| [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                     | Explorer sidebar, side-pane, and compact workspace sheet host contracts, lifecycle, placement, routing preferences        |
+| [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)           | Isolated in-process daemon test harness                                                                                   |
+| [docs/browser-capture-harness.md](docs/browser-capture-harness.md)       | Real-Electron browser screenshot harness and compositor-surface gotcha                                                    |
+| [docs/android.md](docs/android.md)                                       | App variants, local/cloud builds, EAS workflows, version codes, F-Droid source builds and store metadata                  |
+| [docs/android-ota.md](docs/android-ota.md)                               | Android OTA JS updates: channels, fingerprint runtime, homehost manifest contract, signing, publishing                    |
+| [docs/docker.md](docs/docker.md)                                         | Running the daemon and bundled web UI in Docker, volumes, agent images, security                                          |
+| [docs/release.md](docs/release.md)                                       | Release playbook, draft releases, completion checklist                                                                    |
+| [docs/agent-hooks.md](docs/agent-hooks.md)                               | Agent session hooks — native harness proxy vs observed stream delivery, config, command contract                          |
+| [SECURITY.md](SECURITY.md)                                               | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                             |
+| [public-docs/hub/security.md](public-docs/hub/security.md)               | Public Hub guide — trust boundaries, untrusted triggers, provider controls, and output authority                          |
 
 ### Writing docs
 
@@ -89,9 +89,10 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 - **One fact, one doc.** Every other mention is a link. If you are about to write the same paragraph in two docs, one of them is a link.
 - **Respect the layers.** `CONTRIBUTING.md` and this file name things and link out. Activity docs like `docs/qa.md` and `docs/testing.md` set the bar for a kind of work. Subject docs like `docs/unistyles.md` own one thing completely. A layer never re-explains the one below it.
 - **One subject per doc.** If the subject doesn't fit in a sentence, split the doc. A section per provider, vendor, or platform is a table plus one worked example.
-- **Delete.** Obsolete sections go. Prefer a `packages/app/src/thing.ts:120` reference over a pasted block.
+- **Delete.** Obsolete sections go. Prefer a `packages/app/src/thing.ts:120` reference over a pasted block. Delete stale paragraphs instead of expanding them.
 - **New doc?** Add a row to the table above and link it from the docs that should send readers there.
 - Code-level facts belong in comments next to the code, not here.
+- Keep user tutorials in `public-docs/` and QA artifacts out of `docs/`.
 
 ### Doc voice
 
@@ -116,7 +117,7 @@ npm run cli -- ls -a -g              # List all agents
 npm run cli -- daemon status         # Check daemon status
 npm run typecheck                    # Always run after changes
 npm run lint                         # Always run after changes
-npm run format                       # Auto-format with Biome
+npm run format                       # Auto-format with oxfmt
 npm run format:check                 # Check formatting without writing
 ```
 
@@ -153,15 +154,16 @@ release builds in a short-lived release workspace from `origin/main` or a releas
   - `npm run build:client` — rebuild protocol and client declarations.
   - `npm run build:server` — rebuild highlight, relay, protocol, client, server, and CLI when server/CLI types may be stale.
   - Do not patch inferred callback parameters or add local duplicate types just to silence stale declaration errors.
-- **Run `npm run format` before committing.** This repo uses Biome for formatting. Do not manually fix formatting — let the formatter handle it.
+- **Run `npm run format` before committing.** This repo uses oxfmt for formatting. Do not manually fix formatting — let the formatter handle it.
 - **Always use npm scripts for linting and formatting.** Do not run tools directly with `npx eslint`, `npx oxfmt`, `npx oxlint`, or package-local binaries. For targeted checks, pass file paths through the npm script:
   - `npm run lint -- packages/app/src/components/message.tsx`
   - `npm run format:files -- CLAUDE.md packages/app/src/components/message.tsx`
+- **Shipped `packages/server` imports:** use relative `.js` imports (including type imports); `tsc` keeps `@server/*` and Node has no alias resolver.
 - **The protocol stays backward-compatible. Features don't have to.** Read [docs/protocol-compatibility.md](docs/protocol-compatibility.md) before touching `packages/protocol`. The short version:
   - **Protocol contract (always):** an old client parses messages from a new daemon, and a new daemon parses messages from an old client. New fields are optional; never narrow, never remove, never require. Wire schemas stay pure — no `.transform()`, `.catch()`, or `.preprocess()`.
   - **Feature contract (per-feature):** gate the capability once on `server_info.features.*`, then run the feature or tell the user to update the host. No fallback paths, no defensive branches.
   - **Every shim is tagged.** `// COMPAT(name): added in vX, remove after <date>` at the site that has to be deleted. `rg "COMPAT\("` is the cleanup backlog; untagged back-compat is permanent by accident.
-  - **New RPCs use dotted namespaces with direction suffixes.** Follow [docs/rpc-namespacing.md](docs/rpc-namespacing.md): `domain.provider.operation.request` pairs with `domain.provider.operation.response`. Existing flat RPC names will migrate over time; don't add new ones.
+  - **New RPCs use dotted namespaces with direction suffixes.** Follow the RPC naming convention in [docs/protocol-compatibility.md](docs/protocol-compatibility.md): `domain.provider.operation.request` pairs with `domain.provider.operation.response`. Existing flat RPC names will migrate over time; don't add new ones.
 
 ## Platform gating
 
@@ -184,7 +186,7 @@ The app runs on iOS, Android, web (browser), and web (Electron desktop). Code is
 | Use a native-only API (Haptics, push tokens, camera)           | `if (isNative)`                                                           |
 | Use an Electron bridge (file dialog, titlebar, updates)        | `if (getIsElectron())`                                                    |
 | Switch layout between phone and tablet/desktop                 | `useIsCompactFormFactor()`                                                |
-| Show something on hover, always-visible on native              | `isHovered \|\| isNative \|\| isCompact` (hover only works on web)        |
+| Show something on hover, always-visible without hover          | `isHovered \|\| revealsWithoutHover` (`useRevealsWithoutHover()`)         |
 | Gate to iOS or Android specifically                            | `Platform.OS === "ios"` / `Platform.OS === "android"` (rare, keep inline) |
 
 ### Rules
@@ -207,8 +209,8 @@ The app runs on iOS, Android, web (browser), and web (Electron desktop). Code is
   ```
   Import as `@/desktop/browser/pane` — Electron desktop gets the `.electron.tsx` file, browser web gets `.web.tsx`, and native gets the native/base implementation.
 - **NEVER use raw DOM APIs without `isWeb` guard.** DOM APIs crash native. Casting a RN ref to `HTMLElement` is a red flag — ensure the block is web-only.
-- **NEVER use `onPointerEnter`/`onPointerLeave`.** They don't fire on native iOS.
-- **Hover only works on web.** React Native's `onHoverIn`/`onHoverOut` on `Pressable` does NOT fire on native iOS/iPad — the underlying W3C pointer events are behind disabled experimental flags. For hover-to-show UI (kebab menus, action buttons), use `isHovered || isNative || isCompact` so the controls are always visible on native and hover-to-show on web.
+- **Hover uses the View pattern.** Track hover on an outer plain `View` with `onPointerEnter`/`onPointerLeave`. Put press handling on a separate inner `Pressable` without `onHoverIn`/`onHoverOut`. See [docs/hover.md](docs/hover.md).
+- **Hover only works on web.** React Native's `onHoverIn`/`onHoverOut` on `Pressable` does NOT fire on native iOS/iPad, and iPad Safari reports `isWeb` without hover. For hover-to-show UI, use `useRevealsWithoutHover()` so the controls stay visible when hover is unavailable.
 - **Don't use Platform.OS as a proxy for layout capabilities.** Use breakpoints for layout decisions, not platform checks.
 - **Import `isWeb`/`isNative` from `@/constants/platform`.** Never write `const isWeb = Platform.OS === "web"` locally.
 

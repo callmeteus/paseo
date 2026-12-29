@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { interpretHookCommand, runHookCommands } from "./runner.js";
 
 const agent = {
@@ -53,7 +53,7 @@ describe("interpretHookCommand", () => {
 
 describe("runHookCommands", () => {
   test("runs a real command with JSON stdin and env", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "session-hook-run-"));
+    const directory = createTempDirSync("session-hook-run-");
     const outputPath = join(directory, "hook.json");
     const script = join(directory, "hook.mjs");
     writeFileSync(

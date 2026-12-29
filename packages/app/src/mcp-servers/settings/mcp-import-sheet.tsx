@@ -1,12 +1,12 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Check } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { DetectedMcpServer } from "@getpaseo/protocol/messages";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 
 const ThemedCheck = withUnistyles(Check);
@@ -54,17 +54,16 @@ export function McpImportSheet({
       {groups.map(([source, group]) => (
         <View key={source} style={styles.group}>
           <Text style={styles.groupTitle}>{t(`settings.host.mcp.import.sources.${source}`)}</Text>
-          <View style={settingsStyles.card}>
-            {group.map((server, index) => (
+          <SettingsCard>
+            {group.map((server) => (
               <DetectedServerRow
                 key={`${source}:${server.sourcePath}:${server.name}`}
                 server={server}
-                isFirst={index === 0}
                 selected={selected.has(serverId(server))}
                 onToggle={onToggle}
               />
             ))}
-          </View>
+          </SettingsCard>
         </View>
       ))}
       {errors.length > 0 ? <Text style={styles.error}>{errors.join("\n")}</Text> : null}
@@ -81,29 +80,20 @@ export function McpImportSheet({
 
 function DetectedServerRow({
   server,
-  isFirst,
   selected,
   onToggle,
 }: {
   server: DetectedMcpServer;
-  isFirst: boolean;
   selected: boolean;
   onToggle: (server: DetectedMcpServer) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const handleToggle = useCallback(() => onToggle(server), [onToggle, server]);
   const accessibilityState = useMemo(() => ({ selected }), [selected]);
-  return (
-    <PressHighlight
-      onPress={handleToggle}
-      highlightStyle={styles.rowHighlight}
-      style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}
-      accessibilityRole="button"
-      accessibilityState={accessibilityState}
-    >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{server.name}</Text>
-        <Text style={settingsStyles.rowHint} numberOfLines={1}>
+  const hint = useMemo(
+    () => (
+      <View>
+        <Text style={styles.hintLine}>
           {server.transport} · {server.sourcePath}
         </Text>
         {server.alreadyConfigured ? (
@@ -113,9 +103,21 @@ function DetectedServerRow({
           <Text style={styles.warning}>{server.warnings.join(" ")}</Text>
         ) : null}
       </View>
-      <View style={[styles.checkCircle, selected && styles.checkCircleSelected]}>
-        {selected ? <ThemedCheck size={14} uniProps={checkColorMapping} /> : null}
-      </View>
+    ),
+    [server, t],
+  );
+  return (
+    <PressHighlight
+      onPress={handleToggle}
+      highlightStyle={styles.rowHighlight}
+      accessibilityRole="button"
+      accessibilityState={accessibilityState}
+    >
+      <SettingsRow label={server.name} hint={hint}>
+        <View style={[styles.checkCircle, selected && styles.checkCircleSelected]}>
+          {selected ? <ThemedCheck size={14} uniProps={checkColorMapping} /> : null}
+        </View>
+      </SettingsRow>
     </PressHighlight>
   );
 }
@@ -149,6 +151,10 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
   },
   hint: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  hintLine: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },

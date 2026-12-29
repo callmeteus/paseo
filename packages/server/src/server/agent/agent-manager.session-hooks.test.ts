@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { AgentManager, SessionHookBlockedError } from "./agent-manager.js";
 import type {
   AgentCapabilityFlags,
@@ -182,7 +180,7 @@ async function drain(generator: AsyncGenerator<AgentStreamEvent>): Promise<Agent
 }
 
 test("observed session hooks fire on open, prompt, and close", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "session-hooks-observed-"));
+  const workdir = createTempDirSync("session-hooks-observed-", { cleanup: "manual" });
   const observed: ObservedCall[] = [];
   const client = new HookTestClient("codex");
   const manager = new AgentManager({
@@ -214,12 +212,12 @@ test("observed session hooks fire on open, prompt, and close", async () => {
       "SessionEnd",
     ]);
   } finally {
-    rmSync(workdir, { recursive: true, force: true });
+    removeTempDirSync(workdir);
   }
 });
 
 test("observed UserPromptSubmit can block the prompt before startTurn", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "session-hooks-block-"));
+  const workdir = createTempDirSync("session-hooks-block-", { cleanup: "manual" });
   const observed: ObservedCall[] = [];
   const client = new HookTestClient("codex");
   const manager = new AgentManager({
@@ -246,12 +244,12 @@ test("observed UserPromptSubmit can block the prompt before startTurn", async ()
     );
   } finally {
     if (agentId) await manager.closeAgent(agentId);
-    rmSync(workdir, { recursive: true, force: true });
+    removeTempDirSync(workdir);
   }
 });
 
 test("native session-hook providers skip observed delivery and still receive the proxy port", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "session-hooks-native-"));
+  const workdir = createTempDirSync("session-hooks-native-", { cleanup: "manual" });
   const observed: ObservedCall[] = [];
   const client = new HookTestClient("claude", { supportsNativeSessionHooks: true });
   const manager = new AgentManager({
@@ -273,6 +271,6 @@ test("native session-hook providers skip observed delivery and still receive the
     await manager.closeAgent(agent.id);
     expect(observed).toEqual([]);
   } finally {
-    rmSync(workdir, { recursive: true, force: true });
+    removeTempDirSync(workdir);
   }
 });

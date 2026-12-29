@@ -1,21 +1,19 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { parseCommitStamp, readCommitStampFile, resolveCommitStampPath } from "./stamp.js";
 
 const directories = new Set<string>();
 
 afterEach(async () => {
-  await Promise.all(
-    [...directories].map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all([...directories].map((directory) => removeTempDir(directory)));
   directories.clear();
 });
 
 describe("commit stamp", () => {
   it("parses a stamp and reads it from disk", async () => {
-    const directory = await mkdtemp(path.join(os.tmpdir(), "paseo-stamp-"));
+    const directory = await createTempDir("paseo-stamp-", { cleanup: "manual" });
     directories.add(directory);
     const filePath = path.join(directory, "commit-stamp.json");
     await writeFile(

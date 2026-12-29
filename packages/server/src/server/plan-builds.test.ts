@@ -1,18 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
 import { createPlanBuildTracker, type PlanBuildUpdate } from "./plan-builds.js";
 import type { AgentManagerEvent } from "./agent/agent-manager.js";
 
 const homes: string[] = [];
 
 afterEach(() => {
-  while (homes.length) rmSync(homes.pop()!, { recursive: true, force: true });
+  while (homes.length) removeTempDirSync(homes.pop()!);
 });
 
 function createHarness() {
-  const paseoHome = mkdtempSync(path.join(tmpdir(), "plan-builds-"));
+  const paseoHome = createTempDirSync("plan-builds-", { cleanup: "manual" });
   homes.push(paseoHome);
   const updates: PlanBuildUpdate[] = [];
   const dispatchBuild = vi.fn(async () => undefined);

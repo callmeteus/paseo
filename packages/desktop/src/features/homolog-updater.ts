@@ -55,6 +55,7 @@ export async function checkHomologAppUpdate(
   return {
     hasUpdate,
     readyToInstall: hasUpdate,
+    downloading: false,
     currentVersion: deps.currentVersion,
     latestVersion: latest,
     body: hasUpdate ? `develop@${latest}` : null,

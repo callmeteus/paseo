@@ -2,7 +2,10 @@ import React, { type ReactNode, useCallback, useEffect, useMemo, useRef, useStat
 import { Pressable, type PressableStateCallbackType, Text, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Inbox, Layers, RotateCw } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import Inbox from "lucide-react-native/icons/inbox";
+import Layers from "lucide-react-native/icons/layers";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { SheetHeaderIconButton, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { CommandPanel } from "@/components/ui/command-panel";
@@ -56,6 +59,8 @@ interface ImportSessionSheetProps {
   serverId: string | null;
   cwd?: string | null;
   workspaceId?: string | null;
+  /** Each import gets a fresh workspace instead of joining the one open at its directory. */
+  newWorkspace?: boolean;
   onClose: () => void;
   /** The agent belongs to the workspace the sheet was opened from; open it here. */
   onImportedAgent?: (agentId: string) => void;
@@ -394,6 +399,7 @@ export function ImportSessionSheet({
   serverId,
   cwd,
   workspaceId,
+  newWorkspace = false,
   onClose,
   onImportedAgent,
   onImported,
@@ -611,12 +617,14 @@ export function ImportSessionSheet({
         workspaceCwd: cwd,
         workspaceId,
         isScopedListing: scopeCwd !== null,
+        newWorkspace,
       });
       const agent = await client.importAgent({
         providerId: entry.providerId,
         providerHandleId: entry.providerHandleId,
         cwd: entry.cwd,
         ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        ...(target.newWorkspace ? { newWorkspace: true } : {}),
       });
       return { kind: "provider" as const, agent, target };
     },

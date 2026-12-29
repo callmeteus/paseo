@@ -5,6 +5,21 @@ import {
 } from "@getpaseo/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
+import { isWorkspaceRootAgent } from "./workspace-root-policy";
+
+export function isSameWorkspaceSubagent(
+  agent: Agent | null | undefined,
+  getAgent: (agentId: string) => Agent | null | undefined,
+): agent is Agent {
+  if (!agent || agent.archivedAt != null || !agent.parentAgentId) {
+    return false;
+  }
+  const parentAgent = getAgent(agent.parentAgentId) ?? undefined;
+  if (!parentAgent || parentAgent.archivedAt != null) {
+    return false;
+  }
+  return !isWorkspaceRootAgent(agent, parentAgent);
+}
 
 export function getAgentTabsNeedingOpenLabel(input: {
   tabs: WorkspaceTab[];

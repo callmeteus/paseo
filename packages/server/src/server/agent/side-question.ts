@@ -1,6 +1,7 @@
 import { buildAgentForkContextAttachment, MAX_FORK_CONTEXT_CHARS } from "./activity-curator.js";
 import type { AgentManager } from "./agent-manager.js";
 import { sendPromptToAgent } from "./agent-prompt.js";
+import type { AgentMessageDelivery } from "./agent-messages/index.js";
 import type {
   AgentPermissionRequest,
   AgentPromptInput,
@@ -80,6 +81,7 @@ function isProviderToolCall(item: AgentTimelineItem): boolean {
 export async function runSideQuestion(input: {
   agentManager: AgentManager;
   agentStorage: AgentStorage;
+  agentMessages: Pick<AgentMessageDelivery, "sendDirect">;
   parentAgentId: string;
   text: string;
   logger: Logger;
@@ -101,12 +103,8 @@ export async function runSideQuestion(input: {
   let internalAgentId: string | null = null;
   try {
     if (abort.signal.aborted) throw new SideQuestionCanceled();
-    const timeline = input.agentManager.fetchTimeline(input.parentAgentId, {
-      direction: "tail",
-      limit: 0,
-    });
-    const fork = buildAgentForkContextAttachment({
-      rows: timeline.rows,
+    const fork = await buildAgentForkContextAttachment({
+      walkBack: (options) => input.agentManager.walkTimelineBack(input.parentAgentId, options),
       agentTitle: parent.config.title,
       cwd: parent.cwd,
     });
@@ -147,6 +145,7 @@ export async function runSideQuestion(input: {
     const answer = await waitForSideAnswer({
       agentManager: input.agentManager,
       agentStorage: input.agentStorage,
+      agentMessages: input.agentMessages,
       internalAgentId: internal.id,
       prompt: buildAgentPrompt(question, undefined, attachments),
       logger: input.logger,
@@ -182,6 +181,7 @@ export async function runSideQuestion(input: {
 function waitForSideAnswer(input: {
   agentManager: AgentManager;
   agentStorage: AgentStorage;
+  agentMessages: Pick<AgentMessageDelivery, "sendDirect">;
   internalAgentId: string;
   prompt: AgentPromptInput;
   logger: Logger;
@@ -271,6 +271,7 @@ function waitForSideAnswer(input: {
     void sendPromptToAgent({
       agentManager: input.agentManager,
       agentStorage: input.agentStorage,
+      agentMessages: input.agentMessages,
       agentId: input.internalAgentId,
       prompt: input.prompt,
       unarchive: false,

@@ -1,8 +1,5 @@
 import type { AgentOptionControl, AgentOptionToggleControl } from "../../agent-sdk-types.js";
-import {
-  claudeManifestModelSupportsFastMode,
-  claudeManifestModelSupportsUltracode,
-} from "./model-manifest.js";
+import type { ClaudeModelCapabilities } from "./models.js";
 
 const CLAUDE_AUTO_ACCEPT_CONTROL: AgentOptionToggleControl = {
   type: "toggle",
@@ -31,18 +28,14 @@ const CLAUDE_ULTRACODE_CONTROL: AgentOptionToggleControl = {
   icon: "Workflow",
 };
 
-export function claudeModelSupportsFastMode(modelId: string | null | undefined): boolean {
-  return claudeManifestModelSupportsFastMode(modelId);
-}
-
 export function buildClaudeControls(
-  modelId: string | null | undefined,
+  capabilities: Pick<ClaudeModelCapabilities, "supportsFastMode" | "supportsUltracode">,
   independentUltracode: boolean,
 ): AgentOptionControl[] {
   return [
     { ...CLAUDE_AUTO_ACCEPT_CONTROL },
-    ...(claudeModelSupportsFastMode(modelId) ? [{ ...CLAUDE_FAST_MODE_CONTROL }] : []),
-    ...(independentUltracode && claudeManifestModelSupportsUltracode(modelId)
+    ...(capabilities.supportsFastMode ? [{ ...CLAUDE_FAST_MODE_CONTROL }] : []),
+    ...(independentUltracode && capabilities.supportsUltracode
       ? [{ ...CLAUDE_ULTRACODE_CONTROL }]
       : []),
   ];

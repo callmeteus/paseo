@@ -1,9 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { AgentStorage } from "./agent-storage.js";
 import { AgentManager } from "./agent-manager.js";
 
@@ -13,13 +11,13 @@ describe("AgentManager.swapProvider", () => {
   let manager: AgentManager;
 
   beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), "paseo-swap-mgr-"));
+    dir = createTempDirSync("paseo-swap-mgr-", { cleanup: "manual" });
     storage = new AgentStorage(dir, createTestLogger());
     manager = new AgentManager({ registry: storage, logger: createTestLogger() });
   });
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDirSync(dir);
   });
 
   it("swaps provider and archives original", async () => {

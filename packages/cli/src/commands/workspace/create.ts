@@ -1,10 +1,7 @@
-import { isAbsolute as isPosixAbsolute } from "node:path/posix";
-import { isAbsolute as isWindowsAbsolute } from "node:path/win32";
-import { resolve } from "node:path";
 import type { Command } from "commander";
 import { connectToDaemon, getDaemonHost } from "../../utils/client.js";
 import { resolveCallerAgentId } from "../../utils/caller-agent.js";
-import type { DaemonTarget } from "../../utils/daemon-target.js";
+import { resolveCallerPath } from "../../utils/paths.js";
 import type { CommandError, CommandOptions, SingleResult } from "../../output/index.js";
 import { toWorkspaceRow, workspaceSchema, type WorkspaceRow } from "./shared.js";
 
@@ -126,50 +123,100 @@ function buildWorktreeWorkspaceSource(options: WorkspaceCreateOptions, path: str
   }
 }
 
-// A relative --path names a directory relative to where the command runs, so
-// it is made absolute here for a local daemon, which would otherwise resolve
-// it against its own working directory. For an explicit endpoint the path is
-// sent as written, the same rule as resolveRepositoryDirectory. An absolute
-// path can target a daemon on a different operating system, and the daemon
-// expands a leading ~ to its own home directory.
-function resolveCallerPath(input: string, daemonTarget: DaemonTarget): string {
-  const isHomeRelative = input === "~" || input.startsWith("~/");
-  if (isHomeRelative || isPosixAbsolute(input) || isWindowsAbsolute(input)) return input;
-  return daemonTarget.kind === "instance" ? resolve(input) : input;
+function buildManagedWorkspaceSource(options: WorkspaceCreateOptions) {
+  assertOptionsAbsent([options.path], "--path cannot be set with --isolation managed");
+  assertOptionsAbsent([options.project], "--project cannot be set with --isolation managed");
+  assertOptionsAbsent(
+    [
+      options.mode,
+      options.worktreeSlug,
+      options.newBranch,
+      options.base,
+      options.branch,
+      options.prNumber,
+      options.forge,
+    ],
+    "Worktree options require --isolation worktree",
+  );
+  return { kind: "managed_directory" as const };
+}
+
+function hasWorkspaceSourceFlags(options: WorkspaceCreateOptions): boolean {
+  return (
+    options.path !== undefined ||
+    options.project !== undefined ||
+    options.mode !== undefined ||
+    options.worktreeSlug !== undefined ||
+    options.newBranch !== undefined ||
+    options.base !== undefined ||
+    options.branch !== undefined ||
+    options.prNumber !== undefined ||
+    options.forge !== undefined
+  );
+}
+
+function resolveCallerWorkspacePath(options: WorkspaceCreateOptions): string | undefined {
+  if (options.path === undefined) return undefined;
+  return resolveCallerPath(options.path, options.daemonTarget);
+}
+
+function buildVirtualWorkspaceSource(options: WorkspaceCreateOptions) {
+  assertOptionsAbsent(
+    [
+      options.path,
+      options.project,
+      options.mode,
+      options.worktreeSlug,
+      options.newBranch,
+      options.base,
+      options.branch,
+      options.prNumber,
+      options.forge,
+    ],
+    "Virtual workspaces do not accept a path, project, or worktree options",
+  );
+  return { kind: "virtual" as const };
+}
+
+function resolveWorktreeSourcePath(
+  options: WorkspaceCreateOptions,
+  callerPath: string | undefined,
+): string | undefined {
+  if (callerPath !== undefined) return callerPath;
+  if (options.project) return undefined;
+  return process.cwd();
+}
+
+function unsupportedWorkspaceIsolationError(isolation: string | undefined): Error {
+  if (isolation) {
+    return new Error(`Unsupported workspace isolation: ${String(isolation)}`);
+  }
+  return new Error("Pass --isolation <local|worktree> or --virtual");
 }
 
 export function buildWorkspaceSource(options: WorkspaceCreateOptions) {
-  const callerPath =
-    options.path === undefined ? undefined : resolveCallerPath(options.path, options.daemonTarget);
   if (options.virtual === true || options.isolation === "virtual") {
-    assertOptionsAbsent(
-      [
-        options.path,
-        options.project,
-        options.mode,
-        options.worktreeSlug,
-        options.newBranch,
-        options.base,
-        options.branch,
-        options.prNumber,
-        options.forge,
-      ],
-      "Virtual workspaces do not accept a path, project, or worktree options",
-    );
-    return { kind: "virtual" as const };
+    return buildVirtualWorkspaceSource(options);
   }
+  if (options.isolation === "managed") {
+    return buildManagedWorkspaceSource(options);
+  }
+  if (options.isolation === undefined) {
+    if (hasWorkspaceSourceFlags(options)) {
+      throw new Error(
+        "--isolation <local|worktree|managed> is required when specifying path, project, or worktree options",
+      );
+    }
+    return buildManagedWorkspaceSource(options);
+  }
+  const callerPath = resolveCallerWorkspacePath(options);
   if (options.isolation === "local") {
     return buildLocalWorkspaceSource(options, callerPath ?? process.cwd());
   }
   if (options.isolation === "worktree") {
-    const sourcePath = callerPath ?? (options.project ? undefined : process.cwd());
-    return buildWorktreeWorkspaceSource(options, sourcePath);
+    return buildWorktreeWorkspaceSource(options, resolveWorktreeSourcePath(options, callerPath));
   }
-  throw new Error(
-    options.isolation
-      ? `Unsupported workspace isolation: ${String(options.isolation)}`
-      : "Pass --isolation <local|worktree> or --virtual",
-  );
+  throw unsupportedWorkspaceIsolationError(options.isolation);
 }
 
 export async function runCreateCommand(

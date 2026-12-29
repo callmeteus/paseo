@@ -1,13 +1,13 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { listGlobalSkills } from "./global-skills.js";
 
 const homes: string[] = [];
 
 async function createHome(): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), "paseo-global-skills-"));
+  const home = await createTempDir("paseo-global-skills-", { cleanup: "manual" });
   homes.push(home);
   return home;
 }
@@ -20,7 +20,7 @@ async function writeSkill(home: string, relativeDir: string, contents: string): 
 }
 
 afterEach(async () => {
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 
 describe("listGlobalSkills", () => {

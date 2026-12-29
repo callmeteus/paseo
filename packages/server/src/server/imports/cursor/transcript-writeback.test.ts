@@ -1,7 +1,7 @@
-import { chmod, mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 import type { AgentTimelineRow } from "../../agent/agent-timeline-store-types.js";
 import {
@@ -19,9 +19,7 @@ const SLUG = "home-gio-Projetos-Pessoais";
 const directories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(
-    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all(directories.splice(0).map((directory) => removeTempDir(directory)));
 });
 
 function row(
@@ -45,7 +43,7 @@ function originalLine(): string {
 }
 
 async function tempProjects(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "paseo-cursor-transcript-"));
+  const root = await createTempDir("paseo-cursor-transcript-", { cleanup: "manual" });
   directories.push(root);
   return root;
 }

@@ -30,26 +30,6 @@ const EMPTY_QUERY_SOURCE_ORDER: Record<CommandAutocompleteSource, number> = {
   client: 2,
 };
 
-export type SlashCommandPosition = "start" | "inline";
-
-export interface SlashCommandRange {
-  start: number;
-  end: number;
-  query: string;
-  position: SlashCommandPosition;
-}
-
-interface FindActiveSlashCommandInput {
-  text: string;
-  cursorIndex: number;
-}
-
-interface ApplySlashCommandReplacementInput {
-  text: string;
-  command: SlashCommandRange;
-  commandName: string;
-}
-
 interface ScoredCommandAutocompleteEntry<TEntry> {
   entry: TEntry;
   score: MatchScore;
@@ -181,6 +161,26 @@ export function findSkillHighlightRanges(
     start: token.start,
     end: token.end,
   }));
+}
+
+export type SlashCommandPosition = "start" | "inline";
+
+export interface SlashCommandRange {
+  start: number;
+  end: number;
+  query: string;
+  position: SlashCommandPosition;
+}
+
+export interface FindActiveSlashCommandInput {
+  text: string;
+  cursorIndex: number;
+}
+
+export interface ApplySlashCommandReplacementInput {
+  text: string;
+  command: SlashCommandRange;
+  commandName: string;
 }
 
 const INVALID_SLASH_COMMAND_QUERY_CHARS = /[/\s\n\r\t"']/;

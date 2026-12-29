@@ -8,6 +8,7 @@ import type {
   McpServerConfig,
 } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { settingsStyles } from "@/styles/settings";
@@ -262,17 +263,16 @@ export function McpServerWizard({
         {step === "variant" && preset ? (
           <View style={styles.step}>
             <Text style={styles.hint}>{preset.description}</Text>
-            <View style={settingsStyles.card}>
-              {preset.variants.map((variant, index) => (
+            <SettingsCard>
+              {preset.variants.map((variant) => (
                 <VariantRow
                   key={variant.id}
                   variant={variant}
                   preset={preset}
-                  isFirst={index === 0}
                   onSelect={startPreset}
                 />
               ))}
-            </View>
+            </SettingsCard>
             <Button variant="ghost" onPress={handleOpenPresets}>
               {t("common.actions.back")}
             </Button>
@@ -344,31 +344,19 @@ function WizardSourceRow({
 function VariantRow({
   variant,
   preset,
-  isFirst,
   onSelect,
 }: {
   variant: McpServerPresetVariant;
   preset: McpServerPreset;
-  isFirst: boolean;
   onSelect: (preset: McpServerPreset, variant: McpServerPresetVariant) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const handleSelect = useCallback(() => onSelect(preset, variant), [onSelect, preset, variant]);
   return (
-    <PressHighlight
-      onPress={handleSelect}
-      style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}
-      highlightStyle={styles.rowHighlight}
-    >
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{variant.label}</Text>
-        {variant.notes ? (
-          <Text style={settingsStyles.rowHint} numberOfLines={2}>
-            {variant.notes}
-          </Text>
-        ) : null}
-      </View>
-      <Text style={styles.auth}>{t(`settings.host.mcp.presets.auth.${variant.auth}`)}</Text>
+    <PressHighlight onPress={handleSelect} highlightStyle={styles.rowHighlight}>
+      <SettingsRow label={variant.label} hint={variant.notes}>
+        <Text style={styles.auth}>{t(`settings.host.mcp.presets.auth.${variant.auth}`)}</Text>
+      </SettingsRow>
     </PressHighlight>
   );
 }

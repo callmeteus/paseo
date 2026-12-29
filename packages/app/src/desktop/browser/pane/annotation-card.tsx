@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Text, View, type ViewStyle } from "react-native";
-import { X } from "lucide-react-native";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
+import { FormTextInput } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
-import { EditingTextInput as TextInput } from "@/components/ui/text-input";
 import { getOverlayRoot } from "@/lib/overlay-root";
 import { truncateText, type BrowserElementAnnotation } from "./annotation-attachment";
 import type { BrowserElementSelection } from "./element-selector.electron";
@@ -87,14 +87,13 @@ export function BrowserElementAnnotationCard({
         <Text numberOfLines={1} style={styles.annotationElement}>
           {elementLabel}
         </Text>
-        <ThemedAnnotationInput
+        <FormTextInput
           accessibilityLabel={t("workspace.browser.annotate.placeholder")}
           autoFocus
           multiline
           onChangeText={setComment}
           placeholder={t("workspace.browser.annotate.placeholder")}
-          style={styles.annotationInput}
-          uniProps={annotationInputMapping}
+          inputStyle={styles.annotationInput}
           initialValue={comment}
         />
         <View style={styles.batchRow}>
@@ -145,12 +144,8 @@ function useElementBounds(element: HTMLElement | null): ViewStyle | null {
 }
 
 const ThemedCloseIcon = withUnistyles(X);
-const ThemedAnnotationInput = withUnistyles(TextInput);
 const iconForegroundMutedMapping = (theme: { colors: { foregroundMuted: string } }) => ({
   color: theme.colors.foregroundMuted,
-});
-const annotationInputMapping = (theme: { colors: { foregroundMuted: string } }) => ({
-  placeholderTextColor: theme.colors.foregroundMuted,
 });
 const closeButtonIcon = <ThemedCloseIcon size={16} uniProps={iconForegroundMutedMapping} />;
 

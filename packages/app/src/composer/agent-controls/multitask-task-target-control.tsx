@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Layers } from "lucide-react-native";
+import Layers from "lucide-react-native/icons/layers";
 import {
   decodeMultitaskTaskTarget,
   encodeMultitaskTaskTarget,

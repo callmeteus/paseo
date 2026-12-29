@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import {
   DEFAULT_HOOK_TIMEOUT_SECONDS,
   loadSessionHookGroups,
@@ -79,7 +79,7 @@ describe("selectHookCommands", () => {
 
 describe("loadSessionHookGroups", () => {
   test("merges daemon hooks.json with project paseo.json", async () => {
-    const root = mkdtempSync(join(tmpdir(), "session-hooks-"));
+    const root = createTempDirSync("session-hooks-");
     const cwd = join(root, "project");
     mkdirSync(cwd);
     writeFileSync(
@@ -109,7 +109,7 @@ describe("loadSessionHookGroups", () => {
   });
 
   test("accepts a bare event map in hooks.json", async () => {
-    const root = mkdtempSync(join(tmpdir(), "session-hooks-bare-"));
+    const root = createTempDirSync("session-hooks-bare-");
     writeFileSync(
       join(root, "hooks.json"),
       JSON.stringify({

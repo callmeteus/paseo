@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Download } from "lucide-react-native";
+import Download from "lucide-react-native/icons/download";
 import { withUnistyles } from "react-native-unistyles";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";

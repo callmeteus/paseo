@@ -2,21 +2,19 @@ import { Fragment, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Text } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import {
-  ArrowLeftToLine,
-  ArrowRightToLine,
-  Copy,
-  CopyX,
-  Ellipsis,
-  Download,
-  FolderInput,
-  FolderPlus,
-  Split,
-  Pencil,
-  RotateCw,
-  Trash2,
-  X,
-} from "lucide-react-native";
+import ArrowLeftToLine from "lucide-react-native/icons/arrow-left-to-line";
+import ArrowRightToLine from "lucide-react-native/icons/arrow-right-to-line";
+import Copy from "lucide-react-native/icons/copy";
+import CopyX from "lucide-react-native/icons/copy-x";
+import Download from "lucide-react-native/icons/download";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
+import FolderInput from "lucide-react-native/icons/folder-input";
+import FolderPlus from "lucide-react-native/icons/folder-plus";
+import Pencil from "lucide-react-native/icons/pencil";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
+import Split from "lucide-react-native/icons/split";
+import Trash2 from "lucide-react-native/icons/trash-2";
+import X from "lucide-react-native/icons/x";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -115,6 +113,7 @@ export function MobileTabTrailingAccessory({
   openWith,
   serverId,
   workspaceId,
+  fileMenu,
 }: {
   menuTestIDBase: string;
   presentationLabel: string;
@@ -123,6 +122,8 @@ export function MobileTabTrailingAccessory({
   openWith?: FilePanelOpenWithMenu;
   serverId?: string | null;
   workspaceId?: string | null;
+  /** A file tab's reveal, open, download and copy rows. */
+  fileMenu?: ReactElement | null;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -146,6 +147,9 @@ export function MobileTabTrailingAccessory({
       >
         {menuEntries.map((entry) => {
           if (entry.kind === "separator") return <DropdownMenuSeparator key={entry.key} />;
+          if (entry.kind === "file-actions") {
+            return <Fragment key={entry.key}>{fileMenu}</Fragment>;
+          }
           if (entry.kind === "file-panel-open-with") {
             return <Fragment key={entry.key}>{openWith?.trigger}</Fragment>;
           }

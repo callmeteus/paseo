@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { useFetchQuery } from "@/data/query";
+import { useHostQuery } from "@/data/host-query";
 import {
   buildDirectorySuggestionRows,
   normalizeFilterQuery,
@@ -35,9 +35,10 @@ export function useMoveWorkspaceDirectorySearch({
     [normalizedQuery, rows],
   );
 
-  const directoryQuery = useFetchQuery({
+  const directoryQuery = useHostQuery({
+    serverId,
     queryKey: ["move-workspace-to-folder-directories", serverId, debouncedQuery],
-    queryFn: async () => fetchMoveWorkspaceDirectoryPaths(client, debouncedQuery),
+    read: async (hostClient) => fetchMoveWorkspaceDirectoryPaths(hostClient, debouncedQuery),
     enabled: Boolean(client && visible && debouncedQuery.trim().length > 0),
     dataShape: "value",
     retry: false,

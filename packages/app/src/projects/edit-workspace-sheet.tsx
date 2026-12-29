@@ -10,7 +10,7 @@ import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useProjectIcons } from "@/projects/icons";
 import { useHostFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getProjectHostEntry } from "@/utils/projects";
 
 /**
@@ -37,6 +37,7 @@ function EditWorkspaceSheet({ request }: { request: EditWorkspaceRequest }) {
     [project, request.serverId],
   );
   const client = useHostRuntimeClient(request.serverId);
+  const isConnected = useHostRuntimeIsConnected(request.serverId);
   const supportsCustomIcon = useHostFeature(request.serverId, "projectCustomIcon");
   const iconTargets = useMemo(() => {
     if (!project || !host) return [];
@@ -58,7 +59,7 @@ function EditWorkspaceSheet({ request }: { request: EditWorkspaceRequest }) {
     };
   }, [host, iconDataUri]);
 
-  if (!project || !host || !client || !snapshot) return null;
+  if (!project || !host || !snapshot) return null;
   return (
     <ProjectEditSheet
       visible
@@ -67,6 +68,7 @@ function EditWorkspaceSheet({ request }: { request: EditWorkspaceRequest }) {
       projectId={host.projectId}
       projectViewKey={project.viewKey}
       client={client}
+      isOffline={!isConnected}
       supportsCustomIcon={supportsCustomIcon}
       snapshot={snapshot}
     />

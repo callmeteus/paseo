@@ -17,6 +17,8 @@
     "**/*.gen.tsx",
     "ROADMAP.md",
     "CHANGELOG.md",
-    "COVERAGE.md"
+    "COVERAGE.md",
+    "**/*.icon/**",
+    "packages/react-native-enriched-markdown/**"
   ]
 }

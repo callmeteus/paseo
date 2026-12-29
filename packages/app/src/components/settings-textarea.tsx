@@ -1,9 +1,7 @@
 import type { StyleProp, TextStyle } from "react-native";
-import { useMemo } from "react";
 import { View } from "react-native";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { FormTextInput } from "@/components/ui/form-field";
 import { settingsStyles } from "@/styles/settings";
-import { EditingTextInput as TextInput } from "@/components/ui/text-input";
 
 interface SettingsTextAreaProps {
   accessibilityLabel: string;
@@ -22,19 +20,17 @@ export function SettingsTextArea({
   testID,
   style,
 }: SettingsTextAreaProps) {
-  const { theme } = useUnistyles();
-  const inputStyle = useMemo(() => [styles.input, style], [style]);
-
   return (
-    <TextInput
+    <FormTextInput
+      appearance="flush"
+      multiline
+      numberOfLines={4}
       testID={testID}
       accessibilityLabel={accessibilityLabel}
-      multiline
       initialValue={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor={theme.colors.foregroundMuted}
-      style={inputStyle}
+      inputStyle={style}
     />
   );
 }
@@ -46,14 +42,3 @@ export function SettingsTextAreaCard(props: SettingsTextAreaProps) {
     </View>
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  input: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[4],
-    minHeight: 96,
-    textAlignVertical: "top",
-  },
-}));

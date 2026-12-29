@@ -18,6 +18,7 @@ import { getOverlayRoot, OVERLAY_Z } from "@/lib/overlay-root";
 import { formatShortcut } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { createAssistantSelectionClipboardContent } from "./content.web";
+import { createPromptSelectionText } from "./prompt-selection.web";
 
 interface AssistantSelectionCopySurfaceProps {
   children: ReactNode;
@@ -112,7 +113,7 @@ export function AssistantSelectionCopySurface({
     },
     [handleAddSelection],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const { ref: setOverlayScope } = useOverlayRegistration({
     keys: ["l"],
     active: action !== null,
     layer: OVERLAY_Z.tooltip + 1,
@@ -121,7 +122,15 @@ export function AssistantSelectionCopySurface({
   });
 
   const handleCopy = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
-    const content = createAssistantSelectionClipboardContent(window.getSelection());
+    const selection = window.getSelection();
+    const promptText = createPromptSelectionText(selection);
+    if (promptText !== null) {
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", promptText);
+      return;
+    }
+
+    const content = createAssistantSelectionClipboardContent(selection);
     if (!content) {
       return;
     }

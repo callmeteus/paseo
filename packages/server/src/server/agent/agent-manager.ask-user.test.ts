@@ -1,9 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
@@ -14,11 +13,11 @@ describe("AgentManager.askUserQuestion", () => {
   const dirs: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+    await Promise.all(dirs.splice(0).map((dir) => removeTempDir(dir)));
   });
 
   test("shows a question card and returns the selected answer", async () => {
-    const workdir = await mkdtemp(join(tmpdir(), "ask-user-"));
+    const workdir = await createTempDir("ask-user-", { cleanup: "manual" });
     dirs.push(workdir);
     const storage = new AgentStorage(join(workdir, "agents"), logger);
     const manager = new AgentManager({

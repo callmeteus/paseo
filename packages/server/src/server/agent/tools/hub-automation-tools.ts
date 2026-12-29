@@ -9,6 +9,7 @@ import {
   type HubAutomationAccess,
 } from "../../hub/automation-client.js";
 import { PaseoToolInputError, type PaseoToolConfig, type PaseoToolResult } from "./types.js";
+import type { BuiltInToolName } from "./tool-metadata.js";
 
 /**
  * Tells every chat that "automations" means Hub triggers, not editor hooks.
@@ -58,7 +59,7 @@ interface HubChatToolInput {
 
 export function registerHubAutomationTools(options: {
   registerTool: (
-    name: string,
+    name: BuiltInToolName,
     config: PaseoToolConfig,
     handler: (input: HubChatToolInput) => Promise<PaseoToolResult>,
   ) => void;

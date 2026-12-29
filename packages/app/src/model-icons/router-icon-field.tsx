@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Route } from "lucide-react-native";
+import Route from "lucide-react-native/icons/route";
 import { StyleSheet } from "react-native-unistyles";
 import { ComboboxItem } from "@/components/ui/combobox";
 import { SelectField, type SelectFieldRenderOptionInput } from "@/components/ui/select-field";

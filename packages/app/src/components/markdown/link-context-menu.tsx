@@ -1,6 +1,9 @@
 import { useCallback, useEffect, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, FolderOpen, Globe, Link2 } from "lucide-react-native";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import FolderOpen from "lucide-react-native/icons/folder-open";
+import Globe from "lucide-react-native/icons/globe";
+import Link2 from "lucide-react-native/icons/link-2";
 import { withUnistyles } from "react-native-unistyles";
 import * as Clipboard from "expo-clipboard";
 import type { Theme } from "@/styles/theme";

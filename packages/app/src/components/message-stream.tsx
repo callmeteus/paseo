@@ -1,31 +1,54 @@
 import type { ReactNode } from "react";
+import { usePromptLanguage } from "@/agent-commands";
+import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { AppearanceText } from "@/appearance/text";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
-import {
-  AttachmentFrame,
-  AttachmentLabel,
-  AttachmentThumbnail,
-} from "@/components/attachment-pill";
+import { CompactMessageAttachments } from "@/components/message-attachments";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { isOpenUILang } from "@/components/markdown/openui-detect";
-import { RewindMenu, type RewindMenuInput } from "@/components/rewind/rewind-menu";
-import { useRewindAgentMutation } from "@/components/rewind/use-rewind-agent-mutation";
+import {
+  hasRewindCapabilities,
+  isRewindableMessage,
+  UserMessageRewindMenu,
+} from "@/components/rewind";
+import { TurnMetricsButton } from "@/components/turn-metrics";
+import { MessageAuthor, MessagePreview, MessageSender } from "@/components/user-message";
 import { TaskListRow } from "@/components/task-list-row";
+import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative, isWeb } from "@/constants/platform";
+import { MESSAGE_TEXT_DATASET } from "@/constants/message-text";
+import { isWeb } from "@/constants/platform";
+import {
+  useMeasuredWidth,
+  type MeasuredWidth,
+  type MeasuredWidthReader,
+} from "@/hooks/use-measured-width";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
+import { PromptText } from "@/rich-text";
 import { ICON_SIZE } from "@/styles/theme";
-import type { TaskActivity, TodoEntry, UserMessageImageAttachment } from "@/types/stream";
+import type {
+  ResolvedAuthor,
+  TaskActivity,
+  TodoEntry,
+  UserMessageImageAttachment,
+} from "@/types/stream";
 import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
 import { isRenderProfileEnabled } from "@/utils/render-profiler";
 import { writeMarkdownToRichClipboard } from "@/utils/rich-clipboard";
 import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-default-environment";
 import { formatDuration, formatMessageTimestamp } from "@/utils/time";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
+import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type {
+  AgentCapabilityFlags,
+  AgentMetric,
+  AgentProvider,
+  ProviderSwitchContextSummary,
+} from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import {
   expandInlineChips,
@@ -33,12 +56,20 @@ import {
   mentionChipCoversAttachment,
 } from "@getpaseo/protocol/inline-chip";
 import { InlineMessageText } from "@/composer/inline-context-chip";
-import { Check, CheckSquare, CircleDot, Copy, Plus, Scissors } from "lucide-react-native";
+import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
+import Check from "lucide-react-native/icons/check";
+import CheckSquare from "lucide-react-native/icons/square-check-big";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import CircleDot from "lucide-react-native/icons/circle-dot";
+import Copy from "lucide-react-native/icons/copy";
+import Plus from "lucide-react-native/icons/plus";
+import Scissors from "lucide-react-native/icons/scissors";
 import * as React from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, StyleProp, Text, View, ViewStyle, type TextStyle } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { getCompactionMarkerLabel } from "./message-compaction-label";
@@ -58,6 +89,14 @@ import {
 } from "@/components/message-shared";
 
 interface UserMessageProps {
+  /** The timeline item's id, which keeps the message's expanded state. */
+  itemId: string;
+  sender?: AgentMessage["sender"];
+  /**
+   * Names the human who wrote the prompt above its bubble; null when the thread is solo. Pass the
+   * same object for the same author, so a row that did not change stays memoized.
+   */
+  author?: ResolvedAuthor | null;
   serverId?: string;
   agentId?: string;
   messageId?: string;
@@ -101,7 +140,16 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
     minWidth: 0,
+    maxWidth: "100%",
     flexShrink: 1,
+  },
+  // Measures the room a bubble's attachment line may take, which the bubble itself cannot say
+  // because it hugs the line.
+  attachmentLineRuler: {
+    position: "absolute",
+    left: theme.spacing[4],
+    right: theme.spacing[4],
+    height: 0,
   },
   text: {
     color: theme.colors.foreground,
@@ -113,15 +161,8 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
         }
       : {}),
   },
-  imagePreviewContainer: {
-    flexDirection: "row",
-    gap: theme.spacing[2],
-    flexWrap: "wrap",
-  },
   attachmentPreviewContainer: {
     flexDirection: "row",
-    gap: theme.spacing[2],
-    flexWrap: "wrap",
   },
   imagePreviewSpacing: {
     marginBottom: theme.spacing[2],
@@ -153,165 +194,171 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   },
 }));
 
-interface UserMessageImagePillProps {
-  image: UserMessageImageAttachment;
-  onOpen: (image: UserMessageImageAttachment) => void;
-  accessibilityLabel: string;
+interface UserMessageAttachmentsProps {
+  images: UserMessageImageAttachment[];
+  attachments: AgentAttachment[];
+  hasText: boolean;
+  client?: DaemonClient | null;
+  serverId?: string;
+  room: MeasuredWidthReader;
 }
 
-function UserMessageImagePill({ image, onOpen, accessibilityLabel }: UserMessageImagePillProps) {
-  const handlePress = useCallback(() => {
-    onOpen(image);
-  }, [onOpen, image]);
+/** What a user message carries: one line of chips, or a summary when they would not fit. */
+function UserMessageAttachments({
+  images,
+  attachments,
+  hasText,
+  client,
+  serverId,
+  room,
+}: UserMessageAttachmentsProps) {
+  const style = useAttachmentPreviewStyle(hasText);
+  if (images.length === 0 && attachments.length === 0) {
+    return null;
+  }
   return (
-    <AttachmentFrame onPress={handlePress} accessibilityLabel={accessibilityLabel}>
-      <AttachmentThumbnail metadata={image} />
-    </AttachmentFrame>
-  );
-}
-
-const MESSAGE_TEXT_DATASET = { messageText: "true" };
-
-interface UserMessageTrailingRowProps {
-  formattedTimestamp: string;
-  capabilities?: AgentCapabilityFlags;
-  messageId?: string;
-  message: string;
-  rewoundImages: readonly UserMessageImageAttachment[];
-  rewoundAttachments: readonly AgentAttachment[];
-  rewindPending: boolean;
-  onRewind: (input: RewindMenuInput) => void | Promise<void>;
-  canForkUserMessage: boolean;
-  onFork?: (target: AssistantForkTarget) => void;
-  getMessageContent: () => string;
-}
-
-const UserMessageTrailingRow = memo(function UserMessageTrailingRow({
-  formattedTimestamp,
-  capabilities,
-  messageId,
-  message,
-  rewoundImages,
-  rewoundAttachments,
-  rewindPending,
-  onRewind,
-  canForkUserMessage,
-  onFork,
-  getMessageContent,
-}: UserMessageTrailingRowProps) {
-  const { t } = useTranslation();
-  return (
-    <View style={userMessageStylesheet.trailingRow} testID="user-message-trailing-row">
-      <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
-        {formattedTimestamp}
-      </Text>
-      {capabilities && messageId ? (
-        <RewindMenu
-          capabilities={capabilities}
-          isPending={rewindPending}
-          rewoundText={message}
-          rewoundImages={rewoundImages}
-          rewoundAttachments={rewoundAttachments}
-          onRewind={onRewind}
-        />
-      ) : null}
-      {canForkUserMessage && onFork ? (
-        <AssistantForkMenu
-          onFork={onFork}
-          testID="user-message-fork-menu"
-          accessibilityLabel={t("message.actions.forkUserMessageMenu")}
-        />
-      ) : null}
-      <TurnCopyButton
-        getContent={getMessageContent}
-        containerStyle={userMessageStylesheet.copyButton}
-        accessibilityLabel={t("message.actions.copyMessage")}
+    <View style={style}>
+      <CompactMessageAttachments
+        images={images}
+        attachments={attachments}
+        client={client}
+        serverId={serverId}
+        room={room}
       />
     </View>
   );
-});
+}
 
-export const UserMessage = memo(function UserMessage({
-  serverId,
-  agentId,
-  messageId,
-  message,
-  images = [],
-  attachments = [],
-  timestamp,
-  capabilities,
-  client,
-  isFirstInGroup = true,
-  isLastInGroup = true,
-  isPending = false,
-  disableOuterSpacing,
-  onFork,
-}: UserMessageProps) {
-  const isCompact = useIsCompactFormFactor();
-  const { t } = useTranslation();
-  const [isHovered, setIsHovered] = useState(false);
-  const [lightboxMetadata, setLightboxMetadata] = useState<UserMessageImageAttachment | null>(null);
-  const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
-  const lightboxSource = useMemo<ImageLightboxSource | null>(
-    () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
-    [lightboxMetadata],
-  );
-  const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
-  const hasText = message.trim().length > 0;
-  const hasImages = images.length > 0;
-  const visibleAttachments = useMemo(
-    () =>
-      attachments.filter((attachment) => {
-        if (attachment.type !== "text" || attachment.contextKind !== "chat_history") return true;
-        return !mentionChipCoversAttachment(message, attachment.text);
-      }),
-    [attachments, message],
-  );
-  const hasAttachments = visibleAttachments.length > 0;
-  const messageHasChip = hasInlineChip(message);
-  const canForkUserMessage = Boolean(onFork);
-  const showTrailingRow =
-    !isPending && hasText && (isCompact || isNative || isHovered || canForkUserMessage);
-  const formattedTimestamp = useMemo(
-    () => formatMessageTimestamp(new Date(timestamp)),
-    [timestamp],
-  );
-  const rewindMutation = useRewindAgentMutation({ serverId, agentId, client, messageId });
-
-  const handlePointerEnter = useCallback(() => setIsHovered(true), []);
-  const handlePointerLeave = useCallback(() => setIsHovered(false), []);
-  const getMessageContent = useCallback(() => expandInlineChips(message, "copy"), [message]);
-  const handleRewind = useCallback(
-    (input: RewindMenuInput) => {
-      return rewindMutation.rewindAgent(input);
-    },
-    [rewindMutation],
-  );
-
-  const containerStyle = useMemo(
-    () => [
-      userMessageStylesheet.container,
-      !resolvedDisableOuterSpacing && [
-        isFirstInGroup ? userMessageStylesheet.containerFirstInGroup : null,
-        isLastInGroup ? userMessageStylesheet.containerLastInGroup : null,
-        !isFirstInGroup || !isLastInGroup ? userMessageStylesheet.containerSpacing : null,
-      ],
-    ],
-    [resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup],
-  );
-  const imagePreviewContainerStyle = useMemo(
-    () => [
-      userMessageStylesheet.imagePreviewContainer,
-      hasText || hasAttachments ? userMessageStylesheet.imagePreviewSpacing : undefined,
-    ],
-    [hasAttachments, hasText],
-  );
-  const attachmentPreviewContainerStyle = useMemo(
+function useAttachmentPreviewStyle(hasText: boolean) {
+  return useMemo(
     () => [
       userMessageStylesheet.attachmentPreviewContainer,
       hasText ? userMessageStylesheet.imagePreviewSpacing : undefined,
     ],
     [hasText],
+  );
+}
+
+/** A prompt as it was written, with the chat's file, command and skill pills. */
+function PromptBody({ source }: { source: string }) {
+  const prompt = usePromptLanguage();
+  return <PromptText source={source} prompt={prompt} style={userMessageStylesheet.text} />;
+}
+
+/** A person's prompt shows pills. A notification from another agent shows as plain text. */
+function UserMessageText({ text, isFromAgent }: { text: string; isFromAgent: boolean }) {
+  if (isFromAgent) {
+    return (
+      <AppearanceText selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+        {text}
+      </AppearanceText>
+    );
+  }
+  if (hasInlineChip(text)) {
+    return (
+      <InlineMessageText
+        text={text}
+        style={userMessageStylesheet.text}
+        dataSet={MESSAGE_TEXT_DATASET}
+      />
+    );
+  }
+  return <PromptBody source={text} />;
+}
+
+const EMPTY_USER_IMAGES: UserMessageImageAttachment[] = [];
+const EMPTY_USER_ATTACHMENTS: AgentAttachment[] = [];
+
+function getUserMessageContainerStyle(
+  disableOuterSpacing: boolean,
+  isFirstInGroup: boolean,
+  isLastInGroup: boolean,
+): StyleProp<ViewStyle> {
+  if (disableOuterSpacing) {
+    return userMessageStylesheet.container;
+  }
+  return [
+    userMessageStylesheet.container,
+    isFirstInGroup ? userMessageStylesheet.containerFirstInGroup : null,
+    isLastInGroup ? userMessageStylesheet.containerLastInGroup : null,
+    !isFirstInGroup || !isLastInGroup ? userMessageStylesheet.containerSpacing : null,
+  ];
+}
+
+function canRewindUserMessage(
+  capabilities: AgentCapabilityFlags | undefined,
+  messageId: string | undefined,
+  hasContent: boolean,
+): capabilities is AgentCapabilityFlags {
+  return hasRewindCapabilities(capabilities) && isRewindableMessage(messageId, hasContent);
+}
+
+function visibleUserAttachments(
+  message: string,
+  attachments: AgentAttachment[],
+): AgentAttachment[] {
+  return attachments.filter((attachment) => {
+    if (attachment.type !== "text" || attachment.contextKind !== "chat_history") return true;
+    return !mentionChipCoversAttachment(message, attachment.text);
+  });
+}
+
+function UserMessageBody({
+  itemId,
+  sender,
+  author,
+  serverId,
+  agentId,
+  messageId,
+  message,
+  images,
+  attachments,
+  timestamp,
+  capabilities,
+  client,
+  isFirstInGroup,
+  isLastInGroup,
+  isPending,
+  disableOuterSpacing,
+  onFork,
+  attachmentRoom,
+  attachmentRulerRef,
+}: Omit<
+  UserMessageProps,
+  "author" | "images" | "attachments" | "isFirstInGroup" | "isLastInGroup" | "isPending"
+> & {
+  author: ResolvedAuthor | null;
+  images: UserMessageImageAttachment[];
+  attachments: AgentAttachment[];
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  isPending: boolean;
+  attachmentRoom: MeasuredWidth | null;
+  attachmentRulerRef: React.RefObject<View | null> | null;
+}) {
+  const revealsWithoutHover = useRevealsWithoutHover();
+  const { t } = useTranslation();
+  const [isHovered, setIsHovered] = useState(false);
+  const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
+  const hasText = message.trim().length > 0;
+  const hasAttachments = attachmentRoom !== null;
+  const hasContent = hasText || hasAttachments;
+  const canForkUserMessage = Boolean(onFork);
+  const showTrailingRow =
+    !isPending && hasContent && (revealsWithoutHover || isHovered || canForkUserMessage);
+  const showRewind = canRewindUserMessage(capabilities, messageId, hasContent);
+  const formattedTimestamp = useMemo(
+    () => formatMessageTimestamp(new Date(timestamp)),
+    [timestamp],
+  );
+
+  const handlePointerEnter = useCallback(() => setIsHovered(true), []);
+  const handlePointerLeave = useCallback(() => setIsHovered(false), []);
+  const getMessageContent = useCallback(() => expandInlineChips(message, "copy"), [message]);
+
+  const containerStyle = useMemo(
+    () => getUserMessageContainerStyle(resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup),
+    [resolvedDisableOuterSpacing, isFirstInGroup, isLastInGroup],
   );
   const trailingRowStyle = useMemo(
     () => [
@@ -323,23 +370,6 @@ export const UserMessage = memo(function UserMessage({
     [showTrailingRow],
   );
 
-  let messageText: React.ReactNode = null;
-  if (hasText && messageHasChip) {
-    messageText = (
-      <InlineMessageText
-        text={message}
-        style={userMessageStylesheet.text}
-        dataSet={MESSAGE_TEXT_DATASET}
-      />
-    );
-  } else if (hasText) {
-    messageText = (
-      <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
-        {message}
-      </Text>
-    );
-  }
-
   return (
     <View style={containerStyle} testID="user-message" aria-busy={isPending}>
       <View
@@ -347,71 +377,162 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
+        {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
+        <MessageAuthor serverId={serverId} author={author} />
         <View style={userMessageStylesheet.bubble}>
-          {hasImages ? (
-            <View style={imagePreviewContainerStyle}>
-              {images.map((image) => (
-                <UserMessageImagePill
-                  key={image.id}
-                  image={image}
-                  onOpen={setLightboxMetadata}
-                  accessibilityLabel={t("composer.attachments.openImage")}
-                />
-              ))}
-            </View>
-          ) : null}
-          {hasAttachments ? (
-            <View style={attachmentPreviewContainerStyle}>
-              {visibleAttachments.map((attachment, index) => {
-                const content = getAgentAttachmentPillContent(attachment, t);
-                return (
-                  <AttachmentFrame
-                    key={`${attachment.type}:${"number" in attachment ? attachment.number : index}`}
-                  >
-                    <AttachmentLabel
-                      icon={content.icon}
-                      title={content.title}
-                      subtitle={content.subtitle}
-                    />
-                  </AttachmentFrame>
-                );
-              })}
-            </View>
-          ) : null}
-          {messageText}
+          <MessagePreview itemId={itemId} text={message} hasAttachments={hasAttachments}>
+            {attachmentRoom ? (
+              <UserMessageAttachments
+                images={images}
+                attachments={attachments}
+                hasText={hasText}
+                client={client}
+                serverId={serverId}
+                room={attachmentRoom}
+              />
+            ) : null}
+            {hasText ? <UserMessageText text={message} isFromAgent={Boolean(sender)} /> : null}
+          </MessagePreview>
         </View>
-        {hasText ? (
-          <View style={trailingRowStyle} pointerEvents={showTrailingRow ? "auto" : "none"}>
-            <UserMessageTrailingRow
-              formattedTimestamp={formattedTimestamp}
-              capabilities={capabilities}
+        <View
+          style={trailingRowStyle}
+          pointerEvents={showTrailingRow ? "auto" : "none"}
+          testID="user-message-trailing-row"
+        >
+          <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
+            {formattedTimestamp}
+          </Text>
+          {showRewind ? (
+            <UserMessageRewindMenu
+              serverId={serverId}
+              agentId={agentId}
               messageId={messageId}
-              message={message}
-              rewoundImages={images}
-              rewoundAttachments={attachments}
-              rewindPending={rewindMutation.isPending}
-              onRewind={handleRewind}
-              canForkUserMessage={canForkUserMessage}
-              onFork={onFork}
-              getMessageContent={getMessageContent}
+              client={client}
+              images={images}
+              attachments={attachments}
+              capabilities={capabilities}
+              rewoundText={message}
             />
-          </View>
-        ) : null}
+          ) : null}
+          {canForkUserMessage && onFork ? (
+            <AssistantForkMenu
+              onFork={onFork}
+              testID="user-message-fork-menu"
+              accessibilityLabel={t("message.actions.forkUserMessageMenu")}
+            />
+          ) : null}
+          {hasText ? (
+            <TurnCopyButton
+              getContent={getMessageContent}
+              containerStyle={userMessageStylesheet.copyButton}
+              accessibilityLabel={t("message.actions.copyMessage")}
+            />
+          ) : null}
+        </View>
       </View>
-      <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+      {attachmentRoom && attachmentRulerRef ? (
+        <View
+          ref={attachmentRulerRef}
+          testID="user-message-attachment-ruler"
+          style={userMessageStylesheet.attachmentLineRuler}
+          onLayout={attachmentRoom.onLayout}
+          pointerEvents="none"
+        />
+      ) : null}
     </View>
+  );
+}
+
+type ResolvedUserMessageProps = Omit<
+  UserMessageProps,
+  "author" | "images" | "attachments" | "isFirstInGroup" | "isLastInGroup" | "isPending"
+> & {
+  author: ResolvedAuthor | null;
+  images: UserMessageImageAttachment[];
+  attachments: AgentAttachment[];
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  isPending: boolean;
+};
+
+/** Measures the message row width only when the user message carries images or attachments. */
+function UserMessageWithAttachments(props: ResolvedUserMessageProps) {
+  const attachmentRulerRef = useRef<View>(null);
+  const attachmentRoom = useMeasuredWidth(attachmentRulerRef);
+  return (
+    <UserMessageBody
+      {...props}
+      attachmentRoom={attachmentRoom}
+      attachmentRulerRef={attachmentRulerRef}
+    />
+  );
+}
+
+export const UserMessage = memo(function UserMessage({
+  author = null,
+  images = EMPTY_USER_IMAGES,
+  attachments = EMPTY_USER_ATTACHMENTS,
+  isFirstInGroup = true,
+  isLastInGroup = true,
+  isPending = false,
+  message,
+  ...rest
+}: UserMessageProps) {
+  const visibleAttachments = useMemo(
+    () => visibleUserAttachments(message, attachments),
+    [attachments, message],
+  );
+  const hasAttachments = images.length > 0 || visibleAttachments.length > 0;
+  if (hasAttachments) {
+    return (
+      <UserMessageWithAttachments
+        {...rest}
+        message={message}
+        author={author}
+        images={images}
+        attachments={visibleAttachments}
+        isFirstInGroup={isFirstInGroup}
+        isLastInGroup={isLastInGroup}
+        isPending={isPending}
+      />
+    );
+  }
+  return (
+    <UserMessageBody
+      {...rest}
+      message={message}
+      author={author}
+      images={images}
+      attachments={visibleAttachments}
+      isFirstInGroup={isFirstInGroup}
+      isLastInGroup={isLastInGroup}
+      isPending={isPending}
+      attachmentRoom={null}
+      attachmentRulerRef={null}
+    />
   );
 });
 
 interface AssistantTurnFooterProps {
-  getContent: () => string;
+  getContent?: () => string;
   completedAt?: Date;
   durationMs?: number | null;
   onFork?: (target: AssistantForkTarget) => Promise<void> | void;
+  /** What the provider reported about the turn. Without any, the footer has no stats button. */
+  metrics?: AgentMetric[];
 }
 
 const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
   container: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 24,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+  },
+  actions: {
+    height: 24,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
@@ -423,20 +544,26 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     marginTop: 0,
     marginLeft: -theme.spacing[1],
   },
-  labelWrapper: {
-    position: "relative",
+  labelButton: {
+    flex: 1,
+    minHeight: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    minWidth: 0,
   },
-  labelSizer: {
+  label: {
+    width: "100%",
+    flexShrink: 0,
     color: theme.colors.foregroundMuted,
     fontSize: STREAM_METADATA_FONT_SIZE,
+    // React Native Web preserves trailing spaces at line wraps by default.
+    ...(isWeb ? { whiteSpace: "normal" } : {}),
+  },
+  overlappingLabel: {
+    marginLeft: "-100%",
+  },
+  hiddenLabel: {
     opacity: 0,
-  },
-  labelOverlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    color: theme.colors.foregroundMuted,
-    fontSize: STREAM_METADATA_FONT_SIZE,
   },
 }));
 
@@ -452,8 +579,10 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
   completedAt,
   durationMs,
   onFork,
+  metrics,
 }: AssistantTurnFooterProps) {
   const { t } = useTranslation();
+  const { finePointer } = usePointerCapabilities();
   const [hovered, setHovered] = useState(false);
   const [pressedReveal, setPressedReveal] = useState(false);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -479,12 +608,12 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
 
   const primaryLabel = durationLabel || timestampLabel;
   const canSwap = Boolean(durationLabel && timestampLabel);
-  const showTimestamp = canSwap && (isWeb ? hovered : pressedReveal);
+  const showTimestamp = canSwap && (finePointer ? hovered : pressedReveal);
 
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
   const handlePress = useCallback(() => {
-    if (isWeb || !canSwap) return;
+    if (finePointer || !canSwap) return;
     if (revealTimerRef.current) {
       clearTimeout(revealTimerRef.current);
     }
@@ -493,7 +622,7 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
       setPressedReveal(false);
       revealTimerRef.current = null;
     }, TIMESTAMP_REVEAL_MS);
-  }, [canSwap]);
+  }, [canSwap, finePointer]);
   const handleFork = useCallback(
     (target: AssistantForkTarget) => {
       return onFork?.(target);
@@ -501,32 +630,56 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
     [onFork],
   );
   const canFork = Boolean(onFork);
+  const hasMetrics = metrics !== undefined && metrics.length > 0;
 
   return (
     <View style={assistantTurnFooterStylesheet.container}>
-      <TurnCopyButton
-        getContent={getContent}
-        containerStyle={assistantTurnFooterStylesheet.copyButton}
-      />
-      {canFork ? <AssistantForkMenu onFork={handleFork} /> : null}
+      {getContent || canFork || hasMetrics ? (
+        <View style={assistantTurnFooterStylesheet.actions}>
+          {getContent ? (
+            <TurnCopyButton
+              getContent={getContent}
+              containerStyle={assistantTurnFooterStylesheet.copyButton}
+            />
+          ) : null}
+          {canFork ? <AssistantForkMenu onFork={handleFork} /> : null}
+          {hasMetrics ? <TurnMetricsButton metrics={metrics} /> : null}
+        </View>
+      ) : null}
       {primaryLabel ? (
         <Pressable
+          style={assistantTurnFooterStylesheet.labelButton}
           onPress={handlePress}
           onHoverIn={handleHoverIn}
           onHoverOut={handleHoverOut}
           accessibilityRole={canSwap ? "button" : undefined}
           accessibilityLabel={canSwap ? `${durationLabel}, ended ${timestampLabel}` : primaryLabel}
         >
-          <View style={assistantTurnFooterStylesheet.labelWrapper}>
-            {/* Sizer reserves space for whichever label is longer so the
-                container width is stable across hover transitions. */}
-            <Text style={assistantTurnFooterStylesheet.labelSizer} aria-hidden>
-              {primaryLabel.length >= timestampLabel.length ? primaryLabel : timestampLabel}
+          {/* Both labels participate in layout at the available width. Overlapping their
+              columns reserves the taller wrapped height without measuring text or characters. */}
+          <Text
+            testID={!showTimestamp ? "turn-footer-timing-label" : undefined}
+            aria-hidden={showTimestamp}
+            style={[
+              assistantTurnFooterStylesheet.label,
+              showTimestamp && assistantTurnFooterStylesheet.hiddenLabel,
+            ]}
+          >
+            {primaryLabel}
+          </Text>
+          {canSwap ? (
+            <Text
+              testID={showTimestamp ? "turn-footer-timing-label" : undefined}
+              aria-hidden={!showTimestamp}
+              style={[
+                assistantTurnFooterStylesheet.label,
+                assistantTurnFooterStylesheet.overlappingLabel,
+                !showTimestamp && assistantTurnFooterStylesheet.hiddenLabel,
+              ]}
+            >
+              {timestampLabel}
             </Text>
-            <Text style={assistantTurnFooterStylesheet.labelOverlay}>
-              {showTimestamp ? timestampLabel : primaryLabel}
-            </Text>
-          </View>
+          ) : null}
         </Pressable>
       ) : null}
     </View>
@@ -734,7 +887,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   renderFullContent = false,
   occurrenceKey,
   message,
-  timestamp: _timestamp,
+  timestamp,
   workspaceRoot,
   serverId,
   agentId,
@@ -799,10 +952,13 @@ export const AssistantMessage = memo(function AssistantMessage({
     >
       <MarkdownRenderer
         text={messageText}
+        agentCommands
         streaming={phase !== "complete" || messageText.length < renderedMessage.text.length}
         client={client}
         workspaceRoot={workspaceRoot}
         serverId={serverId}
+        occurrenceKey={occurrenceKey}
+        itemTimestampMs={phase === "complete" ? timestamp : undefined}
         onOpenUIAction={handleOpenUIAction}
       />
       {footer}
@@ -848,6 +1004,7 @@ const speakMessageStylesheet = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.content,
     lineHeight: Math.round(theme.fontSize.content * 1.4),
     color: theme.colors.foreground,
+    ...(isWeb ? { userSelect: "text" as const } : {}),
   },
 }));
 
@@ -872,7 +1029,9 @@ export const SpeakMessage = memo(function SpeakMessage({
         <ThemedMicVocal size={12} uniProps={foregroundMutedColorMapping} />
         <Text style={speakMessageStylesheet.headerLabel}>{t("message.speak.header")}</Text>
       </View>
-      <Text style={speakMessageStylesheet.text}>{message}</Text>
+      <Text selectable style={speakMessageStylesheet.text}>
+        {message}
+      </Text>
     </View>
   );
 });
@@ -1057,6 +1216,206 @@ export const PortingMarker = memo(function PortingMarker({
   );
 });
 
+const StyledSwitchIcon = withUnistyles(ArrowRightLeft, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const StyledChevronDownIcon = withUnistyles(ChevronDown, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const StyledChevronRightIcon = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+
+export interface ProviderSwitchMarkerProps {
+  serverId?: string | null;
+  fromProvider: AgentProvider;
+  toProvider: AgentProvider;
+  fromModel?: string | null;
+  toModel?: string | null;
+  context?: ProviderSwitchContextSummary;
+}
+
+const providerSwitchStylesheet = StyleSheet.create((theme) => ({
+  wrapper: {
+    paddingVertical: theme.spacing[2],
+    gap: theme.spacing[2],
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    width: "100%",
+  },
+  line: {
+    flex: 1,
+    minWidth: 12,
+    height: 1,
+    backgroundColor: theme.colors.border,
+  },
+  triggerButton: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "85%",
+  },
+  triggerContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
+    gap: theme.spacing[1.5],
+  },
+  triggerText: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontFamily: theme.fontFamily.ui,
+    fontSize: 13,
+    color: theme.colors.foregroundMuted,
+  },
+  chevronSlot: {
+    width: 12,
+    height: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  detailsCard: {
+    alignSelf: "center",
+    maxWidth: 480,
+    width: "100%",
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
+    gap: theme.spacing[1],
+  },
+  detailRow: {
+    fontFamily: theme.fontFamily.ui,
+    fontSize: 12,
+    color: theme.colors.foregroundMuted,
+  },
+}));
+
+function resolveProviderSwitchLabel(
+  provider: string,
+  entries: ReturnType<typeof useProvidersSnapshot>["entries"],
+): string {
+  return entries?.find((entry) => entry.provider === provider)?.label ?? provider;
+}
+
+function resolveProviderSwitchModelLabel(
+  provider: string,
+  modelId: string | null | undefined,
+  entries: ReturnType<typeof useProvidersSnapshot>["entries"],
+): string | null {
+  if (!modelId) return null;
+  const entry = entries?.find((candidate) => candidate.provider === provider);
+  return entry?.models?.find((model) => model.id === modelId)?.label ?? modelId;
+}
+
+function formatProviderSwitchEndpoint(providerLabel: string, modelLabel: string | null): string {
+  return modelLabel ? `${providerLabel} (${modelLabel})` : providerLabel;
+}
+
+export const ProviderSwitchMarker = memo(function ProviderSwitchMarker({
+  serverId = null,
+  fromProvider,
+  toProvider,
+  fromModel,
+  toModel,
+  context,
+}: ProviderSwitchMarkerProps) {
+  const { t } = useTranslation();
+  const { entries: providerEntries } = useProvidersSnapshot(serverId);
+  const [expanded, setExpanded] = useState(false);
+  const handleToggle = useCallback(() => setExpanded((prev) => !prev), []);
+
+  const fromLabel = resolveProviderSwitchLabel(fromProvider, providerEntries);
+  const toLabel = resolveProviderSwitchLabel(toProvider, providerEntries);
+  const fromModelLabel = resolveProviderSwitchModelLabel(fromProvider, fromModel, providerEntries);
+  const toModelLabel = resolveProviderSwitchModelLabel(toProvider, toModel, providerEntries);
+
+  const title = t("message.providerSwitch.switched", {
+    from: fromLabel,
+    to: toLabel,
+  });
+  const contextLine = context
+    ? t("message.providerSwitch.contextSummary", {
+        count: context.includedItems,
+        chars: context.charCount.toLocaleString(),
+        budget: context.budgetChars.toLocaleString(),
+      })
+    : null;
+  const reasonsLine =
+    context?.truncated && context.omittedReasons?.length
+      ? t("message.providerSwitch.trimmed", {
+          reasons: context.omittedReasons
+            .map((reason) => {
+              if (reason === "tail_window_limit") {
+                return t("message.providerSwitch.reasonTailWindow");
+              }
+              if (reason === "char_budget") {
+                return t("message.providerSwitch.reasonCharBudget");
+              }
+              return reason;
+            })
+            .join(", "),
+        })
+      : null;
+
+  let chevronIcon: React.ReactNode = null;
+  if (context) {
+    chevronIcon = expanded ? (
+      <StyledChevronDownIcon size={12} />
+    ) : (
+      <StyledChevronRightIcon size={12} />
+    );
+  }
+
+  return (
+    <View style={providerSwitchStylesheet.wrapper} testID="provider-switch-marker">
+      <View style={providerSwitchStylesheet.row}>
+        <View style={providerSwitchStylesheet.line} />
+        <Button
+          variant="ghost"
+          size="sm"
+          style={providerSwitchStylesheet.triggerButton}
+          onPress={context ? handleToggle : undefined}
+          accessibilityLabel={title}
+          testID="provider-switch-marker-toggle"
+        >
+          <View style={providerSwitchStylesheet.triggerContent}>
+            <StyledSwitchIcon size={12} />
+            <Text
+              style={providerSwitchStylesheet.triggerText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {title}
+            </Text>
+            <View style={providerSwitchStylesheet.chevronSlot}>{chevronIcon}</View>
+          </View>
+        </Button>
+        <View style={providerSwitchStylesheet.line} />
+      </View>
+      {expanded && context ? (
+        <View style={providerSwitchStylesheet.detailsCard} testID="provider-switch-marker-details">
+          <Text style={providerSwitchStylesheet.detailRow}>
+            {`${formatProviderSwitchEndpoint(fromLabel, fromModelLabel)} → ${formatProviderSwitchEndpoint(toLabel, toModelLabel)}`}
+          </Text>
+          {contextLine ? (
+            <Text style={providerSwitchStylesheet.detailRow}>{contextLine}</Text>
+          ) : null}
+          {reasonsLine ? (
+            <Text style={providerSwitchStylesheet.detailRow}>{reasonsLine}</Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
 interface TodoListCardProps {
   items: TodoEntry[];
   activity: TaskActivity;
@@ -1109,9 +1468,9 @@ export const TodoListCard = memo(function TodoListCard({
     };
   }, [activity, t]);
 
-  const handleToggle = useCallback(() => {
-    setIsExpanded((prev) => !prev);
-  }, []);
+  const hold = useDisclosureHold();
+  const toggleExpanded = useCallback(() => setIsExpanded((prev) => !prev), []);
+  const handleToggle = useCallback(() => hold(toggleExpanded), [hold, toggleExpanded]);
 
   const renderDetails = useCallback(() => {
     return (

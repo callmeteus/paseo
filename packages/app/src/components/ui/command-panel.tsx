@@ -3,6 +3,7 @@ import { Modal, Pressable, Text, View, type PressableStateCallbackType } from "r
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { EditingTextInput, type EditingTextInputHandle } from "@/components/ui/text-input";
 import { isWeb } from "@/constants/platform";
+import { ActionScope } from "@/actions";
 import { useOverlayRegistration } from "@/keyboard";
 import { OverlayLayerProvider, useGlobalOverlayLayer } from "@/lib/overlay-root";
 
@@ -59,7 +60,7 @@ export function CommandPanel({
     },
     [onClose, onKeyDown],
   );
-  const setWebOverlayScope = useOverlayRegistration({
+  const overlayHandle = useOverlayRegistration({
     keys: ["Escape"],
     active: isWeb && visible,
     layer: modalLayer,
@@ -70,29 +71,31 @@ export function CommandPanel({
 
   const panel = (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} testID={testID}>
-      <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
-        <View ref={setWebOverlayScope} style={[styles.panel, fill && styles.panelFill]}>
-          <View style={styles.header}>
-            {title ? (
-              <View style={styles.titleRow}>
-                <Text style={styles.title} numberOfLines={1}>
-                  {title}
-                </Text>
-                {search ? null : headerTrailing}
-              </View>
-            ) : null}
-            {subtitle}
-            {search ? (
-              <View style={styles.searchRow}>
-                <CommandPanelSearchField search={search} />
-                {headerTrailing}
-              </View>
-            ) : null}
+      <ActionScope activation={overlayHandle.actionScope}>
+        <View style={styles.overlay}>
+          <Pressable style={styles.backdrop} onPress={onClose} />
+          <View ref={overlayHandle.ref} style={[styles.panel, fill && styles.panelFill]}>
+            <View style={styles.header}>
+              {title ? (
+                <View style={styles.titleRow}>
+                  <Text style={styles.title} numberOfLines={1}>
+                    {title}
+                  </Text>
+                  {search ? null : headerTrailing}
+                </View>
+              ) : null}
+              {subtitle}
+              {search ? (
+                <View style={styles.searchRow}>
+                  <CommandPanelSearchField search={search} />
+                  {headerTrailing}
+                </View>
+              ) : null}
+            </View>
+            <View style={[styles.body, fill && styles.bodyFill]}>{children}</View>
           </View>
-          <View style={[styles.body, fill && styles.bodyFill]}>{children}</View>
         </View>
-      </View>
+      </ActionScope>
     </Modal>
   );
 

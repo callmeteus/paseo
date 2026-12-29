@@ -20,6 +20,8 @@ export interface NotificationPlan {
    */
   presentClientIndices: number[];
   shouldPush: boolean;
+  // The user is looking at the target. Having nobody to notify is not suppression.
+  suppressedByFocus: boolean;
 }
 
 interface ComputeNotificationPlanInput {
@@ -64,19 +66,19 @@ export function computeNotificationPlan({
     }
 
     if (state.appVisible && isFocusedOnTarget(state, focusTarget)) {
-      return { presentClientIndices: [], shouldPush: false };
+      return { presentClientIndices: [], shouldPush: false, suppressedByFocus: true };
     }
 
     presentClientIndices.push(clientIndex);
   }
 
   if (presentClientIndices.length > 0) {
-    return { presentClientIndices, shouldPush: false };
+    return { presentClientIndices, shouldPush: false, suppressedByFocus: false };
   }
 
-  return { presentClientIndices: [], shouldPush: pushEligible };
+  return { presentClientIndices: [], shouldPush: pushEligible, suppressedByFocus: false };
 }
 
-export function isPushEligibleAttentionReason(reason: AgentAttentionReason): boolean {
-  return reason !== "error";
+export function isPushEligibleAttentionReason(_reason: AgentAttentionReason): boolean {
+  return true;
 }

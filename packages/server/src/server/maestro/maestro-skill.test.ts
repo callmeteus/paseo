@@ -1,20 +1,20 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { MaestroSkillService } from "./maestro-skill.js";
 
 const homes: string[] = [];
 
 async function makeHome(): Promise<string> {
-  const home = await mkdtemp(path.join(tmpdir(), "paseo-maestro-skill-"));
+  const home = await createTempDir("paseo-maestro-skill-", { cleanup: "manual" });
   homes.push(home);
   return home;
 }
 
 afterEach(async () => {
-  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(homes.splice(0).map((home) => removeTempDir(home)));
 });
 
 function fakeFetch(files: Record<string, string>): typeof fetch {

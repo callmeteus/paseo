@@ -9,6 +9,8 @@ import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
 import { ComposerDock } from "@/composer/dock";
+import type { DictationTarget } from "@/dictation";
+import { useReturnToPaneTab } from "@/panels/use-return-to-pane-tab";
 import { type ComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
@@ -33,7 +35,7 @@ import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
-import { encodeImages } from "@/utils/encode-images";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { takePinnedRouterEntry, takeRouterEntryTarget } from "@/model-routers/entry-target";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
@@ -50,25 +52,24 @@ import type {
   DaemonClient,
   CreateAgentRequestOptions,
 } from "@getpaseo/client/internal/daemon-client";
-import type { WorkspaceComposerAttachment } from "@/attachments/types";
+import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
 import {
   useDraftWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
-import type { StreamItem, UserMessageImageAttachment } from "@/types/stream";
+import type { StreamItem } from "@/types/stream";
 import { COMPACT_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
-import {
-  buildWorkspaceTabPersistenceKey,
-  type WorkspaceDraftTabSetup,
-} from "@/workspace-tabs/model";
+import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
 import { useSettings, type WorkflowModeSource } from "@/hooks/use-settings";
 import { draftMultitaskTaskTargetLabels } from "@/composer/agent-controls/multitask-task-target-control";
 import { draftCreationKey } from "@/composer/draft/creation-key";
 import { useAgentControlCommandCenterActions } from "@/command-center/agent-control-registration";
+import { useAgentProfilePicker, type AgentProfileApplyTarget } from "@/agent-profiles";
+import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
 
 const EMPTY_PENDING_PERMISSIONS = new Map();
 const EMPTY_PENDING_MESSAGE_SUBMISSIONS: readonly PendingMessageSubmission[] = [];
@@ -81,6 +82,7 @@ interface AutoSubmitConfig {
   model: string | null;
   thinkingOptionId: string | null;
   providerOptions: Record<string, unknown>;
+  systemPrompt: string | null;
 }
 
 function resolveAutoSubmitConfig(
@@ -91,6 +93,7 @@ function resolveAutoSubmitConfig(
     model?: string | null;
     thinkingOptionId?: string | null;
     providerOptions?: Record<string, unknown>;
+    systemPrompt?: string | null;
   } | null,
 ): AutoSubmitConfig | null {
   if (!pending) return null;
@@ -101,6 +104,7 @@ function resolveAutoSubmitConfig(
     model: pending.model ?? null,
     thinkingOptionId: pending.thinkingOptionId ?? null,
     providerOptions: pending.providerOptions ?? {},
+    systemPrompt: pending.systemPrompt ?? null,
   };
 }
 
@@ -173,6 +177,7 @@ function resolveDraftRoute(input: {
   if (!input.routerTarget) return { provider: input.provider, model: input.model };
   return { provider: input.routerTarget.provider, model: input.routerTarget.model ?? undefined };
 }
+
 function mergeOpenUIChatLabels(
   labels: Record<string, string> | undefined,
   openui: boolean,
@@ -191,36 +196,6 @@ function mergeMaestroLabels(
   scope: "workspace" | "all",
 ): Record<string, string> {
   return maestro ? { ...labels, [MAESTRO_CHAT_LABEL]: "1", [MAESTRO_SCOPE_LABEL]: scope } : labels;
-}
-
-function buildDraftCreateOptions(input: {
-  draftId: string;
-  config: ReturnType<typeof buildWorkspaceDraftAgentConfig>;
-  workspaceId: string;
-  routerTarget: { routerId: string } | null;
-  text: string;
-  clientMessageId: string;
-  images?: Awaited<ReturnType<typeof encodeImages>>;
-  attachments?: unknown;
-  labels?: Record<string, string>;
-  metadata?: Record<string, JsonValue>;
-  idempotencyKey?: string;
-}): CreateAgentRequestOptions {
-  const attachments = Array.isArray(input.attachments) ? input.attachments : undefined;
-  return {
-    idempotencyKey: input.idempotencyKey ?? input.draftId,
-    config: input.config,
-    workspaceId: input.workspaceId,
-    modelRouterId: input.routerTarget?.routerId ?? null,
-    initialPrompt: input.text,
-    clientMessageId: input.clientMessageId,
-    ...(input.images && input.images.length > 0 ? { images: input.images } : {}),
-    ...(attachments && attachments.length > 0 ? { attachments } : {}),
-    ...(input.labels ? { labels: input.labels } : {}),
-    ...(input.metadata && Object.keys(input.metadata).length > 0
-      ? { metadata: input.metadata }
-      : {}),
-  };
 }
 
 function isUnknownModelConfigOptionError(error: unknown): boolean {
@@ -266,7 +241,7 @@ async function submitDraftCreateRequest(input: {
   draftId: string;
   attempt: { clientMessageId: string };
   text: string;
-  images?: UserMessageImageAttachment[];
+  images?: AttachmentMetadata[];
   attachments?: unknown;
   cwd: string;
   client: DaemonClient | null;
@@ -283,6 +258,7 @@ async function submitDraftCreateRequest(input: {
     effectiveModeId: string;
     effectiveModelId: string | null;
     effectiveThinkingOptionId: string | null;
+    selectedSystemPrompt: string;
     modeOptions: readonly AgentMode[];
     agentDefinition?: AgentProviderDefinition | null;
     providerOptions: Record<string, unknown> | undefined;
@@ -338,6 +314,8 @@ async function submitDraftCreateRequest(input: {
     model: composerState.effectiveModelId || undefined,
     routerTarget,
   });
+  const systemPrompt =
+    autoSubmitConfig?.systemPrompt ?? (composerState.selectedSystemPrompt || undefined);
   const config = buildWorkspaceDraftAgentConfig({
     provider: route.provider,
     cwd,
@@ -347,38 +325,40 @@ async function submitDraftCreateRequest(input: {
     thinkingOptionId:
       autoSubmitConfig?.thinkingOptionId ?? (composerState.effectiveThinkingOptionId || undefined),
     providerOptions: autoSubmitConfig?.providerOptions ?? composerState.providerOptions,
+    systemPrompt,
     ...openuiChatConfigPatch(openui),
   });
 
-  const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
-  const imagesData = await encodeImages(images);
-  const options = buildDraftCreateOptions({
-    draftId: input.draftId,
+  const attachmentsArray = Array.isArray(attachments) ? attachments : [];
+  const imagePayload = await prepareImageAttachmentsForSend({ client, images });
+  const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
+  const labels = mergeMaestroLabels(
+    mergeOpenUIChatLabels(
+      draftMultitaskTaskTargetLabels(
+        input.draftId,
+        workflowModeSource === "paseo" ? selectedWorkflowMode : "agent",
+      ),
+      openui,
+    ),
+    maestro,
+    maestroScope,
+  );
+  const request: CreateAgentRequestOptions = {
     config,
     workspaceId,
-    routerTarget,
-    text,
+    modelRouterId: routerTarget?.routerId ?? null,
+    initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
-    images: imagesData,
-    attachments: attachmentsArray,
-    labels: mergeMaestroLabels(
-      mergeOpenUIChatLabels(
-        draftMultitaskTaskTargetLabels(
-          input.draftId,
-          workflowModeSource === "paseo" ? selectedWorkflowMode : "agent",
-        ),
-        openui,
-      ),
-      maestro,
-      maestroScope,
-    ),
-    metadata: composerState.metadata,
-  });
+    ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
+    ...(imagePayload.images ? { images: imagePayload.images } : {}),
+    ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+    ...(Object.keys(labels).length > 0 ? { labels } : {}),
+  };
   // An edited draft is a new request, so key creation on the request rather than the draft id.
-  const idempotencyKey = draftCreationKey(input.draftId, options);
+  const idempotencyKey = draftCreationKey(input.draftId, request);
   const result = await createAgentWithThinkingFallback({
-    create: (request) => client.createAgent(request),
-    options: { ...options, idempotencyKey },
+    create: (createRequest) => client.createAgent(createRequest),
+    options: { ...request, idempotencyKey },
     draftId: idempotencyKey,
   });
 
@@ -479,12 +459,12 @@ function buildDraftInitialValues(input: {
     modeId: input.initialSetup.modeId,
     model: input.initialSetup.model,
     thinkingOptionId: input.initialSetup.thinkingOptionId,
+    systemPrompt: input.initialSetup.systemPrompt,
   };
 }
 
 interface WorkspaceDraftComposerProps {
-  serverId: string;
-  workspaceId: string;
+  workspace: WorkspaceRef;
   tabId: string;
   draftId: string;
   initialSetup?: WorkspaceDraftTabSetup;
@@ -504,7 +484,23 @@ interface WorkspaceDraftComposerProps {
   heroTitle?: string;
 }
 
-type WorkspaceDraftAgentTabProps = WorkspaceDraftComposerProps;
+interface WorkspaceDraftAgentTabProps {
+  serverId: string;
+  workspaceId: string;
+  tabId: string;
+  draftId: string;
+  initialSetup?: WorkspaceDraftTabSetup;
+  openui?: boolean;
+  maestro?: boolean;
+  maestroScope?: "workspace" | "all";
+  isPaneFocused: boolean;
+  editingSession: ComposerEditingSession;
+  onCreated: (snapshot: AgentSnapshotPayload) => void;
+  onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
+  onOpenImportSheet?: () => void;
+  setupPresentation?: boolean;
+  heroTitle?: string;
+}
 
 function resolveImportPillPress(
   onOpenImportSheet: (() => void) | undefined,
@@ -565,10 +561,26 @@ function DraftSetupContent({
   );
 }
 
-// eslint-disable-next-line complexity -- merge: combined two implementations
+/**
+ * Creates the agent from the draft's first prompt. The conversation panel shows that prompt in
+ * the timeline from the create-flow store while the agent is created.
+ */
+export function WorkspaceDraftComposer(props: WorkspaceDraftComposerProps) {
+  return <WorkspaceDraftComposerImpl {...props} />;
+}
+
+/** Full-screen new-agent route: the same draft composer with setup chrome. */
 export function WorkspaceDraftAgentTab({
   serverId,
   workspaceId,
+  ...rest
+}: WorkspaceDraftAgentTabProps) {
+  return <WorkspaceDraftComposerImpl workspace={workspaceRef(serverId, workspaceId)} {...rest} />;
+}
+
+// eslint-disable-next-line complexity -- merge: combined two implementations
+function WorkspaceDraftComposerImpl({
+  workspace,
   tabId,
   draftId,
   initialSetup = undefined,
@@ -582,7 +594,8 @@ export function WorkspaceDraftAgentTab({
   onOpenImportSheet,
   setupPresentation = false,
   heroTitle,
-}: WorkspaceDraftAgentTabProps) {
+}: WorkspaceDraftComposerProps) {
+  const { serverId, workspaceId } = workspace;
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -607,6 +620,11 @@ export function WorkspaceDraftAgentTab({
         draftId,
       }),
     [draftId, serverId, tabId],
+  );
+  const returnToTab = useReturnToPaneTab();
+  const dictationTarget = useMemo<DictationTarget>(
+    () => ({ key: draftStoreKey, sendsTo: draftStoreKey, open: returnToTab }),
+    [draftStoreKey, returnToTab],
   );
   const draftInput = useAgentInputDraft({
     draftKey: draftStoreKey,
@@ -692,15 +710,16 @@ export function WorkspaceDraftAgentTab({
       }
       openWorkspaceChanges({
         isCompact: isCompactFormFactor,
-        workspaceKey: buildWorkspaceTabPersistenceKey({ serverId, workspaceId: workspaceId ?? "" }),
+        workspaceKey: workspace.key,
         preferences: openInSidePane,
       });
     },
-    [isCompactFormFactor, openInSidePane, serverId, workspaceId],
+    [isCompactFormFactor, openInSidePane, workspace.key],
   );
 
   const {
     formErrorMessage,
+    dismissFormError,
     isSubmitting,
     draftAgent,
     handleCreateFromInput,
@@ -801,6 +820,24 @@ export function WorkspaceDraftAgentTab({
     () => resolveTurnPresentation(TURN_LIVENESS_IDLE, pendingMessageSubmissions.length > 0),
     [pendingMessageSubmissions],
   );
+  const profileProviders = useMemo(
+    () => composerState.modelSelectorProviders.map((entry) => entry.id),
+    [composerState.modelSelectorProviders],
+  );
+  const profileTarget = useMemo<AgentProfileApplyTarget>(
+    () => ({
+      kind: "draft",
+      controls: {
+        applyProfile: composerState.agentControls.onApplyAgentProfile,
+      },
+    }),
+    [composerState.agentControls.onApplyAgentProfile],
+  );
+  const draftProfiles = useAgentProfilePicker({
+    serverId,
+    availableProviders: profileProviders,
+    target: profileTarget,
+  });
   useAgentControlCommandCenterActions({
     sourceId: `draft:${serverId}:${tabId}`,
     enabled: isPaneFocused && !isSubmitting,
@@ -809,6 +846,7 @@ export function WorkspaceDraftAgentTab({
       ownerKey: tabId,
       provider: draftProvider,
       providerDefinitions: draftProviderDefinitions,
+      profiles: draftProfiles,
       models: {
         providers: composerState.modelSelectorProviders,
         selectedProvider: draftProvider,
@@ -830,6 +868,10 @@ export function WorkspaceDraftAgentTab({
       optionControls: composerState.agentControls.optionControls ?? null,
     },
   });
+  const composerError = useMemo(
+    () => (formErrorMessage ? { message: formErrorMessage, dismiss: dismissFormError } : null),
+    [dismissFormError, formErrorMessage],
+  );
   const isReadyForPendingAutoSubmit = Boolean(
     pendingAutoSubmit &&
     draftInput.isHydrated &&
@@ -842,7 +884,7 @@ export function WorkspaceDraftAgentTab({
     if (!isReadyForPendingAutoSubmit) {
       return;
     }
-    const submitKey = `${serverId}:${workspaceId}:${draftId}`;
+    const submitKey = `${workspace.key}:${draftId}`;
     if (autoSubmitKeyRef.current === submitKey) {
       return;
     }
@@ -882,6 +924,7 @@ export function WorkspaceDraftAgentTab({
     serverId,
     setDraftAttachments,
     replaceDraftText,
+    workspace.key,
     workspaceId,
   ]);
 
@@ -969,54 +1012,66 @@ export function WorkspaceDraftAgentTab({
     </>
   );
   const dockContent = wrapDraftDockContent(setupPresentation, setupBody);
+  const composer = (
+    <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
+      {importPillPress && !isComposerFullscreen ? (
+        <View
+          style={[
+            styles.importPillRow,
+            isCompactFormFactor ? styles.importPillRowCompact : styles.importPillRowWide,
+          ]}
+          dataSet={CHAT_COLUMN_RAIL_DATASET}
+        >
+          <View style={styles.importPillContent}>
+            <ComposerImportPill onPress={importPillPress} />
+          </View>
+        </View>
+      ) : null}
+      <Composer
+        agentId={tabId}
+        serverId={serverId}
+        dictationTarget={dictationTarget}
+        workspaceId={workspaceId}
+        isPaneFocused={isPaneFocused}
+        onSubmitMessage={handleCreateFromInput}
+        isSubmitLoading={isSubmitting}
+        draftQueueKey={buildDraftQueueKey({ serverId, draftId })}
+        blurOnSubmit={true}
+        textSource={draftInput.textSource}
+        onChangeText={draftInput.editText}
+        textReplacement={draftInput.textReplacement}
+        attachments={draftInput.attachments}
+        attachmentScopeKeys={attachmentScopeKeys}
+        onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
+        onChangeAttachments={draftInput.setAttachments}
+        cwd={composerState.workingDir}
+        getDraftRevision={draftInput.getRevision}
+        clearDraft={draftInput.clear}
+        editingSession={editingSession}
+        autoFocus={shouldAutoFocusWorkspaceDraftComposer({ isPaneFocused, isSubmitting })}
+        autoFocusKey={String(draftInput.attachmentFocusRequestId)}
+        onFocusInput={handleFocusInputCallback}
+        commandDraft={composerState.commandDraft}
+        agentControls={composerAgentControls}
+        isCompactLayout={isCompactComposerLayout}
+        error={composerError}
+      />
+    </View>
+  );
+
+  if (!setupPresentation) {
+    return composer;
+  }
 
   return (
     <FileDropZone style={styles.container}>
       <ComposerDock fullscreen={isComposerFullscreen} centered={centeredSetup}>
         {dockContent}
-        <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
-          {importPillPress && !isComposerFullscreen ? (
-            <View style={styles.importPillRow} dataSet={CHAT_COLUMN_RAIL_DATASET}>
-              <View style={styles.importPillContent}>
-                <ComposerImportPill onPress={importPillPress} />
-              </View>
-            </View>
-          ) : null}
-          <Composer
-            agentId={tabId}
-            serverId={serverId}
-            workspaceId={workspaceId}
-            isPaneFocused={isPaneFocused}
-            onSubmitMessage={handleCreateFromInput}
-            isSubmitLoading={isSubmitting}
-            submissionError={formErrorMessage || null}
-            draftQueueKey={buildDraftQueueKey({ serverId, draftId })}
-            blurOnSubmit={true}
-            textSource={draftInput.textSource}
-            onChangeText={draftInput.editText}
-            textReplacement={draftInput.textReplacement}
-            attachments={draftInput.attachments}
-            attachmentScopeKeys={attachmentScopeKeys}
-            onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
-            onChangeAttachments={draftInput.setAttachments}
-            cwd={composerState.workingDir}
-            clearDraft={draftInput.clear}
-            editingSession={editingSession}
-            autoFocus={shouldAutoFocusWorkspaceDraftComposer({ isPaneFocused, isSubmitting })}
-            autoFocusKey={String(draftInput.attachmentFocusRequestId)}
-            onFocusInput={handleFocusInputCallback}
-            commandDraft={composerState.commandDraft}
-            agentControls={composerAgentControls}
-            isCompactLayout={isCompactComposerLayout}
-          />
-        </View>
+        {composer}
       </ComposerDock>
     </FileDropZone>
   );
 }
-
-/** The composer panel's entry point: the same draft tab without the full-screen setup chrome. */
-export const WorkspaceDraftComposer = WorkspaceDraftAgentTab;
 
 const animatedStaticStyles = RNStyleSheet.create({
   inputAreaWrapper: {
@@ -1069,15 +1124,15 @@ const styles = StyleSheet.create((theme) => ({
   importPillRow: {
     width: "100%",
     paddingHorizontal: theme.spacing[4],
-    paddingTop: {
-      xs: COMPOSER_PILL_CLEARANCE.compact,
-      md: COMPOSER_PILL_CLEARANCE.wide,
-    },
-    paddingBottom: {
-      xs: COMPOSER_PILL_CLEARANCE.compact,
-      md: COMPOSER_PILL_CLEARANCE.wide,
-    },
     alignItems: "center",
+  },
+  importPillRowCompact: {
+    paddingTop: COMPOSER_PILL_CLEARANCE.compact,
+    paddingBottom: COMPOSER_PILL_CLEARANCE.compact,
+  },
+  importPillRowWide: {
+    paddingTop: COMPOSER_PILL_CLEARANCE.wide,
+    paddingBottom: COMPOSER_PILL_CLEARANCE.wide,
   },
   importPillContent: {
     width: "100%",

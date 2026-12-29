@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import { ApiTokenStore, DuplicateApiTokenNameError } from "./api-tokens.js";
 import { isAgentMcpRequestAuthorized, isBearerTokenValidAsync } from "./auth.js";
 import { resolveSessionAdmission } from "./session-admission-auth.js";
@@ -9,11 +9,11 @@ import { resolveSessionAdmission } from "./session-admission-auth.js";
 let home: string;
 
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "paseo-api-tokens-"));
+  home = await createTempDir("paseo-api-tokens-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTempDir(home);
 });
 
 describe("ApiTokenStore", () => {

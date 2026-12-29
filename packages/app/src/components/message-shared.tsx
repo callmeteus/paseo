@@ -1,13 +1,12 @@
 import { isNative } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
-import {
-  ChevronRight,
-  FileSymlink,
-  Info,
-  MicVocal,
-  TriangleAlertIcon,
-  XCircle,
-} from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import FileSymlink from "lucide-react-native/icons/file-symlink";
+import Info from "lucide-react-native/icons/info";
+import MicVocal from "lucide-react-native/icons/mic-vocal";
+import TriangleAlertIcon from "lucide-react-native/icons/triangle-alert";
+import XCircle from "lucide-react-native/icons/circle-x";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
 import { withUnistyles } from "react-native-unistyles";
@@ -38,6 +37,7 @@ const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
 const ThemedChevronRightIcon = withUnistyles(ChevronRight);
+const ThemedChevronDownIcon = withUnistyles(ChevronDown);
 const ThemedNotificationInfo = withUnistyles(Info);
 const ThemedNotificationWarning = withUnistyles(TriangleAlertIcon);
 const ThemedNotificationError = withUnistyles(XCircle);
@@ -203,6 +203,7 @@ export {
   ThemedFileSymlinkIcon,
   ThemedTriangleAlertIcon,
   ThemedChevronRightIcon,
+  ThemedChevronDownIcon,
   ThemedNotificationInfo,
   ThemedNotificationWarning,
   ThemedNotificationError,

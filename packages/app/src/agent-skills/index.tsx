@@ -3,20 +3,20 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { useFocusEffect } from "expo-router/react-navigation";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { ArrowUpRight, Blocks, Check, Settings2 } from "lucide-react-native";
+import Blocks from "lucide-react-native/icons/blocks";
+import Check from "lucide-react-native/icons/check";
+import Settings2 from "lucide-react-native/icons/settings-2";
 import type {
   AgentGlobalSkill,
   AgentSkillOperation,
   AgentSkillsStatus,
 } from "@getpaseo/protocol/messages";
 import type { TFunction } from "i18next";
-import { SettingsRow, SettingsSection } from "@/components/settings";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { openExternalUrl } from "@/utils/open-external-url";
 import { SkillSelectionSheet } from "./selection-sheet";
 import { useAgentSkills, type AgentSkillsController } from "./use-agent-skills";
 
@@ -30,7 +30,6 @@ const OP_KIND_ORDER: Record<AgentSkillOperation["kind"], number> = {
 const ThemedBlocks = withUnistyles(Blocks);
 const ThemedCheck = withUnistyles(Check);
 const ThemedSettings = withUnistyles(Settings2);
-const ThemedArrowUpRight = withUnistyles(ArrowUpRight);
 const SKILLS_DOCS_URL = "https://paseo.sh/docs/skills";
 const foregroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -109,34 +108,23 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
   );
   const handleOpen = useCallback(() => setIsChoosing(true), []);
   const handleClose = useCallback(() => setIsChoosing(false), []);
-  const handleOpenDocs = useCallback(() => {
-    void openExternalUrl(SKILLS_DOCS_URL);
-  }, []);
-  const docsIcon = useMemo(
-    () => <ThemedArrowUpRight size={ICON_SIZE.sm} uniProps={mutedMapping} />,
+  const docsLink = useMemo(
+    () => ({
+      href: SKILLS_DOCS_URL,
+      label: t("settings.host.skills.docs"),
+      accessibilityLabel: t("settings.host.skills.openDocs"),
+    }),
+    [t],
+  );
+  const leadingIcon = useMemo(
+    () => <ThemedBlocks size={ICON_SIZE.md} uniProps={foregroundMapping} />,
     [],
   );
-  const trailing = useMemo(
-    () => (
-      <Button
-        variant="ghost"
-        size="sm"
-        leftIcon={docsIcon}
-        textStyle={styles.docsLinkText}
-        style={settingsStyles.sectionHeaderLink}
-        onPress={handleOpenDocs}
-        accessibilityLabel={t("settings.host.skills.openDocs")}
-      >
-        {t("settings.host.skills.docs")}
-      </Button>
-    ),
-    [docsIcon, handleOpenDocs, t],
-  );
 
-  if (!connected || !supported) {
+  if ((!connected && skills.status === null) || (connected && !supported)) {
     return (
-      <SettingsSection title={t("settings.host.skills.sectionTitle")} trailing={trailing}>
-        <View style={settingsStyles.card} testID="host-agent-skills-unavailable">
+      <SettingsSection title={t("settings.host.skills.sectionTitle")} link={docsLink}>
+        <SettingsCard testID="host-agent-skills-unavailable">
           <View style={styles.emptyCard}>
             <Text style={styles.mutedText}>
               {connected
@@ -144,26 +132,23 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
                 : t("settings.host.skills.unavailable")}
             </Text>
           </View>
-        </View>
+        </SettingsCard>
       </SettingsSection>
     );
   }
 
   return (
-    <SettingsSection title={t("settings.host.skills.sectionTitle")} trailing={trailing}>
-      <View style={settingsStyles.card} testID="host-agent-skills-card">
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <View style={styles.rowTitleRow}>
-              <ThemedBlocks size={ICON_SIZE.md} uniProps={foregroundMapping} />
-              <Text style={settingsStyles.rowTitle}>{t("settings.host.skills.title")}</Text>
-            </View>
-            <Text style={settingsStyles.rowHint}>
-              {state === "drift"
-                ? t("settings.host.skills.updateAvailable")
-                : t("settings.host.skills.description")}
-            </Text>
-          </View>
+    <SettingsSection title={t("settings.host.skills.sectionTitle")} link={docsLink}>
+      <SettingsCard testID="host-agent-skills-card">
+        <SettingsRow
+          label={t("settings.host.skills.title")}
+          leading={leadingIcon}
+          hint={
+            state === "drift"
+              ? t("settings.host.skills.updateAvailable")
+              : t("settings.host.skills.description")
+          }
+        >
           <View style={styles.actionsRow}>
             <Button
               variant="ghost"
@@ -183,14 +168,15 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
               />
             ) : null}
           </View>
-        </View>
-      </View>
+        </SettingsRow>
+      </SettingsCard>
       {skills.status ? (
         <SkillSelectionSheet
           visible={isChoosing}
           available={skills.status.available}
           selection={skills.status.selection}
           isSaving={skills.isWorking}
+          isOffline={!skills.connected}
           onSave={skills.saveSelection}
           onClose={handleClose}
         />
@@ -205,41 +191,31 @@ function AgentSkillsGlobalCard({ skills }: { skills: AgentGlobalSkill[] }) {
   return (
     <View style={styles.globalBlock}>
       <Text style={styles.globalTitle}>{t("settings.host.skills.global.title")}</Text>
-      <View style={settingsStyles.card} testID="host-agent-skills-global">
+      <SettingsCard testID="host-agent-skills-global">
         {skills.length === 0 ? (
-          <View style={settingsStyles.row}>
-            <Text style={styles.mutedText}>{t("settings.host.skills.global.empty")}</Text>
-          </View>
+          <SettingsRow hint={t("settings.host.skills.global.empty")} />
         ) : (
-          skills.map((skill, index) => (
-            <GlobalSkillRow key={skill.name} skill={skill} isFirst={index === 0} />
-          ))
+          skills.map((skill) => <GlobalSkillRow key={skill.name} skill={skill} />)
         )}
-      </View>
+      </SettingsCard>
     </View>
   );
 }
 
-function GlobalSkillRow({ skill, isFirst }: { skill: AgentGlobalSkill; isFirst: boolean }) {
+function GlobalSkillRow({ skill }: { skill: AgentGlobalSkill }) {
   const { t } = useTranslation();
+  const managedLabel = t("settings.host.skills.global.managed");
+  const managedBadge = useMemo(
+    () => (skill.managed ? <Text style={styles.badge}>{managedLabel}</Text> : null),
+    [managedLabel, skill.managed],
+  );
   return (
-    <View
-      style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}
+    <SettingsRow
+      label={skill.name}
+      labelAccessory={managedBadge}
+      hint={skill.description}
       testID={`host-agent-skills-global-${skill.name}`}
     >
-      <View style={settingsStyles.rowContent}>
-        <View style={styles.globalNameRow}>
-          <Text style={settingsStyles.rowTitle}>{skill.name}</Text>
-          {skill.managed ? (
-            <Text style={styles.badge}>{t("settings.host.skills.global.managed")}</Text>
-          ) : null}
-        </View>
-        {skill.description ? (
-          <Text style={settingsStyles.rowHint} numberOfLines={2}>
-            {skill.description}
-          </Text>
-        ) : null}
-      </View>
       <View style={styles.sourceList}>
         {skill.sources.map((source) => (
           <Text key={source} style={styles.badge}>
@@ -247,7 +223,7 @@ function GlobalSkillRow({ skill, isFirst }: { skill: AgentGlobalSkill; isFirst: 
           </Text>
         ))}
       </View>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -335,6 +311,7 @@ export function AgentSkillsRow({
           available={status.available}
           selection={status.selection}
           isSaving={isWorking}
+          isOffline={!skills.connected}
           onSave={saveSelection}
           onClose={handleClose}
         />
@@ -394,15 +371,10 @@ function SkillsActions({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  rowTitleRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   installedLabel: { flexDirection: "row", alignItems: "center", gap: 4 },
   mutedText: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   actionsRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   controls: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
-  docsLinkText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
   emptyCard: { padding: theme.spacing[4] },
   globalBlock: { gap: theme.spacing[2] },
   globalTitle: {
@@ -410,7 +382,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     marginLeft: theme.spacing[1],
   },
-  globalNameRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   sourceList: {
     flexDirection: "row",
     flexWrap: "wrap",

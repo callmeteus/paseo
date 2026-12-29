@@ -1,6 +1,7 @@
 import { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { useFetchQueries, useFetchQuery } from "@/data/query";
+import { useHostQueries, useHostQuery, type HostQueriesInput } from "@/data/host-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
@@ -11,8 +12,10 @@ import {
   type CursorImportEntryData,
   matchesImportEntryQuery,
   mergeImportEntries,
+  previousPageLimit,
   requiresImportSessionsHostUpgrade,
   resolveProvidersToFetch,
+  type SessionsListing,
   sumFilteredAlreadyImportedCount,
 } from "@/components/import-session-sheet-view-model";
 
@@ -56,52 +59,66 @@ function buildSessionsQueryKey(input: {
   ];
 }
 
-interface SessionsQueryConfig {
-  queryKey: SessionsQueryKey;
-  enabled: boolean;
-  // A provider that cannot answer stays broken until the user asks again. React
-  // Query's default retry would keep the header spinner turning and pile up
-  // in-flight daemon requests behind a dead provider (#2512).
-  retry: false;
-  dataShape: "list";
-  staleTimeMs: number;
-  queryFn: () => Promise<Awaited<ReturnType<ImportSessionClient["fetchRecentProviderSessions"]>>>;
-}
-
 function buildSessionsQueriesConfig(args: {
+  queryClient: ReturnType<typeof useQueryClient>;
   providersToFetch: string[] | null;
   visible: boolean;
   client: ImportSessionClient | null;
+  serverId: string | null;
   cwd: string | null;
   query: string;
   limit: number;
-  hostDisconnectedMessage: string;
-}): SessionsQueryConfig[] {
-  const { providersToFetch, visible, client, cwd, query, limit, hostDisconnectedMessage } = args;
+}): HostQueriesInput<SessionsListing>[] {
+  const { queryClient, providersToFetch, visible, client, serverId, cwd, query, limit } = args;
   if (providersToFetch === null) return [];
   const enabled = visible && Boolean(client);
-  return providersToFetch.map((provider) => ({
-    queryKey: buildSessionsQueryKey({ cwd, query, limit, provider }),
-    enabled,
-    retry: false as const,
-    dataShape: "list" as const,
-    staleTimeMs: 0,
-    queryFn: async () => {
-      if (!client) {
-        throw new Error(hostDisconnectedMessage);
-      }
-      return await client.fetchRecentProviderSessions({
-        ...(cwd ? { cwd } : {}),
-        providers: [provider],
-        limit,
-        ...(query ? { query } : {}),
-      });
-    },
-  }));
+  const previousLimit = previousPageLimit(limit);
+  return providersToFetch.map((provider) => {
+    const queryKey = buildSessionsQueryKey({ cwd, query, limit, provider });
+    return {
+      serverId,
+      queryKey,
+      enabled,
+      // Let the user retry a failed listing without an automatic retry loop.
+      retry: false,
+      refetchOnMount: true,
+      dataShape: "value",
+      // While Load more fetches the next page, keep showing the page it grew from. React Query's
+      // keepPreviousData cannot do this here: useQueries gives a changed key a new observer, which
+      // has no previous data, so the rows would vanish and the list would remount at the top.
+      placeholderData: () => {
+        if (previousLimit === null) return undefined;
+        const previous = queryClient.getQueryData<SessionsListing>(
+          buildSessionsQueryKey({ cwd, query, limit: previousLimit, provider }),
+        );
+        return previous?.response ? { response: previous.response, requestError: null } : undefined;
+      },
+      // Successful listings stay fresh until invalidated; failed listings refetch when the sheet reopens.
+      immutableWhen: (data) => data.requestError == null,
+      read: async (hostClient): Promise<SessionsListing> => {
+        try {
+          const response = await hostClient.fetchRecentProviderSessions({
+            ...(cwd ? { cwd } : {}),
+            providers: [provider],
+            limit,
+            ...(query ? { query } : {}),
+          });
+          return { response, requestError: null };
+        } catch (error) {
+          // Cache the last outcome so a new fetch cannot clear the error row.
+          return {
+            response: queryClient.getQueryData<SessionsListing>(queryKey)?.response,
+            requestError: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    };
+  });
 }
 
 export function useImportSessionSources(input: ImportSessionSourcesInput) {
   const { visible, client, serverId, scopeCwd, workspaceId, searchInput, pageLimit } = input;
+  const queryClient = useQueryClient();
   const supportsSearch = useHostFeature(serverId, "importSessionSearch");
   const supportsCursorImport = useHostFeature(serverId, "cursorImport");
   const supportsWorkspaceTarget = useHostFeature(serverId, "importSessionWorkspaceTarget");
@@ -136,30 +153,32 @@ export function useImportSessionSources(input: ImportSessionSourcesInput) {
   const queriesConfig = useMemo(
     () =>
       buildSessionsQueriesConfig({
+        queryClient,
         providersToFetch,
         visible,
         client,
+        serverId,
         cwd: scopeCwd,
         query,
         limit: pageLimit,
-        hostDisconnectedMessage: input.hostDisconnectedMessage,
       }),
-    [providersToFetch, visible, client, scopeCwd, query, pageLimit, input.hostDisconnectedMessage],
+    [queryClient, providersToFetch, visible, client, serverId, scopeCwd, query, pageLimit],
   );
 
-  const queries = useFetchQueries(queriesConfig);
+  const queries = useHostQueries(queriesConfig);
 
-  const cursorQuery = useFetchQuery({
+  const cursorQuery = useHostQuery({
+    serverId,
     queryKey: ["cursor-import-chats", scopeCwd, query],
     enabled: visible && canListCursorChats,
     retry: false,
     dataShape: "list",
     staleTimeMs: 0,
-    queryFn: async () => {
-      if (!client?.listCursorImportChats) {
+    read: async (hostClient) => {
+      if (!hostClient.listCursorImportChats) {
         throw new Error(input.hostDisconnectedMessage);
       }
-      return await client.listCursorImportChats({
+      return await hostClient.listCursorImportChats({
         ...(scopeCwd ? { cwd: scopeCwd } : {}),
         ...(query ? { query } : {}),
         limit: CURSOR_CHAT_LIMIT,

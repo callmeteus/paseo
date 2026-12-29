@@ -7,10 +7,12 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, type Server as HttpServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 /** Budget the shim gets in these tests, well under a person's patience. */
 const CALL_BUDGET_MS = 300;
@@ -21,18 +23,26 @@ const CONFIRM_WAIT_MS = 900;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shim = path.resolve(here, "../../../scripts/mcp-proxy-shim.mjs");
 
+function mcpSdkEsm(relative: string): string {
+  const sdk = path.dirname(
+    createRequire(import.meta.url).resolve("@modelcontextprotocol/sdk/package.json"),
+  );
+  return pathToFileURL(path.join(sdk, "..", "esm", relative)).href;
+}
+
 /**
  * A published MCP server with two tools: `credit` asks the person first,
  * `slow` just takes longer than one budget without asking anything.
  */
-const upstreamServer = `
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+function upstreamServer(): string {
+  return `
+import { Server } from "${mcpSdkEsm("server/index.js")}";
+import { StdioServerTransport } from "${mcpSdkEsm("server/stdio.js")}";
 import {
   CallToolRequestSchema,
   ElicitResultSchema,
   ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "${mcpSdkEsm("types.js")}";
 
 const server = new Server(
   { name: "confirming-upstream", version: "1.0.0" },
@@ -67,6 +77,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
 });
 await server.connect(new StdioServerTransport());
 `;
+}
 
 interface Harness {
   child: ChildProcessWithoutNullStreams;
@@ -105,10 +116,9 @@ async function startHarness(delayMs: number): Promise<Harness> {
     throw new Error("the bridge did not get a port");
   }
 
-  // Inside the package, so the throwaway upstream resolves the MCP SDK.
-  const directory = await mkdtemp(path.resolve(here, "../../../.tmp-shim-"));
+  const directory = await createTempDir("paseo-mcp-shim-", { cleanup: "manual" });
   const serverPath = path.join(directory, "upstream.mjs");
-  await writeFile(serverPath, upstreamServer, "utf8");
+  await writeFile(serverPath, upstreamServer(), "utf8");
 
   const child = spawn(process.execPath, [shim], {
     stdio: ["pipe", "pipe", "pipe"],
@@ -135,7 +145,7 @@ async function startHarness(delayMs: number): Promise<Harness> {
     stop: async () => {
       child.kill();
       await new Promise<void>((resolve) => bridge.close(() => resolve()));
-      await rm(directory, { recursive: true, force: true });
+      await removeTempDir(directory);
     },
   };
 }

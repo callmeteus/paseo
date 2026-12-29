@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -23,7 +24,6 @@ import {
   useHostMutations,
 } from "@/runtime/host-runtime";
 import { restartDaemonFromSettings } from "@/screens/settings/daemon-lifecycle";
-import { settingsStyles } from "@/styles/settings";
 
 export function DaemonPasswordCard({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
@@ -52,12 +52,11 @@ export function DaemonPasswordCard({ serverId }: { serverId: string }) {
   const handlePersisted = useCallback(() => setConfigured(true), []);
 
   return (
-    <View style={settingsStyles.card} testID="daemon-password-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("desktop.daemon.password.title")}</Text>
-          <Text style={settingsStyles.rowHint}>{t("desktop.daemon.password.hint")}</Text>
-        </View>
+    <SettingsCard testID="daemon-password-card">
+      <SettingsRow
+        label={t("desktop.daemon.password.title")}
+        hint={t("desktop.daemon.password.hint")}
+      >
         <Button
           variant="outline"
           onPress={openSheet}
@@ -66,7 +65,7 @@ export function DaemonPasswordCard({ serverId }: { serverId: string }) {
         >
           {configured ? t("desktop.daemon.password.change") : t("desktop.daemon.password.set")}
         </Button>
-      </View>
+      </SettingsRow>
       {open ? (
         <DaemonPasswordSheet
           serverId={serverId}
@@ -75,7 +74,7 @@ export function DaemonPasswordCard({ serverId }: { serverId: string }) {
           onPersisted={handlePersisted}
         />
       ) : null}
-    </View>
+    </SettingsCard>
   );
 }
 

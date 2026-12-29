@@ -5,8 +5,8 @@ import type { UsageReportEntry } from "./types";
 /** Whether percentages read as the share used or the share left. */
 export type UsageDisplayAs = "used" | "remaining";
 
-/** A sidebar Usage item. `windowId` is a window id, or the provider's unified summary. */
-export interface UsagePin {
+/** A window the user pinned to the sidebar Usage item. `windowId` may be the unified summary. */
+export interface UsageWindowPin {
   sourceId: string;
   windowId: string;
 }
@@ -14,7 +14,7 @@ export interface UsagePin {
 /** Pin target for a provider account's unified summary, not a real window. */
 export const UNIFIED_USAGE_PIN_ID = "__unified__";
 
-export function unifiedUsagePin(sourceId: string): UsagePin {
+export function unifiedUsagePin(sourceId: string): UsageWindowPin {
   return { sourceId, windowId: UNIFIED_USAGE_PIN_ID };
 }
 
@@ -24,13 +24,25 @@ export function unifiedUsagePin(sourceId: string): UsagePin {
  */
 export function restoreMissingUnifiedPins(pins: UsagePin[] | null): UsagePin[] | null {
   if (pins === null || pins.length === 0) return pins;
-  if (pins.some((pin) => pin.windowId === UNIFIED_USAGE_PIN_ID)) return pins;
+  if (pins.some((pin) => "windowId" in pin && pin.windowId === UNIFIED_USAGE_PIN_ID)) return pins;
   const sourceIds: string[] = [];
   for (const pin of pins) {
     if (!sourceIds.includes(pin.sourceId)) sourceIds.push(pin.sourceId);
   }
   return [...sourceIds.map(unifiedUsagePin), ...pins];
 }
+
+/** A balance the user pinned to the sidebar Usage item. */
+export interface UsageBalancePin {
+  sourceId: string;
+  balanceId: string;
+}
+
+/**
+ * What the user pinned to the sidebar Usage item. It matches every account of the source. A window
+ * and a balance can share an id, so the field name says which one is pinned.
+ */
+export type UsagePin = UsageWindowPin | UsageBalancePin;
 
 /** Device-local. `pins` is in selection order. */
 export interface UsagePreferences {
@@ -41,8 +53,8 @@ export interface UsagePreferences {
   serverId: string | null;
   /** Report IDs the user arranged, in their order. Shared by every host. */
   cardOrder: string[];
-  /** Report IDs the user turned off. Their cards collapse and leave the sidebar summary. */
-  cardsOff: string[];
+  /** Explicit per-report visibility overrides; absent IDs follow the host's `defaultEnabled` hint. */
+  cardVisibility: Record<string, boolean>;
 }
 
 export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
@@ -50,11 +62,17 @@ export const DEFAULT_USAGE_PREFERENCES: UsagePreferences = {
   pins: null,
   serverId: null,
   cardOrder: [],
-  cardsOff: [],
+  cardVisibility: {},
 };
 
-const pinsSchema = z.array(z.object({ sourceId: z.string(), windowId: z.string() }));
+const pinsSchema = z.array(
+  z.union([
+    z.object({ sourceId: z.string(), windowId: z.string() }),
+    z.object({ sourceId: z.string(), balanceId: z.string() }),
+  ]),
+);
 const reportIdsSchema = z.array(z.string()).optional().catch(undefined);
+const cardVisibilitySchema = z.record(z.string(), z.boolean()).optional().catch(undefined);
 
 export const UsagePreferencesSchema = z
   .object({
@@ -65,22 +83,44 @@ export const UsagePreferencesSchema = z
     pinned: pinsSchema.optional().catch([]),
     serverId: z.string().nullable().catch(null),
     cardOrder: reportIdsSchema,
+    cardVisibility: cardVisibilitySchema,
+    // COMPAT(usageCardsOff): replaced by cardVisibility in v0.18, remove after 2027-05-22.
     cardsOff: reportIdsSchema,
   })
-  .transform(({ displayAs, pins, pinned, serverId, cardOrder, cardsOff }): UsagePreferences => {
-    const legacyPins = pinned && pinned.length > 0 ? pinned : null;
-    return {
+  .transform(
+    ({
       displayAs,
-      pins: pins === undefined ? legacyPins : pins,
+      pins,
+      pinned,
       serverId,
-      cardOrder: cardOrder ?? [],
-      cardsOff: cardsOff ?? [],
-    };
-  })
+      cardOrder,
+      cardVisibility,
+      cardsOff,
+    }): UsagePreferences => {
+      const legacyPins = pinned && pinned.length > 0 ? pinned : null;
+      const legacyVisibility =
+        cardsOff && cardsOff.length > 0
+          ? Object.fromEntries(cardsOff.map((id) => [id, false] as const))
+          : {};
+      return {
+        displayAs,
+        pins: pins === undefined ? legacyPins : pins,
+        serverId,
+        cardOrder: cardOrder ?? [],
+        cardVisibility: cardVisibility ?? legacyVisibility,
+      };
+    },
+  )
   .catch(DEFAULT_USAGE_PREFERENCES);
 
-function samePin(a: UsagePin, b: UsagePin): boolean {
-  return a.sourceId === b.sourceId && a.windowId === b.windowId;
+function isWindowPin(pin: UsagePin): pin is UsageWindowPin {
+  return "windowId" in pin;
+}
+
+export function sameUsagePin(a: UsagePin, b: UsagePin): boolean {
+  if (a.sourceId !== b.sourceId) return false;
+  if (isWindowPin(a)) return isWindowPin(b) && a.windowId === b.windowId;
+  return !isWindowPin(b) && a.balanceId === b.balanceId;
 }
 
 /** The only owner of default and customized pin selection, shared by every usage surface. */
@@ -98,12 +138,12 @@ export function effectiveUsagePins(
     );
     if (withPercent.length > 0) {
       const unified = unifiedUsagePin(entry.sourceId);
-      if (!pins.some((existing) => samePin(existing, unified))) pins.push(unified);
+      if (!pins.some((existing) => sameUsagePin(existing, unified))) pins.push(unified);
     }
     const marked = withPercent.filter((window) => window.summary);
     for (const window of marked.length > 0 ? marked : withPercent.slice(0, 1)) {
       const pin = { sourceId: entry.sourceId, windowId: window.id };
-      if (!pins.some((existing) => samePin(existing, pin))) pins.push(pin);
+      if (!pins.some((existing) => sameUsagePin(existing, pin))) pins.push(pin);
     }
   }
   return pins;
@@ -114,7 +154,7 @@ export function isUsagePinned(
   pin: UsagePin,
   reports: readonly UsageReportEntry[],
 ): boolean {
-  return effectiveUsagePins(preferences, reports).some((pinned) => samePin(pinned, pin));
+  return effectiveUsagePins(preferences, reports).some((pinned) => sameUsagePin(pinned, pin));
 }
 
 /** The first edit snapshots the displayed defaults before toggling one window. */
@@ -128,9 +168,9 @@ export function toggleUsagePin({
   reports: readonly UsageReportEntry[];
 }): UsagePreferences {
   const selected = effectiveUsagePins(preferences, reports);
-  const pins = selected.some((existing) => samePin(existing, pin))
-    ? selected.filter((existing) => !samePin(existing, pin))
-    : [...selected, { sourceId: pin.sourceId, windowId: pin.windowId }];
+  const pins = selected.some((existing) => sameUsagePin(existing, pin))
+    ? selected.filter((existing) => !sameUsagePin(existing, pin))
+    : [...selected, pin];
   return { ...preferences, pins };
 }
 
@@ -183,8 +223,8 @@ export function usageReportsOn(
   reports: readonly UsageReportEntry[],
   preferences: UsagePreferences,
 ): UsageReportEntry[] {
-  return arrangeUsageReports(reports, preferences).filter(
-    (entry) => !isUsageCardOff(preferences, entry.id),
+  return arrangeUsageReports(reports, preferences).filter((entry) =>
+    isUsageCardOn(preferences, entry),
   );
 }
 
@@ -217,8 +257,14 @@ export function arrangeUsageCards(
   return { ...preferences, cardOrder: rest };
 }
 
-export function isUsageCardOff(preferences: UsagePreferences, reportId: string): boolean {
-  return preferences.cardsOff.includes(reportId);
+/** Whether a report card is shown, honoring an explicit user override before the host's default hint. */
+export function isUsageCardOn(
+  preferences: UsagePreferences,
+  entry: Pick<UsageReportEntry, "id" | "defaultEnabled">,
+): boolean {
+  const explicit = preferences.cardVisibility[entry.id];
+  if (explicit !== undefined) return explicit;
+  return entry.defaultEnabled !== false;
 }
 
 export function setUsageCardOn(
@@ -226,6 +272,8 @@ export function setUsageCardOn(
   reportId: string,
   on: boolean,
 ): UsagePreferences {
-  const others = preferences.cardsOff.filter((id) => id !== reportId);
-  return { ...preferences, cardsOff: on ? others : [...others, reportId] };
+  return {
+    ...preferences,
+    cardVisibility: { ...preferences.cardVisibility, [reportId]: on },
+  };
 }

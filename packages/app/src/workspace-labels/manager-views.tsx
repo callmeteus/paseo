@@ -1,6 +1,7 @@
 import { useCallback, useRef, type ReactElement } from "react";
 import { Text, View, type PressableStateCallbackType } from "react-native";
-import { Pencil, Trash2 } from "lucide-react-native";
+import Pencil from "lucide-react-native/icons/pencil";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type {

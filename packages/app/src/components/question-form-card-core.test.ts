@@ -385,4 +385,28 @@ describe("question form card core", () => {
       answer: "Yes (Recommended)",
     });
   });
+
+  test("keeps each answer when questions share a header", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          question: "Did the check pass?",
+          header: "Check",
+          options: [{ label: "Passed" }, { label: "Something failed" }],
+          multiSelect: false,
+        },
+        {
+          question: "Roll it out?",
+          header: "Check",
+          options: [{ label: "Yes" }, { label: "Not yet" }],
+          multiSelect: false,
+        },
+      ],
+    });
+
+    if (!questions) throw new Error("questions did not parse");
+    const answers = buildQuestionFormAnswers(questions, { 0: new Set([0]), 1: new Set([1]) }, {});
+    expect(answers["Did the check pass?"]).toBe("Passed");
+    expect(answers["Roll it out?"]).toBe("Not yet");
+  });
 });

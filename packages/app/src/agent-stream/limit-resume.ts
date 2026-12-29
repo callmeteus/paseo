@@ -20,7 +20,7 @@ export interface UsageResetReport {
   sourceId: string;
   report:
     | { status: "available"; windows: readonly UsageResetWindow[] }
-    | { status: "unavailable" | "error" };
+    | { status: "unavailable" | "error" | "not_fetched" };
 }
 
 /** Past this, a checked chat is dropped instead of resumed. The user is no longer waiting on it. */

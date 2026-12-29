@@ -3,11 +3,11 @@ import type { ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { SettingsRow } from "@/components/settings";
 import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { createControlGeometry, type ControlSize } from "@/components/ui/control-geometry";
 import { useContainedControlSize } from "@/components/ui/control-size";
-import { settingsStyles } from "@/styles/settings";
 import {
   SYSTEM_FONT_OPTION_ID,
   buildFontFamilyOptions,
@@ -21,7 +21,6 @@ interface FontFamilyFieldProps {
   accessibilityLabel: string;
   value: string;
   suggestions: readonly FontSuggestion[];
-  withBorder: boolean;
   onCommit: (value: string) => void;
 }
 
@@ -61,7 +60,6 @@ export function FontFamilyField({
   accessibilityLabel,
   value,
   suggestions,
-  withBorder,
   onCommit,
 }: FontFamilyFieldProps): ReactElement {
   const { t } = useTranslation();
@@ -120,11 +118,7 @@ export function FontFamilyField({
   );
 
   return (
-    <View style={withBorder ? styles.rowWithBorder : settingsStyles.row}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{title}</Text>
-        <Text style={settingsStyles.rowHint}>{hint}</Text>
-      </View>
+    <SettingsRow label={title} hint={hint}>
       <View ref={anchorRef} collapsable={false} style={styles.anchor}>
         <ComboboxTrigger
           accessibilityRole="button"
@@ -152,22 +146,13 @@ export function FontFamilyField({
         desktopMinWidth={240}
         renderOption={renderOption}
       />
-    </View>
+    </SettingsRow>
   );
 }
 
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
   return {
-    rowWithBorder: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      paddingVertical: theme.spacing[4],
-      paddingHorizontal: theme.spacing[4],
-      borderTopWidth: theme.borderWidth[1],
-      borderTopColor: theme.colors.border,
-    },
     anchor: {
       flexShrink: 1,
       maxWidth: 280,

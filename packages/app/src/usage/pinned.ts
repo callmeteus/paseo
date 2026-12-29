@@ -1,24 +1,34 @@
 import type { TFunction } from "i18next";
 import { i18n } from "@/i18n/i18next";
 import {
-  formatDisplayPct,
   formatPct,
+  formatDisplayPct,
   formatProviderUsageLabel,
+  formatShortAmount,
   formatUsageAccountName,
   formatUsageSourceLabel,
 } from "./format";
-import { displayPercent, resolveUsageSnapshot, usedPercent } from "./model";
+import {
+  displayPercent,
+  resolveBalance,
+  resolveBalanceAmount,
+  resolveUsageSnapshot,
+  usedPercent,
+} from "./model";
 import {
   effectiveUsagePins,
+  sameUsagePin,
   UNIFIED_USAGE_PIN_ID,
   usageReportsOn,
+  type UsagePin,
   type UsagePreferences,
 } from "./preferences";
+import { usageSourceTags } from "./source-tags";
 import { windowTone } from "./tone";
-import type { UsageReportEntry, UsageWindow } from "./types";
+import type { UsageBalance, UsageReportEntry, UsageTone, UsageWindow } from "./types";
 import { resolveUnifiedUsage, type UnifiedUsage, type UnifiedWindow } from "./unified";
 
-/** One summary window of one account, as the sidebar Usage item shows it. */
+/** One summary window of one account, as the unified sidebar summary reads it. */
 export interface PinnedUsageWindow extends UnifiedWindow {
   sourceId: string;
   sourceLabel: string;
@@ -29,17 +39,79 @@ export interface PinnedUsageWindow extends UnifiedWindow {
   compactLabel: string;
 }
 
-/** One account's summary windows, under its source's icon. */
+/** One pinned window or balance of one account, as the sidebar Usage item shows it. */
+export interface PinnedUsageValue {
+  key: string;
+  /** Accessible description, including the source, account, name and value. */
+  label: string;
+  /** What the line shows: a window's percent ("31%") or a balance's amount ("$14/$50"). */
+  valueText: string;
+  /** The short name ("5h"), empty for none, or the full label when the source sends none. */
+  shortLabel: string;
+  /** Bare period token ("5h", "wk", "mo") used when full short labels overflow the sidebar row. */
+  compactLabel: string;
+  /** A window's share, under the user's used/remaining preference. Balances have no meter. */
+  meter: { percent: number; tone: UsageTone } | null;
+}
+
+/** One account's pinned values, under its source's icon: its windows, then its balances. */
 export interface PinnedUsageSource {
   key: string;
   icon: string | null;
+  /** Tells this account from its source's others; null when the source's icon is enough. */
+  tag: string | null;
   /** The displayed values are retained from before a failed refresh. */
   hasError: boolean;
+  values: PinnedUsageValue[];
+  /** Summary windows, including every window when only the unified pin is on. */
   windows: PinnedUsageWindow[];
 }
 
-/** How much of each window the one-line summary has room for. */
-export type PinnedUsageLayout = "meters" | "labels" | "compact" | "percents";
+/**
+ * What the sidebar Usage item shows: a placeholder until its host and first report list settle,
+ * then the pinned values, or a plain Usage entry when none has data.
+ */
+export type UsageSidebarItemState =
+  | { kind: "loading" }
+  /** `complete` once the report list has loaded; before that, more sources may still arrive. */
+  | { kind: "summary"; sources: readonly PinnedUsageSource[]; complete: boolean }
+  | { kind: "entry" };
+
+export function resolveUsageSidebarItem(input: {
+  /** No host reports usage yet, and one is still connecting. */
+  hostPending: boolean;
+  /** The host's report list has loaded once, or there is nothing to load. */
+  reportsSettled: boolean;
+  sources: readonly PinnedUsageSource[];
+}): UsageSidebarItemState {
+  if (input.sources.length > 0) {
+    return { kind: "summary", sources: input.sources, complete: input.reportsSettled };
+  }
+  if (input.hostPending || !input.reportsSettled) return { kind: "loading" };
+  return { kind: "entry" };
+}
+
+/** Changes whenever the summary's text could take a different width. */
+export function pinnedUsageMeasureKey(sources: readonly PinnedUsageSource[]): string {
+  return sources
+    .map((source) =>
+      [
+        source.key,
+        source.tag ?? "",
+        source.hasError ? "error" : "",
+        ...source.values.map((value) =>
+          [value.valueText, value.shortLabel, value.compactLabel].join(" "),
+        ),
+      ].join("\u0000"),
+    )
+    .join("\u0001");
+}
+
+/**
+ * How much of each value the summary has room for. The first four are one line, richest first;
+ * `wrapped` is the values alone on up to two lines, once even they do not fit on one.
+ */
+export type PinnedUsageLayout = "meters" | "labels" | "compact" | "values" | "wrapped";
 
 // A meter narrower than this is a sliver that reads as noise rather than a share.
 export const MIN_METER_WIDTH = 16;
@@ -77,35 +149,29 @@ function compactShortLabel(shortLabel: string): string {
 
 /**
  * The richest layout that fits on one line: every window's meter, else its short label, else its
- * bare period shorthand, else its percent alone. Meters are all or none; a line never mixes them.
- * Until the widths are known it shows labels, which never flashes meters that turn out not to fit.
+ * bare period shorthand, else the values alone. Meters are all or none; a line never mixes them.
+ * Only when the values alone overflow does the summary wrap onto a second line.
+ * Null until every width is measured: the line stays hidden rather than show a guess that changes
+ * its content or height on the next frame.
  */
 export function choosePinnedUsageLayout(input: {
   available: number | null;
   labelsWidth: number | null;
   compactWidth: number | null;
-  percentsWidth: number | null;
-  windowCount: number;
-}): PinnedUsageLayout {
-  const { available, labelsWidth, compactWidth, percentsWidth, windowCount } = input;
-  if (
-    available === null ||
-    labelsWidth === null ||
-    compactWidth === null ||
-    percentsWidth === null
-  ) {
-    return "labels";
+  valuesWidth: number | null;
+  meterCount: number;
+}): PinnedUsageLayout | null {
+  const { available, labelsWidth, compactWidth, valuesWidth, meterCount } = input;
+  if (available === null || labelsWidth === null || compactWidth === null || valuesWidth === null) {
+    return null;
   }
-  if (labelsWidth + windowCount * (MIN_METER_WIDTH + METER_GAP) <= available) return "meters";
+  if (meterCount > 0 && labelsWidth + meterCount * (MIN_METER_WIDTH + METER_GAP) <= available) {
+    return "meters";
+  }
   if (labelsWidth <= available) return "labels";
-  if (compactWidth <= available && compactWidth > percentsWidth) return "compact";
-  return percentsWidth < labelsWidth ? "percents" : "labels";
-}
-
-/** Reports with every account of a source together, sources in the order they first appear. */
-function groupBySource(reports: readonly UsageReportEntry[]): UsageReportEntry[] {
-  const sourceIds = [...new Set(reports.map((entry) => entry.sourceId))];
-  return sourceIds.flatMap((sourceId) => reports.filter((entry) => entry.sourceId === sourceId));
+  if (compactWidth <= available && compactWidth > valuesWidth) return "compact";
+  if (valuesWidth <= available) return "values";
+  return "wrapped";
 }
 
 function describe(entry: UsageReportEntry, windowLabel: string): string {
@@ -117,17 +183,38 @@ function pinnedWindow(
   window: UsageWindow,
   preferences: UsagePreferences,
   t: TFunction,
-): PinnedUsageWindow {
-  const percent = displayPercent(window, preferences.displayAs) ?? 0;
-  const percentText = formatPct(percent);
+): PinnedUsageValue | null {
+  const percent = displayPercent(window, preferences.displayAs);
+  if (percent === null) return null;
+  const name = formatProviderUsageLabel(window.id, window.label, t);
+  const shortLabel = window.shortLabel ?? name;
+  return {
+    key: `${entry.id}/${window.id}`,
+    label: `${describe(entry, name)} ${formatDisplayPct(percent, preferences.displayAs, undefined, t)}`,
+    valueText: formatPct(percent),
+    shortLabel,
+    compactLabel: compactShortLabel(shortLabel),
+    meter: { percent, tone: windowTone(window) },
+  };
+}
+
+function pinnedUsageWindow(
+  entry: UsageReportEntry,
+  window: UsageWindow,
+  preferences: UsagePreferences,
+  t: TFunction,
+): PinnedUsageWindow | null {
+  const percent = displayPercent(window, preferences.displayAs);
+  if (percent === null) return null;
   const windowLabel = formatProviderUsageLabel(window.id, window.label, t);
+  const shortLabel = window.shortLabel ?? windowLabel;
   return {
     key: `${entry.id}/${window.id}`,
     label: `${describe(entry, windowLabel)} ${formatDisplayPct(percent, preferences.displayAs, undefined, t)}`,
-    shortLabel: window.shortLabel ?? windowLabel,
-    compactLabel: compactShortLabel(window.shortLabel ?? windowLabel),
+    shortLabel,
+    compactLabel: compactShortLabel(shortLabel),
     percent,
-    percentText,
+    percentText: formatPct(percent),
     tone: windowTone(window),
     sourceId: entry.sourceId,
     sourceLabel: formatUsageSourceLabel(entry.sourceId, entry.sourceLabel, t),
@@ -142,8 +229,56 @@ function pinnedWindow(
 }
 
 /**
- * The sidebar Usage item's summary: one group per account in card order, each with its windows in
- * its report's order. Accounts turned off or with nothing to show are left out.
+ * What the sidebar shows of a balance, as its card row reads it but in a few characters. Null when
+ * the balance has no amount to show, such as a limit with nothing used or left.
+ */
+function shortBalanceText(balance: UsageBalance): string | null {
+  const amount = resolveBalanceAmount(balance);
+  const format = (value: number) => formatShortAmount(value, balance.unit);
+  switch (amount?.kind) {
+    case "ofLimit":
+      return amount.used != null ? `${format(amount.used)}/${format(amount.limit)}` : null;
+    case "remaining":
+      return format(amount.remaining);
+    case "used":
+      return format(amount.used);
+    case undefined:
+      return null;
+  }
+}
+
+/** Whether pinning the balance shows anything in the sidebar, so its card row offers the pin. */
+export function canPinBalance(balance: UsageBalance): boolean {
+  return shortBalanceText(balance) !== null;
+}
+
+function pinnedBalance(
+  entry: UsageReportEntry,
+  balance: UsageBalance,
+  t: TFunction,
+): PinnedUsageValue | null {
+  const valueText = shortBalanceText(balance);
+  if (valueText === null) return null;
+  const name = formatProviderUsageLabel(balance.id, balance.label, t);
+  const shortLabel = balance.shortLabel ?? name;
+  return {
+    key: `${entry.id}/balance/${balance.id}`,
+    label: `${describe(entry, name)} ${resolveBalance(balance, t).amountText}`,
+    valueText,
+    shortLabel,
+    compactLabel: compactShortLabel(shortLabel),
+    meter: null,
+  };
+}
+
+function isWindowPin(pin: UsagePin): pin is Extract<UsagePin, { windowId: string }> {
+  return "windowId" in pin;
+}
+
+/**
+ * The sidebar Usage item's summary: one group per account in card order, each with its pinned
+ * windows and then its pinned balances, in its report's order. Accounts turned off or with nothing
+ * to show are left out. A source pinned only through its unified summary keeps every window.
  */
 export function resolvePinnedUsage(
   reports: readonly UsageReportEntry[],
@@ -151,34 +286,45 @@ export function resolvePinnedUsage(
   t: TFunction = i18n.t,
 ): PinnedUsageSource[] {
   const pins = effectiveUsagePins(preferences, reports);
-  return usageReportsOn(reports, preferences).flatMap((entry) => {
+  const shown = usageReportsOn(reports, preferences).flatMap((entry) => {
     const snapshot = resolveUsageSnapshot(entry);
     if (!snapshot) return [];
-    const sourcePins = pins.filter((pin) => pin.sourceId === entry.sourceId);
+    const { sourceId } = entry;
+    const sourcePins = pins.filter((pin) => pin.sourceId === sourceId);
     const pinnedWindowIds = new Set(
-      sourcePins.filter((pin) => pin.windowId !== UNIFIED_USAGE_PIN_ID).map((pin) => pin.windowId),
+      sourcePins
+        .filter(isWindowPin)
+        .map((pin) => pin.windowId)
+        .filter((id) => id !== UNIFIED_USAGE_PIN_ID),
     );
-    // A source pinned only through its unified summary has no window id to match. The unified row
-    // covers every window, so the summary keeps them until a specific window is pinned.
     const keepAllWindows =
-      pinnedWindowIds.size === 0 && sourcePins.some((pin) => pin.windowId === UNIFIED_USAGE_PIN_ID);
+      pinnedWindowIds.size === 0 &&
+      sourcePins.some((pin) => isWindowPin(pin) && pin.windowId === UNIFIED_USAGE_PIN_ID);
+    const pinned = (pin: UsagePin) => pins.some((existing) => sameUsagePin(existing, pin));
     const windows = snapshot.report.windows
-      .filter(
-        (window) =>
-          displayPercent(window, preferences.displayAs) !== null &&
-          (keepAllWindows || pinnedWindowIds.has(window.id)),
-      )
+      .filter((window) => keepAllWindows || pinned({ sourceId, windowId: window.id }))
       .map((window) => pinnedWindow(entry, window, preferences, t));
-    if (windows.length === 0) return [];
-    return [
-      {
-        key: entry.id,
-        icon: entry.icon ?? null,
-        hasError: entry.report.status === "error",
-        windows,
-      },
-    ];
+    const summaryWindows = snapshot.report.windows
+      .filter((window) => keepAllWindows || pinned({ sourceId, windowId: window.id }))
+      .map((window) => pinnedUsageWindow(entry, window, preferences, t))
+      .filter((window) => window !== null);
+    const balances = (snapshot.report.balances ?? [])
+      .filter((balance) => pinned({ sourceId, balanceId: balance.id }))
+      .map((balance) => pinnedBalance(entry, balance, t));
+    const values = [...windows, ...balances].filter((value) => value !== null);
+    if (values.length === 0) return [];
+    return [{ entry, values, windows: summaryWindows }];
   });
+  // Only the accounts the sidebar draws can be mistaken for each other.
+  const tags = usageSourceTags(shown.map((source) => source.entry));
+  return shown.map(({ entry, values, windows }) => ({
+    key: entry.id,
+    icon: entry.icon ?? null,
+    tag: tags.get(entry.id) ?? null,
+    hasError: entry.report.status === "error",
+    values,
+    windows,
+  }));
 }
 
 /** One entry in the sidebar Usage line: a pinned window or a provider's unified summary. */
@@ -202,26 +348,36 @@ export function resolvePinnedUsageItems(
   t: TFunction = i18n.t,
 ): PinnedUsageItem[] {
   const pins = effectiveUsagePins(preferences, reports);
-  return groupBySource(usageReportsOn(reports, preferences)).flatMap((entry) => {
-    // A failed refresh still shows its retained values, the same way the summary does, so the
-    // source can carry hasError instead of dropping the windows entirely.
+  return usageReportsOn(reports, preferences).flatMap((entry) => {
     const snapshot = resolveUsageSnapshot(entry);
     if (!snapshot) return [];
     const sourcePins = pins.filter((pin) => pin.sourceId === entry.sourceId);
     if (sourcePins.length === 0) return [];
 
     const allWindows = snapshot.report.windows
-      .filter((window) => displayPercent(window, preferences.displayAs) !== null)
-      .map((window) => pinnedWindow(entry, window, preferences, t));
+      .map((window) => pinnedUsageWindow(entry, window, preferences, t))
+      .filter((window) => window !== null);
     const source: PinnedUsageSource = {
       key: entry.id,
       icon: entry.icon ?? null,
+      tag: null,
       hasError: entry.report.status === "error",
+      values: allWindows.map((window) => ({
+        key: window.key,
+        label: window.label,
+        valueText: window.percentText,
+        shortLabel: window.shortLabel,
+        compactLabel: window.compactLabel,
+        meter: { percent: window.percent, tone: window.tone },
+      })),
       windows: allWindows,
     };
     const items: PinnedUsageItem[] = [];
 
-    if (allWindows.length > 0 && sourcePins.some((pin) => pin.windowId === UNIFIED_USAGE_PIN_ID)) {
+    if (
+      allWindows.length > 0 &&
+      sourcePins.some((pin) => isWindowPin(pin) && pin.windowId === UNIFIED_USAGE_PIN_ID)
+    ) {
       const unified = resolveUnifiedUsage([source], { displayAs: preferences.displayAs });
       if (unified) {
         items.push({
@@ -235,19 +391,72 @@ export function resolvePinnedUsageItems(
     }
 
     const pinnedWindowIds = new Set(
-      sourcePins.filter((pin) => pin.windowId !== UNIFIED_USAGE_PIN_ID).map((pin) => pin.windowId),
+      sourcePins
+        .filter(isWindowPin)
+        .map((pin) => pin.windowId)
+        .filter((id) => id !== UNIFIED_USAGE_PIN_ID),
     );
     for (const raw of snapshot.report.windows) {
       if (!pinnedWindowIds.has(raw.id)) continue;
-      if (displayPercent(raw, preferences.displayAs) === null) continue;
+      const window = pinnedUsageWindow(entry, raw, preferences, t);
+      if (!window) continue;
       items.push({
         kind: "window",
         key: `${entry.id}/${raw.id}`,
         sourceKey: entry.id,
-        window: pinnedWindow(entry, raw, preferences, t),
+        window,
       });
     }
 
     return items;
+  });
+}
+
+function pinnedSidebarItemValue(
+  item: PinnedUsageItem,
+  preferences: UsagePreferences,
+  t: TFunction,
+): PinnedUsageValue {
+  if (item.kind === "window") {
+    return {
+      key: item.window.key,
+      label: item.window.label,
+      valueText: item.window.percentText,
+      shortLabel: item.window.shortLabel,
+      compactLabel: item.window.compactLabel,
+      meter: { percent: item.window.percent, tone: item.window.tone },
+    };
+  }
+  const shortLabel = t("providerUsage.unified.short");
+  return {
+    key: item.key,
+    label: `${item.unified.driver.sourceLabel} ${shortLabel} ${formatDisplayPct(item.unified.percent, preferences.displayAs, undefined, t)}`,
+    valueText: item.unified.percentText,
+    shortLabel,
+    compactLabel: shortLabel,
+    meter: { percent: item.unified.percent, tone: item.unified.tone },
+  };
+}
+
+/**
+ * The sidebar Usage line: the unified summary when its pin is on, then each pinned window,
+ * then pinned balances. Upstream's summary still lists every window for a unified-only pin;
+ * the sidebar keeps the fork's one Overall meter.
+ */
+export function resolveSidebarUsageSources(
+  reports: readonly UsageReportEntry[],
+  preferences: UsagePreferences,
+  t: TFunction = i18n.t,
+): PinnedUsageSource[] {
+  const sources = resolvePinnedUsage(reports, preferences, t);
+  const items = resolvePinnedUsageItems(reports, preferences, t);
+  return sources.flatMap((source) => {
+    const itemValues = items
+      .filter((item) => item.sourceKey === source.key)
+      .map((item) => pinnedSidebarItemValue(item, preferences, t));
+    const balances = source.values.filter((value) => value.meter === null);
+    const values = [...itemValues, ...balances];
+    if (values.length === 0) return [];
+    return [{ ...source, values }];
   });
 }

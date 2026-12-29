@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -8,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  Keyboard,
   Pressable,
   Text,
   View,
@@ -18,11 +20,12 @@ import {
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
-import type { AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
+import type { AgentProfile, AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
 import { ComboboxTrigger } from "@/components/ui/combobox-trigger";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
+import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { ModelBrowser, ModelProviderGlyph, useModelBrowser } from "@/components/model-browser";
 import { resolveModelBrowserScrolling } from "@/components/model-browser-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -39,10 +42,15 @@ import {
   type ToolbarGlyph,
 } from "@/components/ui/control-geometry";
 
-import { useKeyboardToggle, type KeyboardToggleAction } from "@/hooks/use-keyboard-toggle";
+import {
+  KeyboardToggleClose,
+  useKeyboardToggle,
+  type KeyboardToggleAction,
+} from "@/hooks/use-keyboard-toggle";
 
 const EMPTY_COMBOBOX_OPTIONS: ComboboxOption[] = [];
 const DEFAULT_TRIGGER_DECORATION = { showCaret: true, tooltip: undefined };
+const SHEET_SNAP_POINTS = ["80%", "90%"];
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 const foregroundMutedMapping = (theme: Theme) => ({
@@ -60,7 +68,7 @@ interface CombinedModelSelectorProps {
   profiles?: AgentProfilePicker | null;
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   renderTrigger?: (input: {
     selectedModelLabel: string;
@@ -206,7 +214,17 @@ function DefaultModelSelectorTrigger({
   );
 }
 
-export function CombinedModelSelector({
+export function CombinedModelSelector(props: CombinedModelSelectorProps) {
+  const isCompact = useIsCompactFormFactor();
+  // One frame per form factor: a sheet that drills into providers, or a two-pane popover.
+  return isCompact ? (
+    <CompactCombinedModelSelector {...props} />
+  ) : (
+    <DesktopCombinedModelSelector {...props} />
+  );
+}
+
+function useCombinedModelSelectorController({
   providers,
   selectedProvider,
   selectedModel,
@@ -217,7 +235,6 @@ export function CombinedModelSelector({
   onEditProfiles,
   onCreateProfile,
   onEditProfile,
-  renderTrigger,
   toggleAction,
   onOpen,
   onClose,
@@ -225,14 +242,8 @@ export function CombinedModelSelector({
   isRetryingProvider = false,
   disabled = false,
   serverId = null,
-  desktopPlacement,
-  desktopMinWidth,
-  triggerFill = false,
-  toolbar,
   onRouterPicked,
   activeRouterId,
-  accessibilityLabel: accessibilityLabelProp,
-  tooltip,
   openRequestNonce = 0,
 }: CombinedModelSelectorProps) {
   const { t } = useTranslation();
@@ -262,9 +273,10 @@ export function CombinedModelSelector({
         return;
       }
       reset();
+      if (isCompact) Keyboard.dismiss();
       onClose?.();
     },
-    [onClose, onOpen, prepareToOpen, reset],
+    [isCompact, onClose, onOpen, prepareToOpen, reset],
   );
 
   const handleSelect = useCallback(
@@ -311,27 +323,6 @@ export function CombinedModelSelector({
     onToggle: handleTriggerPress,
   });
 
-  const triggerStyle = useCallback(
-    ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => {
-      if (triggerFill) {
-        return [
-          styles.trigger,
-          styles.customTriggerWrapper,
-          styles.triggerFill,
-          disabled && styles.triggerDisabled,
-        ];
-      }
-      return [
-        styles.trigger,
-        Boolean(hovered) && styles.triggerHovered,
-        (pressed || isOpen) && styles.triggerPressed,
-        disabled && styles.triggerDisabled,
-        renderTrigger ? styles.customTriggerWrapper : null,
-      ];
-    },
-    [disabled, isOpen, renderTrigger, triggerFill],
-  );
-
   const handleApplyProfile = useCallback(
     (profileId: string) => {
       onApplyProfile?.(profileId);
@@ -347,10 +338,13 @@ export function CombinedModelSelector({
 
   const handleCreateProfile = useCallback(
     (seed: AgentProfileSeed) => {
+      if (seed.modelId) {
+        onSelect(seed.provider, seed.modelId);
+      }
       handleOpenChange(false);
-      onCreateProfile?.(seed);
+      void onCreateProfile?.(seed);
     },
-    [handleOpenChange, onCreateProfile],
+    [handleOpenChange, onCreateProfile, onSelect],
   );
 
   const handleEditProfile = useCallback(
@@ -380,6 +374,61 @@ export function CombinedModelSelector({
       <ThemedLoadingSpinner size={ICON_SIZE.sm} uniProps={foregroundMutedMapping} />
       <Text style={styles.sheetLoadingText}>{t("modelSelector.loadingSelector")}</Text>
     </View>
+  );
+
+  return {
+    t,
+    activeRouter,
+    activeRouterName,
+    anchorRef,
+    isOpen,
+    browser,
+    handleOpenChange,
+    handleTriggerPress,
+    selectorBody,
+  };
+}
+
+function ModelSelectorTriggerView({
+  props,
+  controller,
+}: {
+  props: CombinedModelSelectorProps;
+  controller: ReturnType<typeof useCombinedModelSelectorController>;
+}) {
+  const {
+    selectedProvider,
+    selectedModel,
+    renderTrigger,
+    disabled = false,
+    serverId = null,
+    triggerFill = false,
+    toolbar,
+    accessibilityLabel: accessibilityLabelProp,
+    tooltip,
+  } = props;
+  const { t, activeRouter, activeRouterName, anchorRef, isOpen, browser, handleTriggerPress } =
+    controller;
+
+  const triggerStyle = useCallback(
+    ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => {
+      if (triggerFill) {
+        return [
+          styles.trigger,
+          styles.customTriggerWrapper,
+          styles.triggerFill,
+          disabled && styles.triggerDisabled,
+        ];
+      }
+      return [
+        styles.trigger,
+        Boolean(hovered) && styles.triggerHovered,
+        (pressed || isOpen) && styles.triggerPressed,
+        disabled && styles.triggerDisabled,
+        renderTrigger ? styles.customTriggerWrapper : null,
+      ];
+    },
+    [disabled, isOpen, renderTrigger, triggerFill],
   );
 
   const accessibilityLabel =
@@ -429,11 +478,18 @@ export function CombinedModelSelector({
       })}
     />
   );
-  const triggerWithTooltip = withModelSelectorTooltip(trigger, toolbarTooltip ?? tooltip, isOpen);
+  return withModelSelectorTooltip(trigger, toolbarTooltip ?? tooltip, isOpen);
+}
+
+function DesktopCombinedModelSelector(props: CombinedModelSelectorProps) {
+  const controller = useCombinedModelSelectorController(props);
+  const { desktopPlacement, desktopMinWidth, toggleAction } = props;
+  const { anchorRef, isOpen, browser, handleOpenChange, selectorBody } = controller;
+  const handleClose = useCallback(() => handleOpenChange(false), [handleOpenChange]);
 
   return (
     <>
-      {triggerWithTooltip}
+      <ModelSelectorTriggerView props={props} controller={controller} />
       <Combobox
         options={EMPTY_COMBOBOX_OPTIONS}
         value=""
@@ -447,16 +503,55 @@ export function CombinedModelSelector({
         desktopFixedHeight={browser.desktopFixedHeight}
         desktopChildrenScrollEnabled={false}
         header={browser.header}
+        keyboard={browser.keyboard}
         mobileChildrenScrollEnabled={!browser.isDrillDownView || !isNative}
         mobileChildrenContentContainerStyle={styles.mobileBrowserContent}
       >
+        <KeyboardToggleClose actionId={toggleAction?.id} onClose={handleClose} />
         {selectorBody}
       </Combobox>
     </>
   );
 }
 
+function CompactCombinedModelSelector(props: CombinedModelSelectorProps) {
+  const controller = useCombinedModelSelectorController(props);
+  const { toggleAction } = props;
+  const { t, isOpen, browser, handleOpenChange, selectorBody } = controller;
+  const handleClose = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+  const header = useMemo<SheetHeader>(
+    () => browser.header ?? { title: t("modelSelector.selectModel") },
+    [browser.header, t],
+  );
+
+  return (
+    <>
+      <ModelSelectorTriggerView props={props} controller={controller} />
+      <AdaptiveModalSheet
+        header={header}
+        visible={isOpen}
+        onClose={handleClose}
+        snapPoints={SHEET_SNAP_POINTS}
+        desktopHeight="80%"
+        scrollable={false}
+        keyboard={browser.keyboard}
+        contentStyle={styles.sheetBody}
+        testID="model-selector-sheet"
+      >
+        <KeyboardToggleClose actionId={toggleAction?.id} onClose={handleClose} />
+        {selectorBody}
+      </AdaptiveModalSheet>
+    </>
+  );
+}
+
 const styles = StyleSheet.create((theme) => ({
+  sheetBody: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
+    gap: 0,
+  },
   mobileBrowserContent: {
     paddingHorizontal: 0,
   },

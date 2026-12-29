@@ -97,6 +97,24 @@ vi.mock("lucide-react-native", () => {
   };
 });
 
+for (const icon of [
+  "arrow-left-to-line",
+  "arrow-right-to-line",
+  "copy",
+  "copy-x",
+  "download",
+  "ellipsis",
+  "folder-input",
+  "folder-plus",
+  "pencil",
+  "rotate-cw",
+  "split",
+  "trash-2",
+  "x",
+]) {
+  vi.mock(`lucide-react-native/icons/${icon}`, () => ({ default: () => null }));
+}
+
 vi.mock("react-native-unistyles", () => ({
   StyleSheet: {
     create: (factory: unknown) =>
@@ -199,7 +217,6 @@ function renderAccessory(
     onCopyResumeCommand: vi.fn(),
     onCopyAgentId: vi.fn(),
     onCopyTerminalId: vi.fn(),
-    onCopyFilePath: vi.fn(),
     onReloadAgent: vi.fn(),
     onRenameTab,
     onCloseTab: vi.fn(),

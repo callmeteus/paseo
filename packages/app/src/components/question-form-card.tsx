@@ -5,20 +5,29 @@ import {
   View,
   Text,
   Pressable,
+  ScrollView,
+  useWindowDimensions,
   type GestureResponderEvent,
   type PressableStateCallbackType,
 } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { Check, X } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { isWeb } from "@/constants/platform";
-import { EditingTextInput as TextInput } from "@/components/ui/text-input";
-import type { EditingTextInputHandle } from "@/components/ui/text-input/types";
+import { FormTextInput } from "@/components/ui/form-field";
+import { CONTROL_FOCUS_RING_EXTENT } from "@/components/ui/control-geometry";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { ScrollableCodeSurface } from "@/components/ui/scrollable-code-surface";
 import { ExternalLink } from "@/components/ui/external-link";
+import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
+import {
+  MarkdownOccurrenceContext,
+  useMarkdownOccurrenceContext,
+} from "@/components/markdown/occurrence-context";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import {
   areQuestionsAnswered,
@@ -32,6 +41,10 @@ import {
   type QuestionFormQuestion,
   type QuestionOption,
 } from "./question-form-card-core";
+
+function questionFormBodyKey(isForm: boolean, index: number): string | number {
+  return isForm ? "form" : index;
+}
 
 function formIsLocked(isResponding: boolean, expired: boolean): boolean {
   return isResponding || expired;
@@ -76,17 +89,22 @@ const IS_WEB = isWeb;
 // Native previews are uncapped: inside the option's Pressable, Android never hands a
 // drag to the preview's nested scroll, so lines past a cap would be unreachable.
 const OPTION_PREVIEW_MAX_HEIGHT = IS_WEB ? 240 : undefined;
+// The card never grows past this share of the window, so the question stays reachable and
+// Dismiss/Submit stay on screen above the composer. Its body scrolls when it is taller.
+const CARD_MAX_HEIGHT_FRACTION = 0.45;
 
 // Web clicks that must not answer: a link in the label, the second click of a double-click
 // (which would otherwise land on the next question's options), and the release of a drag that
 // selected text inside the row. A plain click anywhere else in the row answers, description
 // included, the whole box is the control, not just the label. Links are independent actions,
 // and ignoring repeat clicks makes double-click text selection toggle an option only once.
-function isNonAnsweringClick(event: GestureResponderEvent): boolean {
+function isNonAnsweringClick(event: GestureResponderEvent | KeyboardEvent): boolean {
   if (!IS_WEB) return false;
-  const click = event.nativeEvent as unknown as MouseEvent;
-  if (click.detail > 1) return true;
-  if ((click.target as Element | null)?.closest("a")) return true;
+  // React Native Web passes a native event for keyboard activation and a wrapped event for clicks.
+  const nativeEvent = "nativeEvent" in event ? event.nativeEvent : event;
+  if (nativeEvent instanceof MouseEvent && nativeEvent.detail > 1) return true;
+  const target = nativeEvent.target;
+  if (target instanceof Element && target.closest("a") !== null) return true;
   return hasTextSelection();
 }
 
@@ -135,7 +153,7 @@ function QuestionOptionRow({
   const { theme } = useUnistyles();
 
   const handlePress = useCallback(
-    (event: GestureResponderEvent) => {
+    (event: GestureResponderEvent | KeyboardEvent) => {
       if (isNonAnsweringClick(event)) return;
       onToggle(qIndex, optIndex, multiSelect);
     },
@@ -251,15 +269,15 @@ function QuestionNavButton({
         {
           backgroundColor:
             isActive || Boolean(hovered) ? theme.colors.surface2 : theme.colors.surface1,
-          borderColor: isActive ? theme.colors.foregroundMuted : theme.colors.border,
+          borderColor: isActive ? theme.colors.borderFocus : theme.colors.borderAccent,
         },
         pressed && styles.optionItemPressed,
       ];
     },
     [
       isActive,
-      theme.colors.border,
-      theme.colors.foregroundMuted,
+      theme.colors.borderAccent,
+      theme.colors.borderFocus,
       theme.colors.surface1,
       theme.colors.surface2,
     ],
@@ -324,7 +342,7 @@ function QuestionNav({
     >
       {questions.map((question, qIndex) => (
         <QuestionNavButton
-          key={question.header}
+          key={question.question}
           index={qIndex}
           total={questions.length}
           header={question.header}
@@ -359,40 +377,17 @@ function QuestionOtherInput({
   onChange,
   onSubmit,
 }: QuestionOtherInputProps) {
-  const { theme } = useUnistyles();
   const handleChange = useCallback(
     (text: string) => {
       onChange(qIndex, text);
     },
     [onChange, qIndex],
   );
-  const otherInputStyle = useMemo(
-    () =>
-      [
-        styles.otherInput,
-        {
-          borderColor: value.length > 0 ? theme.colors.borderAccent : theme.colors.border,
-          color: theme.colors.foreground,
-          backgroundColor: theme.colors.surface2,
-        },
-        IS_WEB ? { outlineStyle: "none", outlineWidth: 0, outlineColor: "transparent" } : null,
-      ] as const,
-    [
-      value.length,
-      theme.colors.borderAccent,
-      theme.colors.border,
-      theme.colors.foreground,
-      theme.colors.surface2,
-    ],
-  );
   return (
-    <TextInput
+    <FormTextInput
       ref={inputRef}
-      // @ts-expect-error - outlineStyle is web-only
-      style={otherInputStyle}
       accessibilityLabel={accessibilityLabel}
       placeholder={placeholder}
-      placeholderTextColor={theme.colors.foregroundMuted}
       initialValue={value}
       onChangeText={handleChange}
       onSubmitEditing={onSubmit}
@@ -680,6 +675,40 @@ function QuestionFormActions({
   );
 }
 
+function useQuestionOccurrenceContext(permission: QuestionFormCardProps["permission"]) {
+  const outerOccurrence = useMarkdownOccurrenceContext();
+  return useMemo(
+    () => ({
+      occurrenceKey:
+        outerOccurrence.occurrenceKey ??
+        createAssistantImageOccurrenceKey({
+          agentId: permission.agentId,
+          itemId: `question:${permission.request.id}`,
+        }),
+      itemTimestampMs: outerOccurrence.itemTimestampMs,
+    }),
+    [
+      outerOccurrence.itemTimestampMs,
+      outerOccurrence.occurrenceKey,
+      permission.agentId,
+      permission.request.id,
+    ],
+  );
+}
+
+function isQuestionFormSurface(
+  input: QuestionFormCardProps["permission"]["request"]["input"],
+  questions: ReturnType<typeof parseQuestionFormQuestions>,
+): boolean {
+  // An MCP elicitation is a form, not a conversation: show every field at once
+  // and submit once, the way the IDE renders it.
+  return (
+    isElicitationInput(input) ||
+    (questions?.some((question) => question.type === "boolean" || question.type === "link") ??
+      false)
+  );
+}
+
 export function QuestionFormCard({
   permission,
   onRespond,
@@ -690,6 +719,8 @@ export function QuestionFormCard({
 }: QuestionFormCardProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
+  const { height: windowHeight } = useWindowDimensions();
+  const occurrenceContext = useQuestionOccurrenceContext(permission);
   const questions = useMemo(
     () => parseQuestionFormQuestions(permission.request.input),
     [permission.request.input],
@@ -723,9 +754,9 @@ export function QuestionFormCard({
       setSelections((prev) => ({ ...prev, [qIndex]: next }));
 
       // Single-select: an option and a custom answer replace each other, as in Claude Code.
-      // Multi-select keeps both. The editing surface owns its text and never replays state
-      // (docs/forms.md), so clearing state alone would leave stale text on screen that
-      // submit ignores; clear the surface explicitly.
+      // Multi-select keeps both. The editing surface owns its text and never replays state,
+      // so clearing state alone would leave stale text on screen that submit ignores;
+      // clear the surface explicitly.
       if (!multiSelect && otherTexts[qIndex]) {
         setOtherTexts((prev) => {
           const nextTexts = { ...prev };
@@ -760,12 +791,7 @@ export function QuestionFormCard({
   const activeQuestionAnswered = activeQuestion
     ? isQuestionAnswered(activeQuestion, resolvedActiveQuestionIndex, selections, otherTexts)
     : false;
-  // An MCP elicitation is a form, not a conversation: show every field at once
-  // and submit once, the way the IDE renders it.
-  const isForm =
-    isElicitationInput(permission.request.input) ||
-    (questions?.some((question) => question.type === "boolean" || question.type === "link") ??
-      false);
+  const isForm = isQuestionFormSurface(permission.request.input, questions);
   const isLastQuestion =
     isForm || (questions ? resolvedActiveQuestionIndex === questions.length - 1 : true);
 
@@ -855,9 +881,10 @@ export function QuestionFormCard({
       {
         backgroundColor: theme.colors.surface1,
         borderColor: theme.colors.border,
+        maxHeight: windowHeight * CARD_MAX_HEIGHT_FRACTION,
       },
     ],
-    [theme.colors.surface1, theme.colors.border],
+    [theme.colors.surface1, theme.colors.border, windowHeight],
   );
   // Single-select radios need a group; checkboxes are valid standalone.
   const optionsGroupAccessibility = useMemo(
@@ -880,73 +907,84 @@ export function QuestionFormCard({
   const otherText = otherTexts[resolvedActiveQuestionIndex] ?? "";
 
   return (
-    <View style={containerStyle} testID="question-form-card">
-      <View style={styles.questionContent}>
-        <QuestionFormMessage
-          title={permission.request.title}
-          message={permission.request.description}
-        />
-        {isForm ? null : (
-          <QuestionNav
-            questions={questions}
-            activeIndex={resolvedActiveQuestionIndex}
-            isAnswered={navIsAnswered}
-            isResponding={isResponding}
-            onSelect={handleSelectQuestion}
-          />
-        )}
-        {isForm ? (
-          questions.map((question, qIndex) => (
-            <QuestionField
-              key={question.header}
-              question={question}
-              qIndex={qIndex}
-              selected={selections[qIndex] ?? new Set<number>()}
-              otherText={otherTexts[qIndex] ?? ""}
-              isResponding={controlsLocked}
-              inputRef={otherInputRef}
-              groupProps={NO_GROUP_PROPS}
-              answerPlaceholder={t("message.question.answerPlaceholder")}
-              otherPlaceholder={t("message.question.otherPlaceholder")}
-              onToggle={toggleOption}
-              onChangeOther={setOtherText}
-              onSubmit={handlePrimaryAction}
+    <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
+      <View style={containerStyle} testID="question-form-card">
+        <ScrollView
+          key={questionFormBodyKey(isForm, resolvedActiveQuestionIndex)}
+          style={styles.body}
+          contentContainerStyle={styles.bodyContent}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          testID="question-form-body"
+        >
+          <View style={styles.questionContent}>
+            <QuestionFormMessage
+              title={permission.request.title}
+              message={permission.request.description}
             />
-          ))
-        ) : (
-          <QuestionField
-            question={activeQuestion}
-            qIndex={resolvedActiveQuestionIndex}
-            selected={selected}
-            otherText={otherText}
-            isResponding={controlsLocked}
-            inputRef={otherInputRef}
-            groupProps={optionsGroupAccessibility}
-            answerPlaceholder={t("message.question.answerPlaceholder")}
-            otherPlaceholder={t("message.question.otherPlaceholder")}
-            onToggle={toggleOption}
-            onChangeOther={setOtherText}
-            onSubmit={handlePrimaryAction}
+            {isForm ? null : (
+              <QuestionNav
+                questions={questions}
+                activeIndex={resolvedActiveQuestionIndex}
+                isAnswered={navIsAnswered}
+                isResponding={isResponding}
+                onSelect={handleSelectQuestion}
+              />
+            )}
+            {isForm ? (
+              questions.map((question, qIndex) => (
+                <QuestionField
+                  key={question.header}
+                  question={question}
+                  qIndex={qIndex}
+                  selected={selections[qIndex] ?? new Set<number>()}
+                  otherText={otherTexts[qIndex] ?? ""}
+                  isResponding={controlsLocked}
+                  inputRef={otherInputRef}
+                  groupProps={NO_GROUP_PROPS}
+                  answerPlaceholder={t("message.question.answerPlaceholder")}
+                  otherPlaceholder={t("message.question.otherPlaceholder")}
+                  onToggle={toggleOption}
+                  onChangeOther={setOtherText}
+                  onSubmit={handlePrimaryAction}
+                />
+              ))
+            ) : (
+              <QuestionField
+                question={activeQuestion}
+                qIndex={resolvedActiveQuestionIndex}
+                selected={selected}
+                otherText={otherText}
+                isResponding={controlsLocked}
+                inputRef={otherInputRef}
+                groupProps={optionsGroupAccessibility}
+                answerPlaceholder={t("message.question.answerPlaceholder")}
+                otherPlaceholder={t("message.question.otherPlaceholder")}
+                onToggle={toggleOption}
+                onChangeOther={setOtherText}
+                onSubmit={handlePrimaryAction}
+              />
+            )}
+          </View>
+
+          <QuestionFormNotices
+            expired={expired}
+            expiredText={t("message.question.expired")}
+            responseError={responseError}
           />
-        )}
+        </ScrollView>
+
+        <QuestionFormActions
+          isResponding={isResponding}
+          pendingAction={pendingAction}
+          primaryDisabled={primaryDisabled}
+          primaryLabel={primaryActionLabel}
+          dismissLabel={dismissLabel}
+          onDismiss={handleDeny}
+          onPrimary={handlePrimaryAction}
+        />
       </View>
-
-      <QuestionFormNotices
-        expired={expired}
-        expiredText={t("message.question.expired")}
-        responseError={responseError}
-      />
-
-      <QuestionFormActions
-        isResponding={isResponding}
-        pendingAction={pendingAction}
-        primaryDisabled={primaryDisabled}
-        primaryLabel={primaryActionLabel}
-        dismissLabel={dismissLabel}
-        onDismiss={handleDeny}
-        onPrimary={handlePrimaryAction}
-      />
-    </View>
+    </MarkdownOccurrenceContext.Provider>
   );
 }
 
@@ -960,6 +998,15 @@ const styles = StyleSheet.create((theme) => ({
   questionContent: {
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
+  },
+  body: {
+    flexShrink: 1,
+    minHeight: 0,
+    margin: -CONTROL_FOCUS_RING_EXTENT,
+  },
+  bodyContent: {
+    gap: theme.spacing[3],
+    padding: CONTROL_FOCUS_RING_EXTENT,
   },
   questionBlock: {
     gap: theme.spacing[2],
@@ -1046,7 +1093,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   optionPreviewText: {
     lineHeight: 20,
-    ...(isWeb ? { whiteSpace: "pre-wrap", overflowWrap: "break-word" } : null),
   },
   selectionControl: {
     width: 18,

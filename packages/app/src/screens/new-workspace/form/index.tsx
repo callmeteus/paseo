@@ -13,10 +13,11 @@ import { StyleSheet } from "react-native-unistyles";
 import type { CheckoutWorktree, TerminalProfile } from "@getpaseo/protocol/messages";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
 import { FormTextInput } from "@/components/ui/form-field";
-import { HostStatusDot } from "@/components/host-status-dot";
 import { HostPicker } from "@/components/hosts/host-picker";
+import { HostStatusIcon } from "@/hosts/host-status-icon";
 import type { LaunchTarget } from "@/new-workspace-launch/target";
 import type { HostProjectListItem } from "@/projects/host-projects";
+import { NO_PROJECT_OPTION_ID, type NewWorkspaceProjectChoice } from "../project-picker";
 import type { HostProfile } from "@/types/host-connection";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -31,12 +32,14 @@ import {
   FIELD_BADGE_HEIGHT,
   FIELD_HEIGHT,
   FieldTrigger,
+  type FieldTriggerInteractionState,
   type FieldTriggerVariant,
 } from "./field-trigger";
 import {
   branchIcon,
   existingWorktreeIcon,
   folderIcon,
+  noProjectIcon,
   ProjectIcon,
   pullRequestIcon,
 } from "./icons";
@@ -44,6 +47,7 @@ import { LaunchControl } from "./launch-control";
 import {
   AddProjectOption,
   IsolationOption,
+  NoProjectOption,
   ProjectOption,
   RefOption,
   WorktreeOption,
@@ -72,13 +76,17 @@ export interface NewWorkspaceFormProps {
   };
   /** Plugin fields, drawn after the base ref. */
   pluginItems: ReactNode;
+  /**
+   * Where focus goes when a field's picker closes, so the user keeps typing the prompt. Without
+   * one, focus returns to the field that opened the picker.
+   */
+  restoreFocusRef?: RefObject<unknown>;
   project: PickerControl & {
     options: ComboboxOption[];
     projectByOptionId: Map<string, HostProjectListItem>;
     iconDataByProjectViewKey: Map<string, string | null>;
-    selectedProject: HostProjectListItem | null;
+    choice: NewWorkspaceProjectChoice;
     selectedOptionId: string;
-    triggerLabel: string;
     selectedServerId: string;
     /** COMPAT(workspaceMultiplicity): without it only worktree-capable projects are selectable. */
     supportsWorkspaceMultiplicity: boolean;
@@ -112,7 +120,10 @@ export interface NewWorkspaceFormProps {
     selectedOptionId: string;
     onSelect: (id: string) => void;
     setSearchQuery: (query: string) => void;
-    emptyText: string;
+    /** True while the initial branch list for this project has not arrived yet. */
+    isBranchesLoading: boolean;
+    isBranchesFetching: boolean;
+    isPrsFetching: boolean;
     showRefPicker: boolean;
     /** Every git worktree of the project, to say where a branch is already checked out. */
     worktrees: readonly CheckoutWorktree[];
@@ -154,6 +165,9 @@ function useProjectPicker(
   const { supportsWorkspaceMultiplicity, onAddProject } = project;
   const renderOption = useCallback<RenderOption>(
     (row) => {
+      if (row.option.id === NO_PROJECT_OPTION_ID) {
+        return <NoProjectOption {...row} disabled={isPending} />;
+      }
       const item = projectByOptionId.get(row.option.id);
       return (
         <ProjectOption
@@ -313,10 +327,12 @@ function useRefPicker(base: NewWorkspaceFormProps["base"], isPending: boolean) {
   const context = base.changeRequestContext;
   const [list, setList] = useState<RefList>("branch");
   const action = actionFor[list];
-  const options = useMemo(
-    () => refListOptions({ options: allOptions, itemById, selectedOptionId, kind: list, action }),
-    [action, allOptions, itemById, list, selectedOptionId],
-  );
+  const options = useMemo(() => {
+    // Wait for the initial branch list instead of painting a lone base row at index 0 that
+    // jumps down the moment newer branches arrive; the trigger already names the current base.
+    if (list === "branch" && base.isBranchesLoading) return [];
+    return refListOptions({ options: allOptions, itemById, selectedOptionId, kind: list, action });
+  }, [action, allOptions, base.isBranchesLoading, itemById, list, selectedOptionId]);
   // Opens on the list the current pick is in.
   const open = useCallback(() => {
     setList(refListOf(selectedItem));
@@ -368,12 +384,17 @@ function useRefPicker(base: NewWorkspaceFormProps["base"], isPending: boolean) {
               : t("newWorkspace.refPicker.branch"),
           qualifier: undefined,
         };
+  const isCurrentListFetching = list === "github-pr" ? base.isPrsFetching : base.isBranchesFetching;
+  const emptyText = isCurrentListFetching
+    ? t("newWorkspace.refPicker.searching")
+    : t("newWorkspace.refPicker.noMatchingRefs");
   return {
     options,
     open,
     onSelect,
     renderOption,
     toolbar,
+    emptyText,
     searchPlaceholder:
       list === "github-pr"
         ? t("newWorkspace.refPicker.searchPullRequests", { context })
@@ -444,6 +465,36 @@ function WorkspaceTitleField({
   return compact ? input : <View style={styles.desktopControl}>{input}</View>;
 }
 
+/** What the Project trigger shows for the current choice. */
+function useProjectTrigger(project: NewWorkspaceFormProps["project"]): {
+  icon: ReactElement;
+  value: string;
+} {
+  const { t } = useTranslation();
+  const { choice } = project;
+  const selectedProject = choice.kind === "project" ? choice.project : null;
+  const selectedProjectIconUri = selectedProject
+    ? (project.iconDataByProjectViewKey.get(selectedProject.viewKey) ?? null)
+    : null;
+  const icon = useMemo(() => {
+    if (choice.kind === "no-project") return noProjectIcon;
+    if (!selectedProject) return folderIcon;
+    return (
+      <ProjectIcon
+        projectViewKey={selectedProject.viewKey}
+        projectName={selectedProject.projectName}
+        iconDataUri={selectedProjectIconUri}
+      />
+    );
+  }, [choice.kind, selectedProject, selectedProjectIconUri]);
+  const value = {
+    project: selectedProject?.projectName ?? "",
+    "no-project": t("newWorkspace.fields.noProject"),
+    unset: "Choose project",
+  }[choice.kind];
+  return { icon, value };
+}
+
 /**
  * The New workspace setup fields, one trigger per field, each opening its picker. Compact: a stack
  * of full-width fields with the label inside. Desktop: one meta row of badges. Either way, a field
@@ -453,8 +504,18 @@ function WorkspaceTitleField({
 // eslint-disable-next-line complexity -- merge: combined two implementations
 export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement {
   const { t } = useTranslation();
-  const { isCompact, isPending, title, pluginItems, project, host, isolation, base, launch } =
-    props;
+  const {
+    isCompact,
+    isPending,
+    title,
+    pluginItems,
+    restoreFocusRef,
+    project,
+    host,
+    isolation,
+    base,
+    launch,
+  } = props;
   const variant: FieldTriggerVariant = isCompact ? "field" : "badge";
   const projectPicker = useProjectPicker(project, isPending);
   const isolationPicker = useIsolationPicker({
@@ -467,25 +528,11 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
 
   const selectedHostLabel =
     host.allHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? "Host";
-  const selectedProject = project.selectedProject;
-  const selectedProjectIconUri = selectedProject
-    ? (project.iconDataByProjectViewKey.get(selectedProject.viewKey) ?? null)
-    : null;
-  const projectIcon = useMemo(
-    () =>
-      selectedProject ? (
-        <ProjectIcon
-          projectViewKey={selectedProject.viewKey}
-          projectName={selectedProject.projectName}
-          iconDataUri={selectedProjectIconUri}
-        />
-      ) : (
-        folderIcon
-      ),
-    [selectedProject, selectedProjectIconUri],
-  );
-  const hostIcon = useMemo(
-    () => <HostStatusDot serverId={host.selectedServerId} />,
+  const projectTrigger = useProjectTrigger(project);
+  const hostIcon = useCallback(
+    ({ backdrop }: FieldTriggerInteractionState) => (
+      <HostStatusIcon serverId={host.selectedServerId} size="sm" backdrop={backdrop} />
+    ),
     [host.selectedServerId],
   );
   const { isVirtual } = resolveIsolationPresentation(isolation.effectiveIsolation, t);
@@ -504,7 +551,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       onChangeText={title.onChangeText}
     />
   );
-  const { choice } = isolation;
+  const isolationChoice = isolation.choice;
 
   // A virtual workspace lives in a Paseo-owned folder, so there is no project
   // or starting ref to choose.
@@ -515,9 +562,9 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       label={t("newWorkspace.fields.project")}
       accessibilityLabel="Workspace project"
       tooltip={t("newWorkspace.tooltips.project")}
-      shortcutAction="new-workspace"
-      icon={projectIcon}
-      value={project.triggerLabel}
+      shortcutAction="paseo.workspace.new"
+      icon={projectTrigger.icon}
+      value={projectTrigger.value}
       onPress={project.open}
       disabled={isPending}
       testID="new-workspace-project-picker-trigger"
@@ -531,13 +578,14 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       open={host.openState}
       onOpenChange={host.onOpenChange}
       anchorRef={host.anchorRef}
+      restoreFocusRef={restoreFocusRef}
       includeAddHost
       onAddHost={host.onAddHost}
       addHostTestID="new-workspace-host-picker-add-host"
       searchable={false}
       title={t("newWorkspace.fields.host")}
       desktopPlacement="bottom-start"
-      desktopMinWidth={200}
+      desktopMinWidth={320}
       hostOptionTestID={hostOptionTestID}
     >
       <FieldTrigger
@@ -568,7 +616,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     />
   ) : null;
   const worktreeField =
-    choice === "existing" && worktreePicker.selected ? (
+    isolationChoice === "existing" && worktreePicker.selected ? (
       <FieldTrigger
         ref={worktreePicker.anchorRef}
         variant={variant}
@@ -597,8 +645,8 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         testID="new-workspace-ref-picker-trigger"
       />
     ) : null;
-  // Which one shows follows the isolation; they share a slot.
-  const baseField = worktreeField ?? refField;
+  // Which one shows follows the isolation; they share a slot. Virtual has no checkout.
+  const baseField = isVirtual ? null : (worktreeField ?? refField);
   const launchField = (
     <LaunchControl
       variant={variant}
@@ -624,13 +672,14 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         desktopPlacement="bottom-start"
         desktopMinWidth={360}
         anchorRef={project.anchorRef}
+        restoreFocusRef={restoreFocusRef}
         emptyText="No projects available."
         renderOption={projectPicker.renderOption}
         footer={projectPicker.footer}
       />
       <Combobox
         options={isolationPicker.options}
-        value={choice}
+        value={isolationChoice}
         onSelect={isolationPicker.onSelect}
         title={t("newWorkspace.isolation.label")}
         open={isolation.openState}
@@ -638,6 +687,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         searchable={false}
         desktopPlacement="bottom-start"
         anchorRef={isolation.anchorRef}
+        restoreFocusRef={restoreFocusRef}
         desktopMinWidth={280}
         renderOption={isolationPicker.renderOption}
       />
@@ -653,8 +703,10 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         onSearchQueryChange={base.setSearchQuery}
         desktopPlacement="bottom-start"
         desktopMinWidth={440}
+        desktopFixedHeight={400}
         anchorRef={base.anchorRef}
-        emptyText={base.emptyText}
+        restoreFocusRef={restoreFocusRef}
+        emptyText={refPicker.emptyText}
         toolbar={refPicker.toolbar}
         renderOption={refPicker.renderOption}
       />
@@ -670,6 +722,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         desktopPlacement="bottom-start"
         desktopMinWidth={360}
         anchorRef={worktreePicker.anchorRef}
+        restoreFocusRef={restoreFocusRef}
         emptyText={t("newWorkspace.worktreePicker.empty")}
         renderOption={worktreePicker.renderOption}
       />

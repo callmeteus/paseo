@@ -1,7 +1,6 @@
-import { AppearanceText as Text } from "@/appearance/text";
+import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { settingsStyles } from "@/styles/settings";
 import type { OtaChannel } from "@/updates/ota-channels";
 import {
   formatOtaPublishedAt,
@@ -105,32 +104,32 @@ export function NativeAppUpdateRow() {
   const shortRuntime = shortenOtaRuntimeVersion(runtimeVersion);
   const busy = isChecking || isDownloading || isRestarting;
   const canRestart = isUpdatePending && !busy;
+  const updateHint = [
+    runningLabel,
+    shortRuntime ? t("settings.about.otaUpdates.runtime", { runtime: shortRuntime }) : null,
+    hintLabel,
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
 
   return (
     <>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.channelRow]}>
-        <View style={[settingsStyles.rowContent, styles.channelContent]}>
-          <Text style={settingsStyles.rowTitle}>{t("settings.about.otaChannel.label")}</Text>
-          <Text style={settingsStyles.rowHint}>{t("settings.about.otaChannel.description")}</Text>
-        </View>
+      <SettingsRow
+        label={t("settings.about.otaChannel.label")}
+        hint={t("settings.about.otaChannel.description")}
+        controlLayout="stacked"
+      >
         <SegmentedControl
           value={channel}
           onValueChange={handleChannelChange}
           options={channelOptions}
         />
-      </View>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("settings.about.otaUpdates.label")}</Text>
-          <Text style={settingsStyles.rowHint}>{runningLabel}</Text>
-          {shortRuntime ? (
-            <Text style={settingsStyles.rowHint}>
-              {t("settings.about.otaUpdates.runtime", { runtime: shortRuntime })}
-            </Text>
-          ) : null}
-          {hintLabel ? <Text style={settingsStyles.rowHint}>{hintLabel}</Text> : null}
-          {errorMessage ? <Text style={settingsStyles.rowError}>{errorMessage}</Text> : null}
-        </View>
+      </SettingsRow>
+      <SettingsRow
+        label={t("settings.about.otaUpdates.label")}
+        hint={updateHint}
+        error={errorMessage}
+      >
         <View style={styles.actions}>
           <Button variant="outline" onPress={handleCheckForUpdates} disabled={busy}>
             {checkButtonLabel(t, isChecking, isDownloading)}
@@ -144,20 +143,12 @@ export function NativeAppUpdateRow() {
             {t("settings.about.otaUpdates.restart")}
           </Button>
         </View>
-      </View>
+      </SettingsRow>
     </>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  channelRow: {
-    flexDirection: "column",
-    alignItems: "stretch",
-    gap: theme.spacing[3],
-  },
-  channelContent: {
-    marginRight: 0,
-  },
   actions: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,5 +1,7 @@
 import * as Clipboard from "expo-clipboard";
-import { Copy, LogIn, RotateCw } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import LogIn from "lucide-react-native/icons/log-in";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";

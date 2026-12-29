@@ -6,7 +6,7 @@ import { PlanBuildButton } from "@/plans/build-button";
 
 /** Header shown above a plan file preview: title, Plan badge, and Build action. */
 export function PlanHeader({ path }: { path: string }) {
-  const { serverId, workspaceId } = usePaneContext();
+  const { serverId, workspaceId } = usePaneContext().workspace;
   const plan = usePlan({ serverId, workspaceId, path });
   if (!plan) return null;
   return (

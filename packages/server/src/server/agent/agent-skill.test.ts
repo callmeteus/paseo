@@ -1,10 +1,8 @@
 import { describe, expect, test, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { AgentManager } from "./agent-manager.js";
 import { planSkillPrompt } from "./agent-skill.js";
 import { formatAgentMessage } from "./agent-messages/index.js";
@@ -160,7 +158,7 @@ async function createScenario(): Promise<{
   client: SkillListingClient;
   cleanup: () => Promise<void>;
 }> {
-  const workdir = mkdtempSync(join(tmpdir(), "agent-skill-"));
+  const workdir = createTempDirSync("agent-skill-", { cleanup: "manual" });
   const client = new SkillListingClient();
   const agentManager = new AgentManager({
     clients: { codex: client },
@@ -175,7 +173,7 @@ async function createScenario(): Promise<{
     client,
     cleanup: async () => {
       await agentManager.closeAgent(snapshot.id).catch(() => undefined);
-      rmSync(workdir, { recursive: true, force: true });
+      removeTempDirSync(workdir);
     },
   };
 }

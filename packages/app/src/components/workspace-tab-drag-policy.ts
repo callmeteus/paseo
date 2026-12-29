@@ -1,10 +1,10 @@
 export function acceptsWorkspaceTabDrop(
   allowCrossPane: boolean,
   sourcePaneId: string,
-  destination: { kind: "workspace-tab" | "split-pane-drop"; paneId: string },
+  destination: { kind: "tab-strip" | "split-pane"; paneId: string },
 ): boolean {
   return (
-    allowCrossPane || (destination.kind === "workspace-tab" && sourcePaneId === destination.paneId)
+    allowCrossPane || (destination.kind === "tab-strip" && sourcePaneId === destination.paneId)
   );
 }
 
@@ -40,7 +40,12 @@ export function resolveWorkspaceTabDrop(input: {
   if (!input.sourcePaneId || !input.over) {
     return null;
   }
-  if (!acceptsWorkspaceTabDrop(input.allowCrossPane, input.sourcePaneId, input.over)) {
+  if (
+    !acceptsWorkspaceTabDrop(input.allowCrossPane, input.sourcePaneId, {
+      kind: input.over.kind === "workspace-tab" ? "tab-strip" : "split-pane",
+      paneId: input.over.paneId,
+    })
+  ) {
     return null;
   }
   return { kind: input.over.kind === "workspace-tab" ? "tab" : "pane" };

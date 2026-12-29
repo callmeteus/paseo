@@ -27,13 +27,20 @@ function normalizeTurn(
   lastUserMessageAt: Date | null,
 ): TurnLiveness {
   const activeTurn = normalizeActiveTurn(snapshot, lastUserMessageAt);
-  return activeTurn
-    ? { phase: "open", ...activeTurn, cancellationRequestId: null }
-    : TURN_LIVENESS_IDLE;
+  if (activeTurn) {
+    return { phase: "open", ...activeTurn, cancellationRequestId: null };
+  }
+  if (snapshot.nextTurnPending) {
+    return { phase: "pending_next", cancellationRequestId: null };
+  }
+  return TURN_LIVENESS_IDLE;
 }
 
-function projectActiveTurn(agent: Agent): Pick<AgentSnapshotPayload, "activeTurn"> {
+function projectActiveTurn(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "activeTurn" | "nextTurnPending"> {
   if (agent.turn.phase === "idle") return { activeTurn: null };
+  if (agent.turn.phase === "pending_next") return { activeTurn: null, nextTurnPending: true };
   if (agent.turn.turnId === null) return {};
   return {
     activeTurn: {
@@ -75,6 +82,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
     backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
     ...projectActiveTurn(agent),
     capabilities: agent.capabilities,
     currentModeId: agent.currentModeId,
@@ -85,6 +93,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     ...(agent.runtimeInfo ? { runtimeInfo: agent.runtimeInfo } : {}),
     ...(agent.usageScopeKey ? { usageScopeKey: agent.usageScopeKey } : {}),
     ...(agent.lastUsage ? { lastUsage: agent.lastUsage } : {}),
+    ...(agent.sessionMetrics ? { sessionMetrics: agent.sessionMetrics } : {}),
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
     title: agent.title,
     labels: agent.labels,
@@ -123,6 +132,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     provider: snapshot.provider,
     status: snapshot.status,
     backgroundWork: snapshot.backgroundWork,
+    waitingOn: snapshot.waitingOn,
     turn,
     createdAt,
     updatedAt,
@@ -137,6 +147,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     runtimeInfo: snapshot.runtimeInfo,
     usageScopeKey: snapshot.usageScopeKey,
     lastUsage: snapshot.lastUsage,
+    sessionMetrics: snapshot.sessionMetrics,
     lastError: snapshot.lastError ?? null,
     title: snapshot.title ?? null,
     cwd: snapshot.cwd,

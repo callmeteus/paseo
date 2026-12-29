@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
-import { Bug, Layers, ListTodo, MessageCircle, Sparkles } from "lucide-react-native";
+import Bug from "lucide-react-native/icons/bug";
+import Layers from "lucide-react-native/icons/layers";
+import ListTodo from "lucide-react-native/icons/list-todo";
+import MessageCircle from "lucide-react-native/icons/message-circle";
+import Sparkles from "lucide-react-native/icons/sparkles";
 import {
   WORKFLOW_MODES as WORKFLOW_MODE_CATALOG,
   type WorkflowModeId,
@@ -15,11 +19,9 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { AgentControlTrigger } from "@/composer/agent-controls/control";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
 import type { AgentControlIcon } from "@/agent-controls/icons";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
+import { useShortcutKeys } from "@/keyboard";
 import { resolveNextWorkflowModeId } from "@/composer/agent-controls/mode";
-import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
+import { useComposerKeyboardActions, useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useSessionStore } from "@/stores/session-store";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -154,11 +156,8 @@ export function WorkflowModeControl({
   const { t } = useTranslation();
   const { presentation } = useComposerControlLayout();
   const { isActiveComposer } = useComposerKeyboardScope();
-  const cycleShortcutKeys = useShortcutKeys("cycle-agent-mode");
+  const cycleShortcutKeys = useShortcutKeys("paseo.message-input.mode-cycle");
   const anchorRef = useRef<View>(null);
-  const keyboardHandlerIdRef = useRef(
-    `workflow-mode-control:${Math.random().toString(36).slice(2)}`,
-  );
   const [open, setOpen] = useState(false);
 
   const selected = resolveWorkflowMode(selectedWorkflowModeId);
@@ -173,28 +172,19 @@ export function WorkflowModeControl({
       : modes;
   }, [maestroOption, t]);
 
-  const handleKeyboardAction = useCallback(
-    (action: KeyboardActionDefinition): boolean => {
-      if (action.id !== "message-input.mode-cycle") return false;
-      if (disabled) return false;
+  useComposerKeyboardActions(
+    "paseo.message-input.mode-cycle",
+    () => {
+      if (disabled) return { handled: false };
       const nextModeId = resolveNextWorkflowModeId({
         modeOptions: WORKFLOW_MODES,
         selectedMode: selectedWorkflowModeId,
       });
-      if (!nextModeId) return false;
+      if (!nextModeId) return { handled: false };
       onSelectWorkflowMode(nextModeId);
-      return true;
     },
-    [disabled, onSelectWorkflowMode, selectedWorkflowModeId],
+    { enabled: !disabled && WORKFLOW_MODES.length > 1 },
   );
-
-  useKeyboardActionHandler({
-    handlerId: keyboardHandlerIdRef.current,
-    actions: ["message-input.mode-cycle"],
-    enabled: isActiveComposer && !disabled && WORKFLOW_MODES.length > 1,
-    priority: 250,
-    handle: handleKeyboardAction,
-  });
 
   const handleOpenChange = useCallback(
     (next: boolean) => {

@@ -1,4 +1,5 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { i18n } from "@/i18n/i18next";
 import type {
   PluginAgentSnapshot,
@@ -18,13 +19,18 @@ interface CachedWorkspace {
 const workspaceSnapshots = new WeakMap<WorkspaceDescriptor, Map<string, CachedWorkspace>>();
 const agentSnapshots = new WeakMap<Agent, Map<string, PluginAgentSnapshot>>();
 
+type PluginWorkspaceSnapshotContext = Omit<
+  Parameters<typeof deriveEffectiveWorkspaceStatus>[0],
+  "workspace" | "serverId"
+> & {
+  parentAgent?: PluginWorkspaceSnapshot["parentAgent"];
+  labelColors?: Readonly<Record<string, string>>;
+};
+
 export function createPluginWorkspaceSnapshot(
   workspace: WorkspaceDescriptor,
   hostId: string,
-  context: Omit<Parameters<typeof deriveEffectiveWorkspaceStatus>[0], "workspace" | "serverId"> & {
-    parentAgent?: PluginWorkspaceSnapshot["parentAgent"];
-    labelColors?: Readonly<Record<string, string>>;
-  } = {},
+  context: PluginWorkspaceSnapshotContext = {},
 ): PluginWorkspaceSnapshot {
   const indicator = deriveEffectiveWorkspaceStatus({
     ...context,
@@ -32,19 +38,43 @@ export function createPluginWorkspaceSnapshot(
     serverId: hostId,
   }).status;
   const parentAgent = context.parentAgent ?? null;
+  const cached = readCachedWorkspaceSnapshot(workspace, hostId, indicator, parentAgent);
+  if (cached) return cached;
+  const snapshot = buildPluginWorkspaceSnapshot(workspace, hostId, context, indicator, parentAgent);
+  rememberWorkspaceSnapshot(workspace, hostId, snapshot);
+  return snapshot;
+}
+
+function readCachedWorkspaceSnapshot(
+  workspace: WorkspaceDescriptor,
+  hostId: string,
+  indicator: PluginWorkspaceSnapshot["indicator"],
+  parentAgent: PluginWorkspaceSnapshot["parentAgent"],
+): PluginWorkspaceSnapshot | undefined {
   const cached = workspaceSnapshots.get(workspace)?.get(hostId);
   if (
     cached &&
     cached.language === i18n.language &&
     cached.snapshot.indicator === indicator &&
     cached.snapshot.parentAgent === parentAgent
-  )
+  ) {
     return cached.snapshot;
+  }
+  return undefined;
+}
+
+function buildPluginWorkspaceSnapshot(
+  workspace: WorkspaceDescriptor,
+  hostId: string,
+  context: PluginWorkspaceSnapshotContext,
+  indicator: PluginWorkspaceSnapshot["indicator"],
+  parentAgent: PluginWorkspaceSnapshot["parentAgent"],
+): PluginWorkspaceSnapshot {
   const diffStat = workspace.diffStat ? Object.freeze({ ...workspace.diffStat }) : null;
-  const snapshot = Object.freeze({
+  return Object.freeze({
     ref: entityRefs.workspace(hostId, workspace.id),
     hostId,
-    project: entityRefs.project(hostId, workspace.projectId),
+    project: workspace.projectId ? entityRefs.project(hostId, workspace.projectId) : null,
     pinnedAt: workspace.pinnedAt ?? null,
     labels: Object.freeze([...(workspace.labels ?? [])]),
     background: workspace.background ?? false,
@@ -54,6 +84,9 @@ export function createPluginWorkspaceSnapshot(
     createdAt: serializeTimestamp(workspace.createdAt),
     lastPromptAt: serializeTimestamp(workspace.lastUserMessageAt),
     parentAgent,
+    parentWorkspace: workspace.parentWorkspaceId
+      ? entityRefs.workspace(hostId, workspace.parentWorkspaceId)
+      : null,
     indicator,
     indicatorLabel: i18n.t(indicatorLabelKeys[indicator]),
     id: workspace.id,
@@ -69,11 +102,18 @@ export function createPluginWorkspaceSnapshot(
     statusEnteredAt: serializeTimestamp(workspace.statusEnteredAt),
     archivingAt: workspace.archivingAt,
     diffStat,
+    metadata: cloneAndFreeze(workspace.metadata ?? {}),
   });
+}
+
+function rememberWorkspaceSnapshot(
+  workspace: WorkspaceDescriptor,
+  hostId: string,
+  snapshot: PluginWorkspaceSnapshot,
+): void {
   const byHost = workspaceSnapshots.get(workspace) ?? new Map<string, CachedWorkspace>();
   byHost.set(hostId, { language: i18n.language, snapshot });
   workspaceSnapshots.set(workspace, byHost);
-  return snapshot;
 }
 
 export function createPluginAgentSnapshot(agent: Agent, workspaceId: string): PluginAgentSnapshot {
@@ -89,7 +129,7 @@ export function createPluginAgentSnapshot(agent: Agent, workspaceId: string): Pl
     workspaceId,
     provider: agent.provider,
     status: agent.status,
-    backgroundWork: Object.freeze({ count: agent.backgroundWork?.count ?? 0 }),
+    backgroundWork: Object.freeze({ count: countedBackgroundWork(agent.backgroundWork) }),
     background: agent.background ?? false,
     createdAt: agent.createdAt.toISOString(),
     updatedAt: agent.updatedAt.toISOString(),
@@ -104,6 +144,11 @@ export function createPluginAgentSnapshot(agent: Agent, workspaceId: string): Pl
     parentAgentId: agent.parentAgentId,
     labels: Object.freeze({ ...agent.labels }),
     metadata: cloneAndFreeze(agent.metadata ?? {}),
+    lastUsage: agent.lastUsage ? Object.freeze({ ...agent.lastUsage }) : null,
+    sessionMetrics: Object.freeze(
+      (agent.sessionMetrics ?? []).map((metric) => Object.freeze({ ...metric })),
+    ),
+    pendingPermissions: cloneAndFreeze(agent.pendingPermissions),
   });
   const byWorkspace = agentSnapshots.get(agent) ?? new Map<string, PluginAgentSnapshot>();
   byWorkspace.set(workspaceId, snapshot);
@@ -115,6 +160,7 @@ const indicatorLabelKeys = {
   needs_input: "sidebar.statusBucket.needsInput",
   failed: "sidebar.statusBucket.failed",
   running: "sidebar.statusBucket.working",
+  waiting: "sidebar.statusBucket.waiting",
   attention: "sidebar.statusBucket.readyToReview",
   done: "sidebar.statusBucket.done",
 } as const;

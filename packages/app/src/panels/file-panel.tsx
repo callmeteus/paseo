@@ -2,12 +2,25 @@ import { Text, View } from "react-native";
 import { useMemo } from "react";
 import invariant from "tiny-invariant";
 import { useTranslation } from "react-i18next";
-import { FilePane } from "@/file-pane/pane";
-import { usePaneContext } from "@/panels/pane-context";
+import { FilePanelLoading } from "@/file-panels/loading";
+import { createLazyPanel } from "@/panels/lazy-panel";
+import { usePaneContext, usePaneTarget, usePanelRevision } from "@/panels/pane-context";
 import { definePanel } from "@/panels/panel-registry";
+import { fileTabLabel } from "@/panels/tab-labels";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { createMaterialFileIcon } from "@/components/material-file-icon";
 import { pathBasename, restoreWindowsFilePath } from "@/utils/path";
+
+const LOADING_STYLE = { flex: 1, minHeight: 0 } as const;
+
+// The pane pulls in CodeMirror, so it loads the first time a file tab renders instead of
+// shipping in the entry bundle.
+const FilePane = createLazyPanel(
+  async () => (await import("@/file-pane/pane")).FilePane,
+  <View style={LOADING_STYLE}>
+    <FilePanelLoading />
+  </View>,
+);
 
 const CENTERED_PADDED_STYLE = {
   flex: 1,
@@ -18,7 +31,9 @@ const CENTERED_PADDED_STYLE = {
 
 function useFilePanelDescriptor(target: { kind: "file"; path: string }) {
   const displayPath = restoreWindowsFilePath(target.path) ?? target.path;
-  const fileName = pathBasename(displayPath);
+  const fileName = restoreWindowsFilePath(target.path)
+    ? pathBasename(displayPath)
+    : fileTabLabel(target.path);
   const icon = useMemo(() => createMaterialFileIcon(fileName), [fileName]);
   return {
     label: fileName,
@@ -32,7 +47,10 @@ function useFilePanelDescriptor(target: { kind: "file"; path: string }) {
 
 function FilePanel() {
   const { t } = useTranslation();
-  const { serverId, workspaceId, target, panelRevision } = usePaneContext();
+  const { workspace } = usePaneContext();
+  const target = usePaneTarget();
+  const panelRevision = usePanelRevision();
+  const { serverId, workspaceId } = workspace;
   const workspaceDirectory = useWorkspaceDirectory(serverId, workspaceId);
   invariant(target.kind === "file", "FilePanel requires file target");
   if (!workspaceDirectory) {
@@ -48,7 +66,7 @@ function FilePanel() {
       workspaceId={workspaceId}
       workspaceRoot={workspaceDirectory}
       location={target}
-      navigationRevision={panelRevision ?? 0}
+      navigationRevision={panelRevision}
     />
   );
 }

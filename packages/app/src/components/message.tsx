@@ -19,6 +19,8 @@ export {
   Notification,
   CompactionMarker,
   PortingMarker,
+  ProviderSwitchMarker,
+  type ProviderSwitchMarkerProps,
   TodoListCard,
 } from "@/components/message-stream";
 

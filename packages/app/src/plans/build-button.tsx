@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Hammer } from "lucide-react-native";
+import Hammer from "lucide-react-native/icons/hammer";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/contexts/toast-context";
 import { usePaneContext } from "@/panels/pane-context";
@@ -15,7 +15,7 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
  * build the agent starts itself through the plan_build tool.
  */
 export function PlanBuildButton({ path }: { path: string }) {
-  const { serverId, workspaceId } = usePaneContext();
+  const { serverId, workspaceId } = usePaneContext().workspace;
   const plan = usePlan({ serverId, workspaceId, path });
   const buildingElsewhere = usePlanBuilding({ serverId, workspaceId, path });
   const client = useHostRuntimeClient(serverId);

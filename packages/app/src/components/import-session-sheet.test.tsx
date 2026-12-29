@@ -11,6 +11,8 @@ import type {
 import type { ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
+import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
+import { fakeHostRuntime } from "@/test/fake-host-runtime";
 
 const { theme } = vi.hoisted(() => ({
   theme: {
@@ -21,6 +23,7 @@ const { theme } = vi.hoisted(() => ({
     fontWeight: { normal: "400", medium: "500", semibold: "600" },
     iconSize: { sm: 14, md: 16, lg: 24 },
     opacity: { 50: 0.5 },
+    shadow: { md: {} },
     colors: {
       foreground: "#fff",
       foregroundMuted: "#aaa",
@@ -30,8 +33,11 @@ const { theme } = vi.hoisted(() => ({
       surface3: "#333",
       border: "#444",
       borderAccent: "#555",
+      borderFocus: "#666",
+      destructive: "#ff4444",
+      statusWarning: "#d97706",
       interactionHighlight: "rgba(255,255,255,0.08)",
-      palette: { red: { 300: "#f87171" } },
+      palette: { red: { 300: "#f87171" }, green: { 500: "#22c55e" } },
     },
   },
 }));
@@ -58,13 +64,27 @@ vi.mock("react-native-unistyles", () => ({
     },
 }));
 
-vi.mock("@/constants/layout", () => ({
+vi.mock("@/constants/layout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/constants/layout")>()),
   useIsCompactFormFactor: () => false,
 }));
 
 vi.mock("@/components/provider-icons", () => ({
   useProviderIcon: () => () => null,
   useProviderIcons: () => () => () => null,
+}));
+
+vi.mock("lucide-react-native/icons/chevron-down", () => ({
+  default: () => React.createElement("span", { "data-icon": "ChevronDown" }),
+}));
+vi.mock("lucide-react-native/icons/inbox", () => ({
+  default: () => React.createElement("span", { "data-icon": "Inbox" }),
+}));
+vi.mock("lucide-react-native/icons/layers", () => ({
+  default: () => React.createElement("span", { "data-icon": "Layers" }),
+}));
+vi.mock("lucide-react-native/icons/rotate-cw", () => ({
+  default: () => React.createElement("span", { "data-icon": "RotateCw" }),
 }));
 
 vi.mock("lucide-react-native", () => {
@@ -232,9 +252,35 @@ vi.mock("@/runtime/host-features", () => ({
     mockHostFeatures.current[feature] === true,
 }));
 
+const SheetRuntimeContext = React.createContext<HostRuntimeStore | null>(null);
+
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [{ serverId: "server-1", label: "workbench" }],
+  HostRuntimeStoreProvider: ({
+    store,
+    children,
+  }: {
+    store: HostRuntimeStore;
+    children: ReactNode;
+  }) => React.createElement(SheetRuntimeContext.Provider, { value: store }, children),
+  useHostRuntimeStore: () => {
+    const store = React.useContext(SheetRuntimeContext);
+    if (!store) throw new Error("Missing SheetRuntimeContext");
+    return store;
+  },
+  useHostRuntimeConnectionStatuses: (serverIds: readonly string[]) => {
+    const store = React.useContext(SheetRuntimeContext);
+    return new Map(
+      serverIds.map((id) => [id, store?.getSnapshot(id)?.connectionStatus ?? "offline"]),
+    );
+  },
 }));
+
+function runtimeForClient(
+  client: Pick<DaemonClient, "fetchRecentProviderSessions" | "importAgent">,
+): HostRuntimeStore {
+  return fakeHostRuntime({ "server-1": { client } });
+}
 
 const mockHostProjects = vi.hoisted(() => ({
   current: [] as Array<{ iconWorkingDir: string; projectName: string }>,
@@ -289,18 +335,20 @@ function renderSheet(client: RecentSessionsTestClient, options?: RenderOptions) 
   const cwd = options && "cwd" in options ? (options.cwd ?? undefined) : "/repo/paseo";
 
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ImportSessionSheet
-        visible={options?.visible ?? true}
-        client={client}
-        serverId="server-1"
-        cwd={cwd}
-        workspaceId={options?.workspaceId}
-        onClose={options?.onClose ?? vi.fn()}
-        onImportedAgent={options?.onImportedAgent ?? vi.fn()}
-        onImported={options?.onImported}
-      />
-    </QueryClientProvider>,
+    <HostRuntimeStoreProvider store={runtimeForClient(client)}>
+      <QueryClientProvider client={queryClient}>
+        <ImportSessionSheet
+          visible={options?.visible ?? true}
+          client={client}
+          serverId="server-1"
+          cwd={cwd}
+          workspaceId={options?.workspaceId}
+          onClose={options?.onClose ?? vi.fn()}
+          onImportedAgent={options?.onImportedAgent ?? vi.fn()}
+          onImported={options?.onImported}
+        />
+      </QueryClientProvider>
+    </HostRuntimeStoreProvider>,
   );
 }
 
@@ -485,6 +533,45 @@ describe("ImportSessionSheet", () => {
     screen.getByTestId("import-session-retry-claude");
   });
 
+  it("keeps a request error visible while Retry is pending and clears it after success", async () => {
+    const retry =
+      Promise.withResolvers<Awaited<ReturnType<DaemonClient["fetchRecentProviderSessions"]>>>();
+    let firstRequest = true;
+    const client = createRecentSessionsClient(
+      async () => {
+        if (firstRequest) {
+          firstRequest = false;
+          throw new Error("recent sessions unavailable");
+        }
+        return retry.promise;
+      },
+      async () => {
+        throw new Error("Unexpected import");
+      },
+    );
+
+    renderSheet(client, {
+      snapshot: { supportsSnapshot: true, entries: [createSnapshotEntry("claude")] },
+    });
+
+    await screen.findByText("recent sessions unavailable");
+    fireEvent.click(screen.getByTestId("import-session-retry-claude"));
+
+    try {
+      await waitFor(() => {
+        expect(screen.getByText("recent sessions unavailable")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Retry" }).getAttribute("aria-disabled")).toBe(
+          "true",
+        );
+      });
+    } finally {
+      retry.resolve({ requestId: "retry", entries: [] });
+    }
+
+    await screen.findByText("No recent sessions to import.");
+    expect(screen.queryByText("recent sessions unavailable")).toBeNull();
+  });
+
   it("loads recent provider sessions for the workspace and renders descriptor-owned labels", async () => {
     vi.setSystemTime(new Date("2026-04-30T12:00:00.000Z"));
     const fetchRecentProviderSessions = vi.fn(async () => ({
@@ -518,7 +605,7 @@ describe("ImportSessionSheet", () => {
     screen.getByText("Make the rows readable and provider opaque");
   });
 
-  it("keeps cached rows visible and revalidates when reopened", async () => {
+  it("keeps cached rows visible when reopened and revalidates after invalidation", async () => {
     const fetchRecentProviderSessions = vi.fn(async () => ({
       requestId: "recent-provider-sessions",
       entries: [
@@ -531,6 +618,7 @@ describe("ImportSessionSheet", () => {
     }));
     const importAgent = vi.fn();
     const client = createRecentSessionsClient(fetchRecentProviderSessions, importAgent);
+    const runtime = runtimeForClient(client);
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -544,16 +632,18 @@ describe("ImportSessionSheet", () => {
 
     function TestSheet({ visible }: { visible: boolean }) {
       return (
-        <QueryClientProvider client={queryClient}>
-          <ImportSessionSheet
-            visible={visible}
-            client={client}
-            serverId="server-1"
-            cwd="/repo/paseo"
-            onClose={vi.fn()}
-            onImportedAgent={vi.fn()}
-          />
-        </QueryClientProvider>
+        <HostRuntimeStoreProvider store={runtime}>
+          <QueryClientProvider client={queryClient}>
+            <ImportSessionSheet
+              visible={visible}
+              client={client}
+              serverId="server-1"
+              cwd="/repo/paseo"
+              onClose={vi.fn()}
+              onImportedAgent={vi.fn()}
+            />
+          </QueryClientProvider>
+        </HostRuntimeStoreProvider>
       );
     }
 
@@ -564,6 +654,16 @@ describe("ImportSessionSheet", () => {
 
     rerender(<TestSheet visible={false} />);
     fetchRecentProviderSessions.mockClear();
+    rerender(<TestSheet visible />);
+
+    await screen.findByText("Cached importable session");
+    expect(fetchRecentProviderSessions).not.toHaveBeenCalled();
+
+    rerender(<TestSheet visible={false} />);
+    await queryClient.invalidateQueries({
+      queryKey: ["recent-provider-sessions", "server-1", "/repo/paseo"],
+      refetchType: "none",
+    });
     rerender(<TestSheet visible />);
 
     await screen.findByText("Cached importable session");
@@ -1187,6 +1287,40 @@ describe("ImportSessionSheet", () => {
     });
 
     await screen.findByText("Could not load Codex sessions");
+  });
+
+  it("keeps the current workspace and original Windows cwd when importing after Show all", async () => {
+    const importAgent = vi.fn(async () => createImportedAgentSnapshot("agent-imported"));
+    const onImportedAgent = vi.fn();
+    const onImported = vi.fn();
+    const entry = createProviderSessionEntry({ providerId: "pi", cwd: "c:/work/repo" });
+    const client = createRecentSessionsClient(
+      async (options) => ({
+        requestId: "recent-provider-sessions",
+        entries: options?.cwd ? [] : [entry],
+      }),
+      importAgent,
+    );
+    renderSheet(client, {
+      cwd: "C:\\Work\\Repo",
+      workspaceId: "ws-current",
+      projects: [{ iconWorkingDir: "C:\\Work\\Repo", projectName: "Demo" }],
+      onImportedAgent,
+      onImported,
+      snapshot: { supportsSnapshot: true, entries: [createSnapshotEntry("pi")] },
+    });
+
+    fireEvent.click(screen.getByTestId("import-session-show-all"));
+    fireEvent.click(await screen.findByTestId("import-session-session-pi-provider-thread-1"));
+
+    await waitFor(() => expect(onImportedAgent).toHaveBeenCalledWith("agent-imported"));
+    expect(importAgent).toHaveBeenCalledWith({
+      providerId: "pi",
+      providerHandleId: entry.providerHandleId,
+      cwd: entry.cwd,
+      workspaceId: "ws-current",
+    });
+    expect(onImported).not.toHaveBeenCalled();
   });
 
   it("imports a foreign-directory row without the current workspace once Show all is on", async () => {

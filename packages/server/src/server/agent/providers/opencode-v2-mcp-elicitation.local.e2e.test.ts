@@ -1,10 +1,10 @@
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { AgentPermissionRequest, AgentSession } from "../../agent/agent-sdk-types.js";
 import { OpenCodeV2AgentClient } from "./opencode/v2/agent.js";
@@ -137,7 +137,7 @@ async function firstCard(session: AgentSession): Promise<AgentPermissionRequest>
 }
 
 test("shows an MCP elicitation as a question card and returns the approval to the server", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-elicitation-allow-"));
+  const root = await createTempDir("paseo-elicitation-allow-", { cleanup: "manual" });
   const { client, session, resultFile } = await startProbe({ root });
   try {
     const request = await firstCard(session);
@@ -163,12 +163,12 @@ test("shows an MCP elicitation as a question card and returns the approval to th
     await session.interrupt().catch(() => undefined);
     await session.close();
     await client.shutdown();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 120_000);
 
 test("denying the card declines the elicitation instead of accepting it", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-elicitation-deny-"));
+  const root = await createTempDir("paseo-elicitation-deny-", { cleanup: "manual" });
   const { client, session, resultFile } = await startProbe({ root });
   try {
     const request = await firstCard(session);
@@ -180,6 +180,6 @@ test("denying the card declines the elicitation instead of accepting it", async 
     await session.interrupt().catch(() => undefined);
     await session.close();
     await client.shutdown();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 120_000);

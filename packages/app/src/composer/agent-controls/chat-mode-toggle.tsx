@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator } from "react-native";
-import { Bot, MessageSquare, Sparkles } from "lucide-react-native";
+import Bot from "lucide-react-native/icons/bot";
+import MessageSquare from "lucide-react-native/icons/message-square";
+import Sparkles from "lucide-react-native/icons/sparkles";
 import {
   DropdownMenu,
   DropdownMenuContent,

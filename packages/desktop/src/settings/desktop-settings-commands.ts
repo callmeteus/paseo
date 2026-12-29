@@ -2,7 +2,14 @@ import { editPersistedConfig } from "@getpaseo/server/configuration";
 import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
 import type { DesktopSettingsStore } from "./desktop-settings.js";
 
-export type DesktopCommandHandler = (args?: Record<string, unknown>) => unknown;
+export interface DesktopCommandContext {
+  senderWebContentsId?: number;
+}
+
+export type DesktopCommandHandler = (
+  args?: Record<string, unknown>,
+  context?: DesktopCommandContext,
+) => unknown;
 
 function persistReleaseChannelToConfig(channel: string): void {
   editPersistedConfig(resolvePaseoHome(process.env), "updates.channel", { value: channel });

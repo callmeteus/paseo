@@ -1,6 +1,6 @@
 import type { Ref } from "react";
 import { View } from "react-native";
-import { ChevronRight } from "lucide-react-native";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { iconSizeFor } from "@/components/ui/control-geometry";

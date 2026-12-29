@@ -43,6 +43,7 @@ import {
 import { openAgentForm, type AgentFormCatalog } from "@/provider-selection/agent-form-store";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import type { MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
 import { pinRouterEntry, routerPickAsModel } from "@/model-routers/entry-target";
 import type { MaterializedAgentProfile } from "@/agent-profiles";
 
@@ -69,6 +70,7 @@ export interface UseAgentFormStateResult {
   setModelFromUser: (modelId: string) => void;
   selectedThinkingOptionId: string;
   setThinkingOptionFromUser: (thinkingOptionId: string, retainedOptions?: ProviderOptions) => void;
+  selectedSystemPrompt: string;
   workingDir: string;
   providerDefinitions: AgentProviderDefinition[];
   providerDefinitionMap: Map<AgentProvider, AgentProviderDefinition>;
@@ -100,6 +102,45 @@ const EMPTY_CATALOG: AgentFormCatalog = {
   models: new Map(),
   providerPreferences: () => undefined,
 };
+
+function selectedSnapshotEntryHasError(entry: ProviderSnapshotEntry | null): boolean {
+  return entry?.status === "error" || entry?.status === "unavailable";
+}
+
+function clearDefaultRouterOnCreate(input: {
+  isCreateFlow: boolean;
+  defaultRouterId: string | null | undefined;
+  routers: NonNullable<MutableDaemonConfigPatch["modelRouters"]>["routers"] | undefined;
+  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
+}): void {
+  if (!input.isCreateFlow || !input.defaultRouterId) return;
+  void input
+    .patchConfig({
+      modelRouters: {
+        routers: input.routers ?? [],
+        defaultRouterId: null,
+      },
+    })
+    .catch((error: unknown) => {
+      console.warn("[AgentForm] failed to clear the default router", error);
+    });
+}
+
+function resolveModelSelectionLoading(input: {
+  isConnected: boolean;
+  selectedProviderHasError: boolean;
+  resolutionStatus: string;
+  snapshotIsLoading: boolean;
+  selectedProviderIsLoading: boolean;
+}): boolean {
+  return (
+    input.isConnected &&
+    !input.selectedProviderHasError &&
+    (input.resolutionStatus === "pending" ||
+      input.snapshotIsLoading ||
+      input.selectedProviderIsLoading)
+  );
+}
 
 function resolveSelectedProviderModes(input: {
   selectedEntry: ProviderSnapshotEntry | null;
@@ -312,9 +353,14 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
   const modelSelectorProviders = snapshotModelSelectorProviders;
   const availableModels = snapshotSelectedProviderModels;
   const modeOptions = snapshotSelectedProviderModes;
-  const isModelSelectionLoading =
-    isConnected &&
-    (resolution.status === "pending" || snapshotIsLoading || selectedProviderIsLoading);
+  const selectedProviderHasError = selectedSnapshotEntryHasError(snapshotSelectedEntry);
+  const isModelSelectionLoading = resolveModelSelectionLoading({
+    isConnected,
+    selectedProviderHasError,
+    resolutionStatus: resolution.status,
+    snapshotIsLoading,
+    selectedProviderIsLoading,
+  });
   const isAllModelsLoading = isModelSelectionLoading;
 
   useEffect(() => {
@@ -362,16 +408,12 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       );
       // A new chat runs on a model or on a router, never both: picking a model
       // stops the default router from overriding it on creation.
-      if (isCreateFlow && config?.modelRouters?.defaultRouterId) {
-        void patchConfig({
-          modelRouters: {
-            routers: config.modelRouters.routers ?? [],
-            defaultRouterId: null,
-          },
-        }).catch((error: unknown) => {
-          console.warn("[AgentForm] failed to clear the default router", error);
-        });
-      }
+      clearDefaultRouterOnCreate({
+        isCreateFlow,
+        defaultRouterId: config?.modelRouters?.defaultRouterId,
+        routers: config?.modelRouters?.routers,
+        patchConfig,
+      });
       return true;
     },
     [
@@ -438,6 +480,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
         modelId: profile.modelId,
         modeId: profile.modeId,
         thinkingOptionId: profile.thinkingOptionId,
+        systemPrompt: profile.systemPrompt,
         providerDef,
         providerModels,
         providerPrefs,
@@ -597,6 +640,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       setModelFromUser,
       selectedThinkingOptionId: formState.thinkingOptionId,
       setThinkingOptionFromUser,
+      selectedSystemPrompt: formState.systemPrompt,
       workingDir,
       providerDefinitions,
       providerDefinitionMap,
@@ -628,6 +672,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       formState.workflowModeId,
       formState.model,
       formState.thinkingOptionId,
+      formState.systemPrompt,
       workingDir,
       setModeFromUser,
       setWorkflowModeFromUser,

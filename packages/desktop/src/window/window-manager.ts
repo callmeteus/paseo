@@ -7,9 +7,9 @@ import {
   clipboard,
   ipcMain,
   nativeTheme,
-  shell,
 } from "electron";
 import { fileURLToPath } from "node:url";
+import { classifyLink } from "@getpaseo/protocol/link-classification";
 
 import {
   MIN_WINDOW_HEIGHT,
@@ -360,9 +360,26 @@ export function contextMenuLinkAction(linkURL: string): ContextMenuLinkAction {
   return { openInBrowser: false, copyAddress: null };
 }
 
+export interface StandardContextMenuOptions {
+  onOpenLink?: (url: string) => void;
+  /** Restrict context-menu link actions to HTTP(S) only (used for untrusted browser webviews). */
+  httpOnlyLinks?: boolean;
+}
+
+function getContextMenuOpenLinkLabel(kind: "web" | "external-protocol" | "internal"): string {
+  if (kind === "internal") {
+    return "Open Link in Paseo";
+  }
+  if (kind === "external-protocol") {
+    return "Open Link in External App";
+  }
+  return "Open Link in Browser";
+}
+
 export function buildStandardContextMenuItems(
   contents: WebContents,
   params: Electron.ContextMenuParams,
+  options: StandardContextMenuOptions = {},
 ): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [];
 
@@ -385,23 +402,39 @@ export function buildStandardContextMenuItems(
     items.push({ type: "separator" });
   }
 
-  const linkAction = contextMenuLinkAction(params.linkURL);
-  const copyAddress = linkAction.copyAddress;
-  if (copyAddress) {
-    if (linkAction.openInBrowser) {
+  if (params.linkURL) {
+    if (/^file:/i.test(params.linkURL) && !options.httpOnlyLinks) {
+      const copyAddress = params.linkURL;
       items.push({
-        label: "Open Link in Browser",
-        click: () => {
-          void shell.openExternal(copyAddress);
-        },
+        label: "Copy Path",
+        click: () => clipboard.writeText(fileURLToPath(copyAddress)),
       });
+      items.push({ type: "separator" });
+    } else {
+      const classified = classifyLink(params.linkURL);
+      const allowedLink =
+        classified.kind === "web" ||
+        (!options.httpOnlyLinks &&
+          (classified.kind === "external-protocol" || classified.kind === "internal"));
+      if (allowedLink) {
+        const openLabel = getContextMenuOpenLinkLabel(classified.kind);
+        if (options.onOpenLink) {
+          const targetUrl = classified.url;
+          const onOpenLink = options.onOpenLink;
+          items.push({
+            label: openLabel,
+            click: () => {
+              onOpenLink(targetUrl);
+            },
+          });
+        }
+        items.push({
+          label: "Copy Link Address",
+          click: () => clipboard.writeText(classified.url),
+        });
+        items.push({ type: "separator" });
+      }
     }
-    items.push({
-      label: /^file:/i.test(copyAddress) ? "Copy Path" : "Copy Link Address",
-      click: () =>
-        clipboard.writeText(/^file:/i.test(copyAddress) ? fileURLToPath(copyAddress) : copyAddress),
-    });
-    items.push({ type: "separator" });
   }
 
   if (params.hasImageContents && params.srcURL) {
@@ -432,9 +465,14 @@ export function buildStandardContextMenuItems(
   return items;
 }
 
-export function setupDefaultContextMenu(win: BrowserWindow): void {
+export function setupDefaultContextMenu(
+  win: BrowserWindow,
+  options: StandardContextMenuOptions = {},
+): void {
   win.webContents.on("context-menu", (_event, params) => {
-    const menu = Menu.buildFromTemplate(buildStandardContextMenuItems(win.webContents, params));
+    const menu = Menu.buildFromTemplate(
+      buildStandardContextMenuItems(win.webContents, params, options),
+    );
     popupContextMenu(menu, win);
   });
 }

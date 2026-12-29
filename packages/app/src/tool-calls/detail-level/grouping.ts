@@ -1,12 +1,19 @@
 import { isTurnTrigger, isTurnBoundary } from "@/agent-stream/turn-membership";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
-import type { AssistantMessageItem, StreamItem, ThoughtItem, ToolCallItem } from "@/types/stream";
+import type { ToolCallDetail, McpToolIdentity } from "@getpaseo/protocol/agent-types";
+import {
+  advanceTimelinePosition,
+  type AssistantMessageItem,
+  type StreamItem,
+  type ThoughtItem,
+  type ToolCallItem,
+} from "@/types/stream";
 import { readProviderErrorText } from "@/agent-stream/provider-error";
 import { isFoldableText } from "@/utils/foldable-text";
 
 export interface ToolCallDescriptor {
   detail: ToolCallDetail;
   name: string;
+  mcp?: McpToolIdentity;
   status: "executing" | "running" | "completed" | "failed" | "canceled";
   error: unknown;
   metadata?: Record<string, unknown>;
@@ -71,6 +78,7 @@ export function describeToolCall(item: ToolCallItem): ToolCallDescriptor {
     return {
       detail: data.detail,
       name: data.name,
+      mcp: data.mcp,
       status: data.status,
       error: data.error,
       metadata: data.metadata,
@@ -165,10 +173,17 @@ function createHost(run: StepRun): StreamItem {
   if (run.steps.length === 1) {
     return run.latest;
   }
-  // Anchor on the last tool call so a run that ends in narration keeps the badge's
-  // tool-sequence spacing, and a run of tools alone keeps its old host shape.
-  const anchor = run.toolCalls.at(-1) ?? run.latest;
-  return retagStep(anchor, run.id);
+  // A run that ends in narration keeps the last tool call as host so the badge
+  // keeps tool-sequence spacing. A run that ends in a thought or a tool call
+  // uses that last step, so a retained group can close at the last thought.
+  // The group starts at the first row but Fork needs the last row's sequence.
+  const anchor =
+    run.latest.kind === "assistant_message" ? (run.toolCalls.at(-1) ?? run.latest) : run.latest;
+  const host = retagStep(anchor, run.id);
+  const cursor = run.latest.timelineCursor;
+  if (!cursor) return host;
+  const position = advanceTimelinePosition(run.calls[0]?.timelineCursor, cursor);
+  return { ...host, ...position };
 }
 
 function retagStep(step: GroupableStep, id: string): StreamItem {
@@ -297,6 +312,7 @@ export function groupLiveToolCalls<TGroup>(input: {
   includeThought?: boolean;
   autoExpandReasoning?: boolean;
 }): GroupedToolCalls<TGroup> {
+  let tail = input.history.tail;
   const head: StreamItem[] = [];
   // Text still streaming must stay visible: folding it would make the agent's reply
   // disappear until the group is opened.
@@ -329,6 +345,10 @@ export function groupLiveToolCalls<TGroup>(input: {
     const run = createRun(steps, isSealed);
     if (placement === "head") {
       head.push(createHost(run));
+    } else if (isSealed && includesHead) {
+      // Keep history stable while streaming, then publish the closing cursor and timing.
+      tail = tail.slice();
+      tail[tail.length - 1] = createHost(run);
     }
     const needsLiveGroup = placement === "head" || includesHead || !isSealed;
     if (run.steps.length > 1 && needsLiveGroup) {
@@ -362,7 +382,7 @@ export function groupLiveToolCalls<TGroup>(input: {
 
   if (liveGroups.size === 0) {
     return {
-      tail: input.history.tail,
+      tail,
       head: input.head,
       groupsByHostId: input.history.groupsByHostId,
       historyGroupUpdatesByHostId: EMPTY_GROUPS,
@@ -380,7 +400,7 @@ export function groupLiveToolCalls<TGroup>(input: {
     }
   }
   return {
-    tail: input.history.tail,
+    tail,
     head,
     groupsByHostId,
     historyGroupUpdatesByHostId: historyGroupUpdatesByHostId ?? EMPTY_GROUPS,

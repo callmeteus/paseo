@@ -5,7 +5,8 @@ import type { V2Api } from "./api.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { Logger } from "pino";
-import { spawnProcess } from "../../../../../utils/spawn.js";
+import type { LaunchWrap } from "../../../../../utils/launch-wrap.js";
+import { spawnProcess, waitForSpawnedPid } from "../../../../../utils/spawn.js";
 import { terminateWithTreeKill } from "../../../../../utils/tree-kill.js";
 import {
   createProviderEnvSpec,
@@ -14,10 +15,14 @@ import {
 } from "../../../provider-launch-config.js";
 import type { ManagedProcessRegistry } from "../../../../managed-processes/managed-processes.js";
 import { resolveOpenCodeHomeDir } from "../paths.js";
-import { OpenCodeHttpError } from "../http-error.js";
+import { AbortGroup } from "./abort-scope.js";
 import { raceProviderRefreshAbort } from "../../../provider-refresh-deadline.js";
 import { resolveExternalOpenCodeServer, type ExternalOpenCodeServer } from "./external-server.js";
-import { selectOpenCodeService, type OpenCodeServiceSelection } from "./service-selection.js";
+import {
+  processEnvironmentOverrides,
+  selectOpenCodeService,
+  type OpenCodeServiceSelection,
+} from "./service-selection.js";
 import { bridgeBindings, connectSharedService } from "./shared-service.js";
 import {
   hasManagedBridge,
@@ -32,6 +37,8 @@ export interface V2Connection {
   client: V2Api;
   release(): Promise<void>;
   retain(): V2Connection;
+  /** True when releasing this lease would stop the server, with every execution inside it. */
+  releaseStopsServer(): boolean;
   bindSession(sessionId: string, cwd: string): Promise<void>;
   unbindSession(sessionId: string, cwd: string): Promise<void>;
   refreshLocation(cwd: string, signal?: AbortSignal): Promise<void>;
@@ -62,11 +69,17 @@ export interface V2RuntimeOptions {
   bridge?: OpenCodeBridge;
 }
 
+/** A server started for one caller alone, behind its wrap and with its launch environment. */
+export interface V2DedicatedLaunch {
+  wrap?: LaunchWrap;
+  env: Record<string, string> | undefined;
+}
+
 export interface V2RuntimeAcquireOptions {
   fresh?: boolean;
-  dedicated?: boolean;
-  env?: Record<string, string>;
   signal?: AbortSignal;
+  /** Start a server for this caller alone. Other callers never share it. */
+  dedicated?: V2DedicatedLaunch;
   /** Only reads stored data, so every such caller can share one helper process. */
   readOnly?: boolean;
 }
@@ -82,7 +95,6 @@ function redactHelperLine(line: string): string {
 // The runtime owns a credential for each subprocess; sessions only receive its authenticated client.
 export class V2Runtime {
   private current: Promise<Generation> | null = null;
-  private external: Promise<Generation> | null = null;
   private reader: Promise<Generation> | null = null;
   private generations = new Set<Generation>();
   private starts = new Set<Promise<Generation>>();
@@ -106,10 +118,6 @@ export class V2Runtime {
   async acquire(input: V2RuntimeAcquireOptions = {}): Promise<V2Connection> {
     if (this.closed) throw new Error("OpenCode runtime is closed");
     input.signal?.throwIfAborted();
-    const externalUrl = readExternalServerUrl(this.options.settings);
-    if (externalUrl) {
-      return await this.acquireExternal(input, externalUrl);
-    }
     this.assertBridgePort();
     const selection = await raceProviderRefreshAbort(input.signal, this.selection);
     const pending = this.pendingFor(input, selection);
@@ -139,11 +147,7 @@ export class V2Runtime {
       this.forget(pending);
       throw new Error("OpenCode helper server exited");
     }
-    const connection = this.lease(
-      generation,
-      pending,
-      this.connectionKind(input, selection, externalUrl),
-    );
+    const connection = this.lease(generation, pending, this.connectionKind(input, selection));
     if (input.signal?.aborted || this.closed) {
       await connection.release();
       input.signal?.throwIfAborted();
@@ -156,12 +160,19 @@ export class V2Runtime {
     input: V2RuntimeAcquireOptions,
     selection: OpenCodeServiceSelection,
   ): Promise<Generation> {
+    if (input.dedicated) {
+      if (selection.kind === "explicit") {
+        throw new Error(
+          "OpenCode is configured to use an existing server, so Paseo cannot start it behind a launch wrap",
+        );
+      }
+      return this.startTracked(input.dedicated);
+    }
     if (selection.kind === "owned") {
-      if (input.env || input.dedicated) return this.startTracked(input.env);
       this.current ??= this.startTracked();
       return this.current;
     }
-    const { needsIsolation } = this.sharedConfiguration(input, selection);
+    const needsIsolation = this.needsIsolation();
     if (selection.kind === "discovered" && needsIsolation) {
       // Opening an old chat must not cost one helper (and its MCP servers) per chat.
       if (input.readOnly) {
@@ -170,43 +181,19 @@ export class V2Runtime {
       }
       // A discovered service is shared with sessions this agent does not own. Custom MCP
       // and process environment are location-scoped, so they cannot be applied there.
-      // Prefer a Paseo-owned helper instead of failing the agent. An explicit URL stays
-      // authoritative: the user chose that server, so an incompatible request still fails.
       this.options.logger.info(
         { url: selection.server.url },
         "Discovered OpenCode service cannot run custom MCP; starting an isolated helper",
       );
-      return this.startTracked(input.env, true);
+      return this.startTracked({ env: this.options.settings?.env }, true);
     }
-    this.assertSharedConfiguration(input, selection);
+    if (selection.kind === "explicit") this.assertExplicitConfiguration();
     this.current ??= this.startTracked();
     return this.current;
   }
 
-  private async acquireExternal(
-    input: V2RuntimeAcquireOptions,
-    externalUrl: string,
-  ): Promise<V2Connection> {
-    if (input.env || input.dedicated) {
-      throw new Error(
-        "OpenCode is configured with an external server URL, so per-agent process environment and dedicated sessions are not available. Configure those on the external OpenCode server.",
-      );
-    }
-    this.external ??= this.startExternal(externalUrl).catch((error: unknown) => {
-      this.external = null;
-      throw error;
-    });
-    const generation = await raceProviderRefreshAbort(input.signal, this.external);
-    if (!this.generations.has(generation)) {
-      throw new Error("OpenCode external server is unavailable");
-    }
-    const connection = this.lease(generation, this.external, "external");
-    if (input.signal?.aborted || this.closed) {
-      await connection.release();
-      input.signal?.throwIfAborted();
-      throw new Error("OpenCode runtime is closed");
-    }
-    return connection;
+  private needsIsolation(): boolean {
+    return processEnvironmentOverrides(this.options.settings?.env).length > 0;
   }
 
   private assertBridgePort(): void {
@@ -217,51 +204,25 @@ export class V2Runtime {
       throw new Error("PASEO_OPENCODE_BRIDGE_PORT changed; restart Paseo to apply the bridge port");
   }
 
-  private sharedConfiguration(
-    input: V2RuntimeAcquireOptions,
-    selection: OpenCodeServiceSelection,
-  ): { needsIsolation: boolean; processOverrides: string[] } {
-    const connectionEnv = new Set([
-      "PASEO_OPENCODE_SERVER_URL",
-      "PASEO_OPENCODE_SERVER_PASSWORD",
-      "PASEO_OPENCODE_BRIDGE_URL",
-      "PASEO_OPENCODE_BRIDGE_PORT",
-    ]);
-    if (selection.kind === "discovered") {
-      connectionEnv.add("XDG_CONFIG_HOME");
-      connectionEnv.add("XDG_STATE_HOME");
-      connectionEnv.add("OPENCODE_CONFIG_DIR");
-    }
-    const processOverrides = Object.keys(this.options.settings?.env ?? {}).filter(
-      (key) => !connectionEnv.has(key),
-    );
-    return {
-      needsIsolation: Boolean(input.env || input.dedicated || processOverrides.length),
-      processOverrides,
-    };
-  }
-
-  private assertSharedConfiguration(
-    input: V2RuntimeAcquireOptions,
-    selection: OpenCodeServiceSelection,
-  ): void {
-    const { needsIsolation, processOverrides } = this.sharedConfiguration(input, selection);
-    if (needsIsolation) {
+  // Discovery skips a service that cannot honor the provider environment; an explicit one cannot be skipped.
+  private assertExplicitConfiguration(): void {
+    const overrides = processEnvironmentOverrides(this.options.settings?.env);
+    if (overrides.length)
       throw new Error(
-        `Custom OpenCode MCP servers or process environment require an isolated server and cannot be used with a shared OpenCode service${processOverrides.length ? `: ${processOverrides.join(", ")}` : ""}.`,
+        `OpenCode provider environment configures the server process and cannot be used with an existing OpenCode server: ${overrides.join(", ")}.`,
       );
-    }
   }
 
   private connectionKind(
     input: V2RuntimeAcquireOptions,
     selection: OpenCodeServiceSelection,
-    externalUrl: string | null,
   ): "owned" | "dedicated" | "discovered" | "external" {
-    if (externalUrl) return "external";
-    if (selection.kind === "owned") return input.env || input.dedicated ? "dedicated" : "owned";
-    const { needsIsolation } = this.sharedConfiguration(input, selection);
-    return needsIsolation ? "dedicated" : "discovered";
+    if (selection.kind === "explicit") return "external";
+    if (input.dedicated || (selection.kind === "discovered" && this.needsIsolation())) {
+      return "dedicated";
+    }
+    if (selection.kind === "owned") return "owned";
+    return "discovered";
   }
 
   private lease(
@@ -288,6 +249,7 @@ export class V2Runtime {
       client: generation.client,
       release,
       retain: () => this.lease(generation, pending, serviceKind),
+      releaseStopsServer: () => !released && generation.users === 1 && this.current !== pending,
       bindSession: generation.bindSession,
       unbindSession: generation.unbindSession,
       refreshLocation: generation.refreshLocation,
@@ -307,37 +269,7 @@ export class V2Runtime {
     );
     this.generations.clear();
     this.current = null;
-    this.external = null;
     this.reader = null;
-  }
-
-  private async startExternal(url: string): Promise<Generation> {
-    const password = readExternalServerPassword(this.options.settings);
-    const client = createV2Client(url, password);
-    try {
-      await client.server.info({ signal: AbortSignal.timeout(30_000) });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`OpenCode external server at ${url} is unavailable: ${reason}`, {
-        cause: error,
-      });
-    }
-    const generation: Generation = {
-      id: randomUUID(),
-      client,
-      users: 0,
-      persistent: true,
-      stop: async () => undefined,
-      exited: new Promise<Error>(() => undefined),
-      // An external server is not provisioned with the Paseo plugin by this path,
-      // so session binding stays a no-op here.
-      bindSession: async () => undefined,
-      unbindSession: async () => undefined,
-      refreshLocation: async () => undefined,
-    };
-    this.generations.add(generation);
-    this.options.logger.info({ url }, "Using external OpenCode server");
-    return generation;
   }
 
   private forget(pending: Promise<Generation>): void {
@@ -345,8 +277,8 @@ export class V2Runtime {
     if (this.reader === pending) this.reader = null;
   }
 
-  private startTracked(env?: Record<string, string>, forceOwned = false): Promise<Generation> {
-    const pending = this.start(env, forceOwned);
+  private startTracked(dedicated?: V2DedicatedLaunch, forceOwned = false): Promise<Generation> {
+    const pending = this.start(dedicated, forceOwned);
     this.starts.add(pending);
     void pending.then(
       (generation) =>
@@ -363,13 +295,23 @@ export class V2Runtime {
     return pending;
   }
 
-  private async start(env: Record<string, string> = {}, forceOwned = false): Promise<Generation> {
+  // eslint-disable-next-line complexity -- merge: combined two implementations
+  private async start(
+    dedicated: V2DedicatedLaunch | undefined,
+    forceOwned = false,
+  ): Promise<Generation> {
     const selection = await this.selection;
-    if (selection.kind !== "owned" && !forceOwned) {
+    if (dedicated && selection.kind === "explicit")
+      throw new Error(
+        "OpenCode is configured to use an existing server, so Paseo cannot start it behind a launch wrap",
+      );
+    // A discovered server is only a preference; a wrapped caller gets a server Paseo starts.
+    if (selection.kind !== "owned" && !dedicated && !forceOwned) {
       const generation: Generation = {
         id: randomUUID(),
         ...(await connectSharedService(selection, this.options)),
         users: 0,
+        persistent: selection.kind === "explicit",
       };
       this.generations.add(generation);
       return generation;
@@ -387,7 +329,7 @@ export class V2Runtime {
     const configured = {
       ...(inheritedConfig ? { OPENCODE_CONFIG_CONTENT: inheritedConfig } : {}),
       ...settings?.env,
-      ...env,
+      ...dedicated?.env,
     };
     const bridge = this.options.bridge;
     const plugin = bridge
@@ -408,12 +350,13 @@ export class V2Runtime {
       cwd,
       detached: globalThis.process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
+      wrap: dedicated?.wrap,
       ...createProviderEnvSpec({
         runtimeSettings: settings,
         overlays: [{ ...decorated, OPENCODE_PASSWORD: password }],
       }),
     });
-    const processAbort = new AbortController();
+    const requestAbort = new AbortGroup();
     const startedAt = Date.now();
     // The helper writes its own diagnostics to stderr; keep a small tail so a
     // crash report says why instead of only an exit code.
@@ -443,11 +386,28 @@ export class V2Runtime {
           );
         }
         const error = new Error(`OpenCode helper server exited (${code})`);
-        processAbort.abort(error);
+        requestAbort.abort(error);
         resolve(error);
       }),
     );
     let stopped: Promise<void> | undefined;
+    const record = managedProcesses
+      ? waitForSpawnedPid(process).then((pid) =>
+          pid === null
+            ? null
+            : managedProcesses
+                .record({
+                  owner: { provider: "opencode", kind: "helper-server" },
+                  pid,
+                  command: launch.command,
+                  args,
+                })
+                .catch((error: unknown) => {
+                  logger.warn({ error }, "Could not record OpenCode helper process");
+                  return null;
+                }),
+        )
+      : Promise.resolve(null);
     const stop = () => {
       stopped ??= (async () => {
         intentionalStop = true;
@@ -457,20 +417,6 @@ export class V2Runtime {
       })();
       return stopped;
     };
-    const record =
-      process.pid && managedProcesses
-        ? managedProcesses
-            .record({
-              owner: { provider: "opencode", kind: "helper-server" },
-              pid: process.pid,
-              command: launch.command,
-              args,
-            })
-            .catch((error: unknown) => {
-              logger.warn({ error }, "Could not record OpenCode helper process");
-              return null;
-            })
-        : Promise.resolve(null);
     const deadline = Date.now() + 30_000;
     try {
       const url = await new Promise<string>((resolve, reject) => {
@@ -498,26 +444,13 @@ export class V2Runtime {
         process.stdout?.on("data", onData);
         process.once("error", onError);
         process.once("exit", onExit);
-        // Drain stderr without retaining provider output that may contain credentials.
-        process.stderr?.on("data", () => undefined);
       });
       const client = OpenCode.make({
         baseUrl: url,
         headers: {
           Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
         },
-        fetch: async (request, init) => {
-          const signal = init?.signal
-            ? AbortSignal.any([init.signal, processAbort.signal])
-            : processAbort.signal;
-          const response = await fetch(request, { ...init, signal });
-          const html = response.headers.get("content-type")?.includes("text/html") ?? false;
-          if (!response.ok || html) {
-            const requestUrl = request instanceof Request ? request.url : String(request);
-            throw new OpenCodeHttpError(new URL(requestUrl).pathname, response.status, html);
-          }
-          return response;
-        },
+        fetch: requestAbort.createFetch(),
       });
       await client.server.info({ signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
       const generation: Generation = {
@@ -541,36 +474,4 @@ export class V2Runtime {
       throw error;
     }
   }
-}
-
-function readExternalServerUrl(settings: ProviderRuntimeSettings | undefined): string | null {
-  const value = settings?.env?.PASEO_OPENCODE_SERVER_URL;
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
-
-function readExternalServerPassword(settings: ProviderRuntimeSettings | undefined): string | null {
-  const value = settings?.env?.PASEO_OPENCODE_SERVER_PASSWORD ?? settings?.env?.OPENCODE_PASSWORD;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function createV2Client(url: string, password: string | null): V2Api {
-  return OpenCode.make({
-    baseUrl: url,
-    ...(password
-      ? {
-          headers: {
-            Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`,
-          },
-        }
-      : {}),
-    fetch: async (request, init) => {
-      const response = await fetch(request, init);
-      const html = response.headers.get("content-type")?.includes("text/html") ?? false;
-      if (!response.ok || html) {
-        const requestUrl = request instanceof Request ? request.url : String(request);
-        throw new OpenCodeHttpError(new URL(requestUrl).pathname, response.status, html);
-      }
-      return response;
-    },
-  });
 }

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { Check } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
@@ -55,7 +55,7 @@ export function LimitResumeOffer({
   text: string;
 }) {
   const { t } = useTranslation();
-  const reports = useUsageHostReports({ serverId });
+  const { reports } = useUsageHostReports({ serverId });
   const routerId = useSessionStore((state) => {
     const session = state.sessions[serverId];
     return (

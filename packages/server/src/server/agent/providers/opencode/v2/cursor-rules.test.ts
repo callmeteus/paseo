@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import { createTempDir } from "../../../../../test-utils/temp-dir.js";
 
 import {
   applyCursorRules,
@@ -10,15 +10,8 @@ import {
   CURSOR_RULES_START,
 } from "./cursor-rules.mjs";
 
-const roots = new Set<string>();
-
-afterAll(async () => {
-  await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })));
-});
-
 async function project(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "paseo-cursor-rules-"));
-  roots.add(root);
+  const root = await createTempDir("paseo-cursor-rules-");
   await writeFile(join(root, ".git"), "gitdir: /unused\n");
   return root;
 }

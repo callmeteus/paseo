@@ -38,7 +38,7 @@ function window(
 }
 
 function source(windows: PinnedUsageWindow[], key = "source"): PinnedUsageSource {
-  return { key, icon: null, hasError: false, windows };
+  return { key, icon: null, tag: null, hasError: false, values: [], windows };
 }
 
 describe("resolveUnifiedUsage", () => {
@@ -143,7 +143,9 @@ describe("resolveUnifiedUsage", () => {
     expect(maxUsedPercent([])).not.toBe(100);
     expect(resolveUnifiedUsage([])).toBeNull();
     expect(
-      resolveUnifiedUsage([{ key: "source", icon: null, hasError: false, windows: [] }]),
+      resolveUnifiedUsage([
+        { key: "source", icon: null, tag: null, hasError: false, values: [], windows: [] },
+      ]),
     ).toBeNull();
   });
 });

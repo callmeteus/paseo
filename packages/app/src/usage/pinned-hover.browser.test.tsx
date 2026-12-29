@@ -30,7 +30,7 @@ const preferences: UsagePreferences = {
   pins: [unifiedUsagePin("claude"), { sourceId: "claude", windowId: "five-hour" }],
   serverId: null,
   cardOrder: [],
-  cardsOff: [],
+  cardVisibility: {},
 };
 
 let root: Root;

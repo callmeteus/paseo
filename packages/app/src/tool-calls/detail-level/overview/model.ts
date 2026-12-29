@@ -145,12 +145,15 @@ export function summarizeSteps(steps: readonly GroupableStep[]): OverviewSummary
     const descriptor = describeToolCall(step);
     const normalizedName = descriptor.name.trim().toLowerCase();
     const failed = descriptor.status === "failed" || descriptor.status === "canceled";
+    const labeledAction = getPaseoToolActionLabel(descriptor.name, descriptor.mcp);
+    const action =
+      labeledAction ??
+      (isPaseoCall(descriptor.name, normalizedName)
+        ? normalizedName.replace(DIRECT_PASEO_TOOL_PREFIX, "").replaceAll("_", " ")
+        : null);
 
-    if (isPaseoCall(descriptor.name, normalizedName)) {
+    if (action) {
       paseoCallCount += 1;
-      const action =
-        getPaseoToolActionLabel(descriptor.name) ??
-        normalizedName.replace(DIRECT_PASEO_TOOL_PREFIX, "").replaceAll("_", " ");
       paseoActions[action] = (paseoActions[action] ?? 0) + 1;
     } else if (descriptor.detail.type === "edit" || descriptor.detail.type === "write") {
       if (failed) {

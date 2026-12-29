@@ -1,12 +1,12 @@
-import { mkdtemp, mkdir, readFile, readdir, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { createTempDir } from "../test-utils/temp-dir.js";
 import { writeHubAutomationFiles } from "./hub-automation-files.js";
 
 describe("hub automation files", () => {
   it("writes prompt files under the run directory and refuses a path that leaves it", async () => {
-    const workspace = await mkdtemp(path.join(tmpdir(), "paseo-run-"));
+    const workspace = await createTempDir("paseo-run-");
     await writeHubAutomationFiles(workspace, [
       { path: "partials/falar.md", content: "oi\n" },
       { path: "regras/ajuste-de-saldo.md", content: "regra\n" },
@@ -20,8 +20,8 @@ describe("hub automation files", () => {
   });
 
   it("refuses a symlink that leaves the automations directory", async () => {
-    const workspace = await mkdtemp(path.join(tmpdir(), "paseo-run-"));
-    const outside = await mkdtemp(path.join(tmpdir(), "paseo-outside-"));
+    const workspace = await createTempDir("paseo-run-");
+    const outside = await createTempDir("paseo-outside-");
     const root = path.join(workspace, ".paseo", "automations");
     await mkdir(root, { recursive: true });
     await symlink(outside, path.join(root, "partials"));

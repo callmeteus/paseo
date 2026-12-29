@@ -1,5 +1,5 @@
 import { UnistylesRuntime } from "react-native-unistyles";
-import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight";
+import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight/themes";
 import { FONT_SIZE, REGISTERED_THEMES, themeContentMaxWidth, type Theme } from "@/styles/theme";
 import { isNative } from "@/constants/platform";
 import { resolveMonoFontStack, resolveUiFontStack } from "./font-families";

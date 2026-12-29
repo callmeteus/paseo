@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { Alert, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Route } from "lucide-react-native";
+import Route from "lucide-react-native/icons/route";
 import { StyleSheet } from "react-native-unistyles";
 import { disabledModelIdsByProviderFromConfig } from "@getpaseo/protocol/disabled-models";
 import type {
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import {
@@ -29,7 +29,6 @@ import {
   buildRouterSummary,
   type RouterPreset,
 } from "@getpaseo/protocol/router-presets";
-import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE } from "@/styles/theme";
 
 interface DraftTarget {
@@ -81,24 +80,21 @@ function RouterRow({
   const handleSetDefault = useCallback(() => onSetDefault(router.id), [onSetDefault, router.id]);
   const handleEdit = useCallback(() => onEdit(router), [onEdit, router]);
   const handleDelete = useCallback(() => onDelete(router.id), [onDelete, router.id]);
+  const hint = `${
+    router.mode === "fallback"
+      ? t("settings.modelRouters.modeFallback")
+      : t("settings.modelRouters.modeDistribution")
+  } · ${router.summary ?? buildRouterSummary(router.targets)}`;
+  const leading = useMemo(() => <RouterIdentityIcon router={router} />, [router]);
   return (
-    <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-      <View style={styles.identity}>
-        <RouterIdentityIcon router={router} />
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {router.name}
-            {isDefault ? ` · ${t("settings.modelRouters.defaultBadge")}` : ""}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {router.mode === "fallback"
-              ? t("settings.modelRouters.modeFallback")
-              : t("settings.modelRouters.modeDistribution")}
-            {" · "}
-            {router.summary ?? buildRouterSummary(router.targets)}
-          </Text>
-        </View>
-      </View>
+    <SettingsRow
+      label={
+        isDefault ? `${router.name} · ${t("settings.modelRouters.defaultBadge")}` : router.name
+      }
+      hint={hint}
+      leading={leading}
+      controlLayout="stacked"
+    >
       <View style={styles.actions}>
         <Button variant="outline" size="sm" onPress={handleSetDefault} disabled={disabled}>
           {isDefault
@@ -112,7 +108,7 @@ function RouterRow({
           {t("settings.modelRouters.delete")}
         </Button>
       </View>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -140,18 +136,14 @@ function PresetRow({ preset, disabled, onApply }: PresetRowProps) {
   const { t } = useTranslation();
   const handleApply = useCallback(() => onApply(preset), [onApply, preset]);
   return (
-    <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{t(presetNameKey(preset))}</Text>
-        <Text style={settingsStyles.rowHint}>{t(presetSummaryKey(preset))}</Text>
-        <Text style={styles.meta}>
-          {t("settings.modelRouters.targetCount", { count: preset.targets.length })}
-        </Text>
-      </View>
+    <SettingsRow
+      label={t(presetNameKey(preset))}
+      hint={`${t(presetSummaryKey(preset))} · ${t("settings.modelRouters.targetCount", { count: preset.targets.length })}`}
+    >
       <Button size="sm" onPress={handleApply} disabled={disabled}>
         {t("settings.modelRouters.usePreset")}
       </Button>
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -395,11 +387,9 @@ export function ModelRoutersCard({ serverId }: { serverId: string }) {
       info={t("settings.modelRouters.description")}
       testID="model-routers-settings"
     >
-      <View style={settingsStyles.card}>
+      <SettingsCard>
         {routers.length === 0 && wizard === null ? (
-          <View style={settingsStyles.row}>
-            <Text style={settingsStyles.rowHint}>{t("settings.modelRouters.empty")}</Text>
-          </View>
+          <SettingsRow hint={t("settings.modelRouters.empty")} />
         ) : null}
         {routers.map((router) => (
           <RouterRow
@@ -414,9 +404,11 @@ export function ModelRoutersCard({ serverId }: { serverId: string }) {
         ))}
 
         {wizard === "choose" ? (
-          <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.wizard]}>
-            <Text style={settingsStyles.rowTitle}>{t("settings.modelRouters.wizard.title")}</Text>
-            <Text style={settingsStyles.rowHint}>{t("settings.modelRouters.wizard.choose")}</Text>
+          <View style={styles.wizard}>
+            <SettingsRow
+              label={t("settings.modelRouters.wizard.title")}
+              hint={t("settings.modelRouters.wizard.choose")}
+            />
             {presets.map((preset) => (
               <PresetRow
                 key={preset.id}
@@ -425,19 +417,14 @@ export function ModelRoutersCard({ serverId }: { serverId: string }) {
                 onApply={handleApplyPreset}
               />
             ))}
-            <View style={styles.manualRow}>
-              <View style={settingsStyles.rowContent}>
-                <Text style={settingsStyles.rowTitle}>
-                  {t("settings.modelRouters.wizard.manual")}
-                </Text>
-                <Text style={settingsStyles.rowHint}>
-                  {t("settings.modelRouters.wizard.manualHint")}
-                </Text>
-              </View>
+            <SettingsRow
+              label={t("settings.modelRouters.wizard.manual")}
+              hint={t("settings.modelRouters.wizard.manualHint")}
+            >
               <Button variant="outline" size="sm" onPress={handleStartManual}>
                 {t("settings.modelRouters.wizard.startManual")}
               </Button>
-            </View>
+            </SettingsRow>
             <View style={styles.actions}>
               <Button variant="outline" size="sm" onPress={handleCancel}>
                 {t("settings.modelRouters.cancel")}
@@ -447,7 +434,7 @@ export function ModelRoutersCard({ serverId }: { serverId: string }) {
         ) : null}
 
         {wizard === "manual" && draft ? (
-          <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.draft]}>
+          <View style={styles.draft}>
             <FormTextInput
               key={draft.id ?? "new-router"}
               initialValue={draft.name}
@@ -498,13 +485,13 @@ export function ModelRoutersCard({ serverId }: { serverId: string }) {
         ) : null}
 
         {wizard === null ? (
-          <View style={[settingsStyles.row, settingsStyles.rowBorder, styles.footer]}>
+          <View style={styles.footer}>
             <Button size="sm" onPress={handleStartCreate} disabled={isSaving}>
               {t("settings.modelRouters.create")}
             </Button>
           </View>
         ) : null}
-      </View>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -527,36 +514,18 @@ const styles = StyleSheet.create((theme) => ({
   footer: {
     flexWrap: "wrap",
     gap: theme.spacing[2],
+    padding: theme.spacing[4],
   },
   wizard: {
-    flexDirection: "column",
-    alignItems: "stretch",
     gap: theme.spacing[3],
-  },
-  manualRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
-  meta: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    marginTop: theme.spacing[1],
-  },
-  identity: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
+    paddingBottom: theme.spacing[4],
   },
   icon: {
     color: theme.colors.foregroundMuted,
   },
   draft: {
-    flexDirection: "column",
-    alignItems: "stretch",
     gap: theme.spacing[3],
+    padding: theme.spacing[4],
   },
   draftMode: {
     alignSelf: "flex-start",

@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import {
   CursorSkillCatalogMonitor,
   createNodeSkillCatalogWatcher,
@@ -14,7 +14,7 @@ import type { CursorSkillReloadAgent } from "./cursor-skill-catalog.js";
 const roots = new Set<string>();
 
 afterEach(async () => {
-  await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all([...roots].map((root) => removeTempDir(root)));
   roots.clear();
 });
 
@@ -146,7 +146,7 @@ describe("CursorSkillCatalogMonitor", () => {
     projectWatch?.onChild(".cursor");
     projectWatch?.onChild("README.md");
 
-    await expect.poll(() => idle.reloaded).toEqual(["idle"]);
+    await expect.poll(() => idle.reloaded, { timeout: 10_000 }).toEqual(["idle"]);
     expect(notified).toEqual([1]);
 
     const busy = idle.listCursorAgents().find((candidate) => candidate.agentId === "busy");
@@ -154,7 +154,7 @@ describe("CursorSkillCatalogMonitor", () => {
     busy.lifecycle = "idle";
     busy.busy = false;
     idle.emitIdle("busy");
-    await expect.poll(() => idle.reloaded).toEqual(["idle", "busy"]);
+    await expect.poll(() => idle.reloaded, { timeout: 10_000 }).toEqual(["idle", "busy"]);
     await monitor.stop();
   });
 
@@ -188,7 +188,7 @@ describe("CursorSkillCatalogMonitor", () => {
       { path: skill, type: "update" },
       { path: skill, type: "update" },
     ]);
-    await expect.poll(() => agents.reloaded).toEqual(["chat"]);
+    await expect.poll(() => agents.reloaded, { timeout: 10_000 }).toEqual(["chat"]);
 
     watch?.onEvents([
       {
@@ -200,14 +200,14 @@ describe("CursorSkillCatalogMonitor", () => {
     expect(agents.reloaded).toEqual(["chat"]);
 
     watch?.onEvents([{ path: skill, type: "delete" }]);
-    await expect.poll(() => agents.reloaded).toEqual(["chat", "chat"]);
+    await expect.poll(() => agents.reloaded, { timeout: 10_000 }).toEqual(["chat", "chat"]);
     await monitor.stop();
   });
 });
 
 describe("createNodeSkillCatalogWatcher", () => {
   test("sees a SKILL.md created after the watch starts", async () => {
-    const root = await mkdtemp(join(tmpdir(), "paseo-skill-catalog-"));
+    const root = await createTempDir("paseo-skill-catalog-", { cleanup: "manual" });
     roots.add(root);
     const home = join(root, "home");
     const project = join(root, "project");

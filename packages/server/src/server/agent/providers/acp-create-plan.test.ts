@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import {
   acpCreatePlanFileName,
   extractAcpPlanMarkdown,
@@ -13,11 +13,11 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  await Promise.all(tempDirs.splice(0).map((dir) => removeTempDir(dir)));
 });
 
 async function tempPlanFile(name: string, contents: string): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-plan-"));
+  const dir = await createTempDir("paseo-acp-plan-", { cleanup: "manual" });
   tempDirs.push(dir);
   await mkdir(dir, { recursive: true });
   const filePath = path.join(dir, name);
@@ -116,7 +116,7 @@ describe("resolveAcpPlanFilePath", () => {
 
 describe("persistAcpCreatePlan", () => {
   test("writes the markdown under the workspace plan directory", async () => {
-    const home = await mkdtemp(path.join(tmpdir(), "paseo-home-plan-"));
+    const home = await createTempDir("paseo-home-plan-", { cleanup: "manual" });
     tempDirs.push(home);
 
     const saved = await persistAcpCreatePlan({

@@ -1,15 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Logger } from "pino";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { createCursorMcpConfigBridge } from "./cursor-mcp-config.js";
 
 const directories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+  await Promise.all(directories.splice(0).map((directory) => removeTempDir(directory)));
 });
 
 function createLogger(): Logger {
@@ -26,7 +26,7 @@ function createLogger(): Logger {
 }
 
 async function createRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "paseo-cursor-mcp-"));
+  const root = await createTempDir("paseo-cursor-mcp-", { cleanup: "manual" });
   directories.push(root);
   return root;
 }
@@ -149,7 +149,7 @@ describe("Cursor plugin MCP bridge", () => {
     await installPlugin(root, "slack", { slack: slackServer });
     await bridge(root).acquire();
 
-    await rm(join(root, "plugins"), { recursive: true });
+    await removeTempDir(join(root, "plugins"));
     await bridge(root).acquire();
 
     expect(await readJson(join(root, "mcp.json"))).toEqual({
