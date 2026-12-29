@@ -180,6 +180,9 @@ export const ko: TranslationResources = {
       toggleSidebar: "사이드바 토글",
       open: "메뉴 열기",
       close: "메뉴 닫기",
+      attention_one: "채팅 {{count}}개가 확인을 기다립니다",
+      attention_other: "채팅 {{count}}개가 확인을 기다립니다",
+      running: "채팅이 실행 중입니다",
     },
     commandCenter: {
       placeholder: "워크스페이스 및 작업 검색...",

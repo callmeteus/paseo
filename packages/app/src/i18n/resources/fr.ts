@@ -182,6 +182,9 @@ export const fr: TranslationResources = {
       toggleSidebar: "Afficher/masquer la barre latérale",
       open: "Ouvrir le menu",
       close: "Fermer le menu",
+      attention_one: "{{count}} chat demande votre attention",
+      attention_other: "{{count}} chats demandent votre attention",
+      running: "Un chat est en cours",
     },
     commandCenter: {
       placeholder: "Rechercher des espaces de travail et des actions…",

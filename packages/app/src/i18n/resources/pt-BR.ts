@@ -182,6 +182,9 @@ export const ptBR: TranslationResources = {
       toggleSidebar: "Alternar barra lateral",
       open: "Abrir menu",
       close: "Fechar menu",
+      attention_one: "{{count}} chat precisa de atenção",
+      attention_other: "{{count}} chats precisam de atenção",
+      running: "Um chat está em execução",
     },
     commandCenter: {
       placeholder: "Pesquisar espaços de trabalho e ações...",

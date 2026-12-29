@@ -182,6 +182,9 @@ export const ru: TranslationResources = {
       toggleSidebar: "Переключить боковую панель",
       open: "Открыть меню",
       close: "Закрыть меню",
+      attention_one: "{{count}} чат требует внимания",
+      attention_other: "{{count}} чатов требуют внимания",
+      running: "Чат выполняется",
     },
     commandCenter: {
       placeholder: "Поиск рабочих пространств и действий...",

@@ -179,6 +179,9 @@ export const zhCN: TranslationResources = {
       toggleSidebar: "切换侧边栏",
       open: "打开菜单",
       close: "关闭菜单",
+      attention_one: "{{count}} 个对话需要处理",
+      attention_other: "{{count}} 个对话需要处理",
+      running: "有对话正在运行",
     },
     commandCenter: {
       placeholder: "搜索工作区和操作...",

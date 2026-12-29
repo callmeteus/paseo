@@ -179,6 +179,9 @@ export const en = {
       toggleSidebar: "Toggle sidebar",
       open: "Open menu",
       close: "Close menu",
+      attention_one: "{{count}} chat needs attention",
+      attention_other: "{{count}} chats need attention",
+      running: "A chat is working",
     },
     commandCenter: {
       placeholder: "Search commands, files, projects, workspaces, and agents...",

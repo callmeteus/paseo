@@ -182,6 +182,9 @@ export const ja: TranslationResources = {
       toggleSidebar: "サイドバーを切り替え",
       open: "メニューを開く",
       close: "メニューを閉じる",
+      attention_one: "{{count}} 件のチャットに対応が必要です",
+      attention_other: "{{count}} 件のチャットに対応が必要です",
+      running: "チャットが実行中です",
     },
     commandCenter: {
       placeholder: "ワークスペースとアクションを検索...",

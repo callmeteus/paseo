@@ -180,6 +180,9 @@ export const ar: TranslationResources = {
       toggleSidebar: "تبديل الشريط الجانبي",
       open: "فتح القائمة",
       close: "إغلاق القائمة",
+      attention_one: "محادثة واحدة تحتاج إلى انتباه ({{count}})",
+      attention_other: "{{count}} محادثات تحتاج إلى انتباه",
+      running: "هناك محادثة قيد التشغيل",
     },
     commandCenter: {
       placeholder: "البحث في مساحات العمل والإجراءات...",
