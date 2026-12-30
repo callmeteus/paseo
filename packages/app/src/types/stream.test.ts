@@ -770,6 +770,37 @@ describe("stream reducer tool call idempotency", () => {
     assert.notStrictEqual(nextState, initialState);
   });
 
+  it("lets a completed daemon row replace a locally canceled tool", () => {
+    const callId = "lookup";
+    const running = reduceStreamUpdate(
+      [],
+      canonicalToolTimeline({
+        provider: "claude",
+        callId,
+        name: "Read",
+        status: "running",
+        detail: { type: "read", filePath: "/repo/lookup.ts" },
+      }),
+      new Date("2025-01-01T12:10:00Z"),
+    );
+    const canceled = settleInterruptedStreamItems(running);
+    expect(canceled).toMatchObject([{ payload: { data: { status: "canceled" } } }]);
+
+    const completed = reduceStreamUpdate(
+      canceled,
+      canonicalToolTimeline({
+        provider: "claude",
+        callId,
+        name: "Read",
+        status: "completed",
+        detail: { type: "read", filePath: "/repo/lookup.ts" },
+      }),
+      new Date("2025-01-01T12:10:01Z"),
+    );
+
+    expect(completed).toMatchObject([{ payload: { data: { status: "completed" } } }]);
+  });
+
   it("returns a new state array when tool call detail changes", () => {
     const callId = "detail-change-tool-call";
     const initialState = reduceStreamUpdate(
@@ -3213,6 +3244,11 @@ describe("settleInterruptedStreamItems", () => {
       { kind: "compaction", status: "completed" },
       { kind: "porting", status: "completed" },
     ]);
+  });
+
+  it("leaves a still-running tool alone when a live turn just ended", () => {
+    const rows = [toolCall("lookup", "running")];
+    expect(settleInterruptedStreamItems(rows, { cancelRunningTools: false })).toBe(rows);
   });
 
   it("leaves rows from the running turn untouched", () => {

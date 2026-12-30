@@ -1358,12 +1358,17 @@ export interface PluginTimelineStreamItem {
  *
  * Pass the active turn id to leave rows from the current turn untouched. With no
  * active turn, every live row is settled.
+ *
+ * `cancelRunningTools` is for a cached copy after a dead runtime. A live turn that
+ * just went idle may still be missing the tool's terminal row; canceling it then
+ * would rewrite a completed call as canceled.
  */
 export function settleInterruptedStreamItems(
   items: readonly StreamItem[],
-  options: { activeTurnId?: string | null } = {},
+  options: { activeTurnId?: string | null; cancelRunningTools?: boolean } = {},
 ): StreamItem[] {
   const activeTurnId = options.activeTurnId ?? null;
+  const cancelRunningTools = options.cancelRunningTools ?? true;
   let changed = false;
   const settled = items.map((item): StreamItem => {
     // An untagged row may belong to the running turn: never close it under one.
@@ -1377,6 +1382,7 @@ export function settleInterruptedStreamItems(
         changed = true;
         return { ...item, status: "ready" };
       case "tool_call":
+        if (!cancelRunningTools) return item;
         if (item.payload.source === "agent") {
           if (item.payload.data.status !== "running") return item;
           changed = true;
@@ -1924,14 +1930,13 @@ function mergeAgentToolCallStatus(
   if (existing === "failed" || incoming === "failed") {
     return "failed";
   }
-  if (existing === "canceled") {
-    return "canceled";
-  }
-  if (incoming === "canceled") {
-    return existing === "completed" ? "completed" : "canceled";
-  }
-  if (existing === "completed" || incoming === "completed") {
+  // A local interrupt guess marks a still-running tool canceled. A later daemon
+  // row that says the same call completed is the real outcome and must win.
+  if (incoming === "completed" || existing === "completed") {
     return "completed";
+  }
+  if (existing === "canceled" || incoming === "canceled") {
+    return "canceled";
   }
   return "running";
 }

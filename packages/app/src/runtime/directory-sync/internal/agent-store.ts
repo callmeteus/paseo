@@ -3,7 +3,7 @@ import { useSessionStore, type Agent } from "@/stores/session-store";
 import { preserveChosenWorkflowMode } from "@/utils/workflow-mode-selection";
 import type { PendingPermission } from "@/types/shared";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
-import { settleInterruptedStreamItems } from "@/types/stream";
+import { settleInterruptedStreamItems, type StreamItem } from "@/types/stream";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { getInitDeferred, getInitKey, rejectInitDeferred } from "@/utils/agent-initialization";
@@ -63,8 +63,10 @@ export class AgentStoreProjection {
   }
 
   /**
-   * Close live rows left behind by a turn that is no longer running. The server
-   * settles them on a clean stop; an interrupted daemon leaves them open.
+   * Close live thought and compaction rows left behind by a turn that is no
+   * longer running. Leave tool calls alone: a clean stop already wrote their
+   * terminal row, and a missed row must stay running until catch-up, not flip
+   * to canceled.
    */
   private settleStream(agentId: string): void {
     const store = useSessionStore.getState();
@@ -72,8 +74,10 @@ export class AgentStoreProjection {
     if (!session) return;
     const tail = session.agentStreamTail.get(agentId);
     const head = session.agentStreamHead.get(agentId);
-    const nextTail = tail ? settleInterruptedStreamItems(tail) : undefined;
-    const nextHead = head ? settleInterruptedStreamItems(head) : undefined;
+    const settleLive = (items: StreamItem[]) =>
+      settleInterruptedStreamItems(items, { cancelRunningTools: false });
+    const nextTail = tail ? settleLive(tail) : undefined;
+    const nextHead = head ? settleLive(head) : undefined;
     if ((!nextTail || nextTail === tail) && (!nextHead || nextHead === head)) return;
     store.setAgentStreamState(this.serverId, agentId, {
       ...(nextTail && nextTail !== tail ? { tail: nextTail } : {}),
