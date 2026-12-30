@@ -190,6 +190,68 @@ describe("installHomologAppUpdate", () => {
     expect(asarPresentAtBuild).toBe(false);
     expect(result.installed).toBe(true);
   });
+
+  it("runs npm install again when the first run removed packages whose patches changed", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-npm-retry-"));
+    directories.add(home);
+    let npmRuns = 0;
+
+    const result = await installHomologAppUpdate({
+      paseoHome: home,
+      fileExists: () => false,
+      git: {
+        async run() {
+          return "";
+        },
+      },
+      npmInstall: async () => {
+        npmRuns += 1;
+        if (npmRuns === 1) {
+          throw new Error("postinstall-patches: removed node_modules/mermaid");
+        }
+      },
+      buildDesktop: async (cwd) => {
+        const releaseDir = path.join(cwd, "packages", "desktop", "release");
+        await mkdir(releaseDir, { recursive: true });
+        await writeFile(path.join(releaseDir, "Paseo-0.17.0-beta.1-amd64.deb"), "new");
+      },
+      findInstaller: (cwd) => findLinuxDeb(cwd),
+      reinstall: async () => undefined,
+    });
+
+    expect(npmRuns).toBe(2);
+    expect(result.installed).toBe(true);
+  });
+
+  it("fails with the second npm install error when the retry fails too", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "paseo-homolog-npm-fail-"));
+    directories.add(home);
+    let npmRuns = 0;
+    let built = false;
+
+    await expect(
+      installHomologAppUpdate({
+        paseoHome: home,
+        fileExists: () => false,
+        git: {
+          async run() {
+            return "";
+          },
+        },
+        npmInstall: async () => {
+          npmRuns += 1;
+          throw new Error(`npm install failed (run ${npmRuns})`);
+        },
+        buildDesktop: async () => {
+          built = true;
+        },
+        findInstaller: () => null,
+        reinstall: async () => undefined,
+      }),
+    ).rejects.toThrow("npm install failed (run 2)");
+    expect(npmRuns).toBe(2);
+    expect(built).toBe(false);
+  });
 });
 
 describe("removePackedOutputDirectory", () => {

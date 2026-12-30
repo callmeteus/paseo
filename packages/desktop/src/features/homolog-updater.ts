@@ -80,7 +80,7 @@ export async function installHomologAppUpdate(
   } else {
     await fastForwardHomologCheckout(deps.git, { cwd: checkout, branch: HOMOLOG_BRANCH });
   }
-  await deps.npmInstall(checkout);
+  await installDependencies(deps, checkout);
   await removePackedOutputDirectory(path.join(checkout, "packages", "desktop", "release"));
   await deps.buildDesktop(checkout);
   const installerPath = deps.findInstaller(checkout);
@@ -97,6 +97,17 @@ export async function installHomologAppUpdate(
     version: null,
     message: "Homolog build installed. Paseo will restart.",
   };
+}
+
+// When a patch changes and its package version does not, npm keeps the package with the
+// old patch applied and the new patch cannot apply on top. scripts/postinstall-patches.mjs
+// then deletes that package and fails, so the second install fetches it clean and patches it.
+async function installDependencies(deps: HomologUpdateInstallDeps, cwd: string): Promise<void> {
+  try {
+    await deps.npmInstall(cwd);
+  } catch {
+    await deps.npmInstall(cwd);
+  }
 }
 
 interface PackedOutputRm {
