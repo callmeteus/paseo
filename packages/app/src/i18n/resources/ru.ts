@@ -3601,6 +3601,7 @@ export const ru: TranslationResources = {
           html: "HTML",
           image: "Изображение",
           pdf: "PDF",
+          video: "Видео",
           source: "Исходный текст",
         },
       },

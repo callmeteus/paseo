@@ -3543,6 +3543,7 @@ export const ko: TranslationResources = {
           html: "HTML",
           image: "이미지",
           pdf: "PDF",
+          video: "동영상",
           source: "소스",
         },
       },

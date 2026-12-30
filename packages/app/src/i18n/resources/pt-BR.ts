@@ -3558,6 +3558,7 @@ export const ptBR: TranslationResources = {
           html: "HTML",
           image: "Imagem",
           pdf: "PDF",
+          video: "Vídeo",
           source: "Fonte",
         },
       },

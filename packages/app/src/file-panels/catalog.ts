@@ -38,6 +38,12 @@ const renderingPanels = [
     files: { extensions: ["pdf"] },
     fileKind: "binary",
   },
+  {
+    id: "builtin:video",
+    builtin: true,
+    files: { extensions: ["mp4", "m4v", "webm", "mov", "ogv", "mkv"] },
+    fileKind: "binary",
+  },
 ] as const satisfies readonly FilePanelCandidate[];
 
 /**

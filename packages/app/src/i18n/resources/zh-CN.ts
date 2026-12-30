@@ -3489,6 +3489,7 @@ export const zhCN: TranslationResources = {
           html: "HTML",
           image: "图片",
           pdf: "PDF",
+          video: "视频",
           source: "源代码",
         },
       },

@@ -17,9 +17,15 @@ import { FilePanelLoading } from "./loading";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import { DocumentFrame } from "./document-frame";
+import { VideoPreview } from "./video-preview";
 import { DelimitedTextPreview } from "./table/delimited-preview";
 import { WorkbookPreviewPanel } from "./table/workbook-panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
+import { useTranslation } from "react-i18next";
+import { formatFileSize } from "@/utils/format-file-size";
+
+/** Larger videos are not read into memory for a preview. */
+const MAX_VIDEO_PREVIEW_BYTES = 512 * 1024 * 1024;
 
 /** Source: the text file panel with no Preview, for text files no other built-in panel claims. */
 function SourcePanel(props: BuiltinFilePanelProps) {
@@ -52,6 +58,32 @@ function PdfPanel({ file }: BuiltinFilePanelProps) {
   if (url.status === "loading") return <FilePanelLoading />;
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
   return <DocumentFrame url={url.url} testID="pdf-file-preview" />;
+}
+
+/**
+ * Video: the file's local URL in a player. The whole file is read into memory first, so very large
+ * videos stay download-only.
+ */
+function VideoPanel({ file }: BuiltinFilePanelProps) {
+  if (file.size > MAX_VIDEO_PREVIEW_BYTES) return <VideoTooLarge size={file.size} />;
+  return <VideoFilePreview file={file} />;
+}
+
+function VideoFilePreview({ file }: Pick<BuiltinFilePanelProps, "file">) {
+  const url = useFileUrl(file);
+  if (url.status === "loading") return <FilePanelLoading />;
+  if (url.status === "error") return <FilePanelError message={url.error.message} />;
+  return <VideoPreview url={url.url} testID="video-file-preview" />;
+}
+
+function VideoTooLarge({ size }: { size: number }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.centerState} testID="video-file-too-large">
+      <Text style={styles.mutedText}>{t("panels.file.tooLargeToDisplay")}</Text>
+      <Text style={styles.mutedText}>{formatFileSize(size)}</Text>
+    </View>
+  );
 }
 
 /** Shows Loading until the rendered Markdown has laid out once; later edits keep the content. */
@@ -166,6 +198,7 @@ const components = {
   "builtin:table": TablePanel,
   "builtin:spreadsheet": SpreadsheetPanel,
   "builtin:pdf": PdfPanel,
+  "builtin:video": VideoPanel,
   "builtin:source": SourcePanel,
 };
 
@@ -184,6 +217,11 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     padding: theme.spacing[4],
+  },
+  mutedText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
+    textAlign: "center",
   },
   errorText: {
     color: theme.colors.destructive,

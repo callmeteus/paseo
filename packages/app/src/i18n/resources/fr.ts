@@ -3612,6 +3612,7 @@ export const fr: TranslationResources = {
           html: "HTML",
           image: "Image",
           pdf: "PDF",
+          video: "Vidéo",
           source: "Source",
         },
       },

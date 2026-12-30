@@ -3592,6 +3592,7 @@ export const ar: TranslationResources = {
           html: "HTML",
           image: "صورة",
           pdf: "PDF",
+          video: "فيديو",
           source: "المصدر",
         },
       },

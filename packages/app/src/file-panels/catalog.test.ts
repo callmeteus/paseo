@@ -72,6 +72,12 @@ describe("built-in file panels", () => {
     expect(panelId({ path: "docs/ROTEIRO.PDF", kind: "binary" })).toBe("builtin:pdf");
   });
 
+  it("opens video files with the video panel", () => {
+    expect(panelId({ path: "demo.mp4", kind: "binary" })).toBe("builtin:video");
+    expect(panelId({ path: "screen/Recording.MOV", kind: "binary" })).toBe("builtin:video");
+    expect(panelId({ path: "clip.webm", kind: "binary" })).toBe("builtin:video");
+  });
+
   it("opens delimited text and workbooks with their own panel", () => {
     expect(candidateIds(textFile("report.csv"))).toEqual(["builtin:table"]);
     expect(panelId(textFile("report.tsv"))).toBe("builtin:table");

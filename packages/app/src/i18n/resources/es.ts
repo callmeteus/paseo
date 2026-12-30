@@ -3595,6 +3595,7 @@ export const es: TranslationResources = {
           html: "HTML",
           image: "Imagen",
           pdf: "PDF",
+          video: "Video",
           source: "Código fuente",
         },
       },

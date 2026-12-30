@@ -10,6 +10,7 @@ const BUILTIN_PRESENTATION = {
   "builtin:table": { title: "table", icon: "Table2" },
   "builtin:spreadsheet": { title: "spreadsheet", icon: "FileSpreadsheet" },
   "builtin:pdf": { title: "pdf", icon: "FileText" },
+  "builtin:video": { title: "video", icon: "FileVideo" },
   "builtin:source": { title: "source", icon: "Code" },
 } as const;
 

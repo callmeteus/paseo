@@ -3538,6 +3538,7 @@ export const en = {
           html: "HTML",
           image: "Image",
           pdf: "PDF",
+          video: "Video",
           source: "Source",
         },
       },

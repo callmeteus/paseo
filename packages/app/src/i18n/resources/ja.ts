@@ -3571,6 +3571,7 @@ export const ja: TranslationResources = {
           html: "HTML",
           image: "画像",
           pdf: "PDF",
+          video: "動画",
           source: "ソース",
         },
       },
