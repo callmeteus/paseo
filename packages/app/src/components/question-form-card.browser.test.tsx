@@ -354,11 +354,10 @@ describe("QuestionFormCard explicit navigation", () => {
   });
 });
 
-function buildGrantPermission(expired: boolean): PendingPermission {
+function buildGrantPermission(): PendingPermission {
   return {
     key: "perm-grant",
     agentId: "agent-1",
-    ...(expired ? { expired: true } : {}),
     request: {
       id: "elicit-1",
       provider: "claude",
@@ -405,10 +404,9 @@ function buildGrantPermission(expired: boolean): PendingPermission {
 }
 
 describe("QuestionFormCard grant defaults", () => {
-  function mountGrantCard(expired = false) {
+  function mountGrantCard() {
     const onRespond = vi.fn<(response: AgentPermissionResponse) => void>();
-    const onDismissExpired = vi.fn();
-    const permission = buildGrantPermission(expired);
+    const permission = buildGrantPermission();
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -419,13 +417,11 @@ describe("QuestionFormCard grant defaults", () => {
           onRespond={onRespond}
           isResponding={false}
           responseError={null}
-          expired={expired}
-          onDismissExpired={onDismissExpired}
         />,
       ),
     );
     mounted.push({ root, container });
-    return { view: within(container), onRespond, onDismissExpired };
+    return { view: within(container), onRespond };
   }
 
   it("starts wide grants unchecked and preselects the duration default", () => {
@@ -449,21 +445,7 @@ describe("QuestionFormCard grant defaults", () => {
     if (!response || response.behavior !== "allow") throw new Error("card did not submit");
     expect((response.updatedInput as { answers: Record<string, string> }).answers).toEqual({
       Tempo: "8 horas",
+      "Por quanto tempo as próximas ações pulam a confirmação.": "8 horas",
     });
-  });
-
-  it("shows an expired card without an active submit button", () => {
-    const card = mountGrantCard(true);
-    expect(card.view.getByTestId("question-form-expired").textContent).toContain("Expired");
-    const submit = card.view.getByRole("button", { name: "Submit" });
-    expect(submit.getAttribute("aria-disabled") === "true" || submit.hasAttribute("disabled")).toBe(
-      true,
-    );
-    act(() => submit.click());
-    expect(card.onRespond).not.toHaveBeenCalled();
-
-    act(() => card.view.getByTestId("question-form-dismiss").click());
-    expect(card.onRespond).not.toHaveBeenCalled();
-    expect(card.onDismissExpired).toHaveBeenCalledOnce();
   });
 });

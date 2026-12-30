@@ -44,7 +44,6 @@ import { toDaemonServerInfo, useSessionStore } from "@/stores/session-store";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { getIsAppVisible } from "@/utils/app-visibility";
-import { isElicitationExpiredMessage } from "@/components/elicitation-expired";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -602,11 +601,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
     const unsubPermissionResolved = onFeed("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
-      const { requestId, agentId, resolution } = message.payload;
-      const resolutionMessage =
-        "message" in resolution && typeof resolution.message === "string" ? resolution.message : "";
-      const expired = isElicitationExpiredMessage(resolutionMessage);
+      const { requestId, agentId } = message.payload;
 
+      // An expired request leaves the pending stack like an answered one: a card nobody can
+      // answer must not stay pinned at the end of the chat.
       setPendingPermissions(serverId, (prev) => {
         const next = new Map(prev);
         let key = `${agentId}:${requestId}`;
@@ -620,12 +618,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           }
         }
         if (!key || !next.has(key)) return prev;
-        if (expired) {
-          const pending = next.get(key);
-          if (!pending) return prev;
-          next.set(key, { ...pending, expired: true });
-          return next;
-        }
         next.delete(key);
         return next;
       });

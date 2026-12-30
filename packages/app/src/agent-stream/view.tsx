@@ -221,21 +221,14 @@ function applyPermissionResponseFailure(input: {
     updater: (current: Map<string, PendingPermission>) => Map<string, PendingPermission>,
   ) => void;
 }): void {
-  if (isMissingPermissionMessage(input.message)) {
-    input.setPendingPermissions(input.serverId, (current) => {
-      if (!current.has(input.permissionKey)) return current;
-      const next = new Map(current);
-      next.delete(input.permissionKey);
-      return next;
-    });
-    return;
-  }
-  if (!isElicitationExpiredMessage(input.message)) return;
+  // The daemon no longer waits on this request, so the card goes away instead of staying pinned.
+  const gone =
+    isMissingPermissionMessage(input.message) || isElicitationExpiredMessage(input.message);
+  if (!gone) return;
   input.setPendingPermissions(input.serverId, (current) => {
+    if (!current.has(input.permissionKey)) return current;
     const next = new Map(current);
-    const pending = next.get(input.permissionKey);
-    if (!pending || pending.expired) return current;
-    next.set(input.permissionKey, { ...pending, expired: true });
+    next.delete(input.permissionKey);
     return next;
   });
 }
@@ -2257,14 +2250,6 @@ function PermissionRequestCard({
     resetPermissionMutation();
     setRespondingActionId(null);
   }, [permission.request.id, resetPermissionMutation]);
-  const dismissExpired = useCallback(() => {
-    setPendingPermissions(serverId, (current) => {
-      if (!current.has(permission.key)) return current;
-      const next = new Map(current);
-      next.delete(permission.key);
-      return next;
-    });
-  }, [permission.key, serverId, setPendingPermissions]);
   const handleResponse = useCallback(
     (response: AgentPermissionResponse) => {
       respondToPermission({
@@ -2320,9 +2305,9 @@ function PermissionRequestCard({
       permissionMutation.variables?.agentId === permission.agentId &&
       permissionMutation.variables?.requestId === permission.request.id;
     const failureText = responseFailed ? permissionErrorText(permissionMutation.error) : "";
-    const expired = permission.expired === true || isElicitationExpiredMessage(failureText);
-    const responseError =
-      !responseFailed || expired ? null : failureText || t("message.question.responseFailed");
+    const responseError = responseFailed
+      ? failureText || t("message.question.responseFailed")
+      : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
@@ -2330,8 +2315,6 @@ function PermissionRequestCard({
           onRespond={handleResponse}
           isResponding={isResponding}
           responseError={responseError}
-          expired={expired}
-          onDismissExpired={dismissExpired}
         />
       </MarkdownOccurrenceContext.Provider>
     );

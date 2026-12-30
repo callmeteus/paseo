@@ -758,7 +758,6 @@ export const ptBR: TranslationResources = {
     },
     question: {
       responseFailed: "Não foi possível enviar sua resposta. Tente novamente.",
-      expired: "Expirado. Esta confirmação não está mais esperando uma resposta.",
       submit: "Enviar",
       next: "Próximo",
       answerPlaceholder: "Digite sua resposta...",

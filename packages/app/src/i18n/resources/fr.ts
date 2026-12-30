@@ -762,7 +762,6 @@ export const fr: TranslationResources = {
     },
     question: {
       responseFailed: "Impossible d’envoyer votre réponse. Réessayez.",
-      expired: "Expiré. Cette confirmation n’attend plus de réponse.",
       submit: "Envoyer",
       next: "Suivant",
       answerPlaceholder: "Saisissez votre réponse…",

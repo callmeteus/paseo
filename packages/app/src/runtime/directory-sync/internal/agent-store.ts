@@ -11,17 +11,6 @@ import { reduceTurnLiveness } from "@/timeline/turn-liveness";
 
 export type PendingPermissionEntry = PendingPermission;
 
-function withExpiredPermissions(
-  next: Map<string, PendingPermission>,
-  previous: Map<string, PendingPermission> | undefined,
-): Map<string, PendingPermission> {
-  if (!previous) return next;
-  for (const [key, entry] of previous) {
-    if (entry.expired && !next.has(key)) next.set(key, entry);
-  }
-  return next;
-}
-
 function withoutAgent(agentId: string) {
   return <T>(current: Map<string, T>): Map<string, T> => {
     if (!current.has(agentId)) return current;
@@ -172,13 +161,7 @@ export class AgentStoreProjection {
     store.setAgentLastActivityBatch(
       new Map(Array.from(input.agents.values(), (agent) => [agent.id, agent.lastActivityAt])),
     );
-    store.setPendingPermissions(
-      this.serverId,
-      withExpiredPermissions(
-        input.pendingPermissions,
-        store.sessions[this.serverId]?.pendingPermissions,
-      ),
-    );
+    store.setPendingPermissions(this.serverId, input.pendingPermissions);
     if (input.markHydrated) {
       store.setHasHydratedAgents(this.serverId, true);
     }
@@ -189,18 +172,12 @@ export class AgentStoreProjection {
     useSessionStore.getState().setPendingPermissions(this.serverId, (current) => {
       if (holdsExactly(current, agent)) return current;
       const pending = new Map(current);
-      const expired: Array<[string, PendingPermission]> = [];
       for (const [key, entry] of pending) {
-        if (entry.agentId !== agent.id) continue;
-        if (entry.expired) expired.push([key, entry]);
-        pending.delete(key);
+        if (entry.agentId === agent.id) pending.delete(key);
       }
       for (const request of agent.pendingPermissions) {
         const key = derivePendingPermissionKey(agent.id, request);
         pending.set(key, { key, agentId: agent.id, request });
-      }
-      for (const [key, entry] of expired) {
-        if (!pending.has(key)) pending.set(key, entry);
       }
       return pending;
     });
