@@ -26,7 +26,6 @@ import { supportsSourceEditing, supportsVimKeybindings } from "./editor/capabili
 import { editorVisualThemeFrom } from "./editor/contract";
 import { FileEditorModel, getFileConflictCallout } from "./editor/model";
 import { FileEditorView } from "./editor/view";
-import { nextFrozenPreview, type FrozenPreview } from "./frozen-preview";
 import { selectSourcePresentation } from "./readonly/presentation";
 import { FileSourceView } from "./readonly/view";
 import { TextFileToolbar, type TextFileView } from "./toolbar";
@@ -111,12 +110,6 @@ function ReadonlyTextFile({
   const { t } = useTranslation();
   const [view, setView] = useTextFileView(params, revision);
   const showPreview = Preview !== undefined && view === "preview";
-  const [frozenPreview, setFrozenPreview] = useState<FrozenPreview | null>(null);
-  const nextPreview = nextFrozenPreview(frozenPreview, {
-    active: showPreview,
-    text: text.status === "ready" ? text.text : undefined,
-  });
-  if (nextPreview !== frozenPreview) setFrozenPreview(nextPreview);
   const sourceLocation = useMemo(
     () => ({ path: params.path, lineStart: params.lineStart, lineEnd: params.lineEnd }),
     [params.lineEnd, params.lineStart, params.path],
@@ -142,7 +135,7 @@ function ReadonlyTextFile({
         <RetainedPreview
           active={showPreview}
           preview={Preview}
-          text={frozenPreview?.text ?? text.text}
+          text={text.text}
           params={params}
           workspaceId={workspaceId}
           host={host}
@@ -179,13 +172,6 @@ function EditableTextFile({
   const [vimMode, setVimMode] = useState<string | null>(vimEnabled ? "NORMAL" : null);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const showPreview = Preview !== undefined && view === "preview";
-  const [frozenPreview, setFrozenPreview] = useState<FrozenPreview | null>(null);
-  const nextPreview = nextFrozenPreview(frozenPreview, {
-    active: showPreview,
-    text:
-      snapshot.status === "loading" || snapshot.status === "failed" ? undefined : snapshot.content,
-  });
-  if (nextPreview !== frozenPreview) setFrozenPreview(nextPreview);
 
   useEffect(() => {
     model.open();
@@ -257,7 +243,7 @@ function EditableTextFile({
         <RetainedPreview
           active={showPreview}
           preview={Preview}
-          text={frozenPreview?.text ?? snapshot.content}
+          text={snapshot.content}
           params={params}
           workspaceId={workspaceId}
           host={host}
@@ -294,7 +280,8 @@ function RetainedView({ active, children }: { active: boolean; children: ReactNo
 }
 
 /**
- * The Preview, retained like the Source. While hidden it keeps the text it last showed, so
+ * The Preview, retained like the Source. While shown it follows the file, so an agent rewriting a
+ * plan updates the rendered document in place. While hidden it keeps the text it last showed, so
  * editing in Source does not render the hidden Preview on every change.
  */
 function RetainedPreview({
